@@ -1,0 +1,102 @@
+-- Spike S1 schema (ADR 0001 P2, P3). Not the final layout: no manifests,
+-- documents or compatibility registry yet.
+CREATE SCHEMA arclet_core;
+SET search_path = arclet_core;
+
+CREATE TABLE session (
+  id         text PRIMARY KEY,
+  created_at timestamptz NOT NULL DEFAULT clock_timestamp()
+);
+
+CREATE TABLE lease (
+  session_id text PRIMARY KEY REFERENCES session,
+  runtime_id text,
+  generation bigint NOT NULL DEFAULT 0,
+  expires_at timestamptz
+);
+
+CREATE TABLE task (
+  id           bigserial PRIMARY KEY,
+  session_id   text NOT NULL REFERENCES session,
+  parent_id    bigint REFERENCES task,
+  kind         text NOT NULL,
+  kind_version int NOT NULL DEFAULT 1,
+  phase        int NOT NULL DEFAULT 0,
+  state        text NOT NULL DEFAULT 'ready'
+               CHECK (state IN ('ready','running','sleeping','waiting','done','faulted')),
+  crash_count  int NOT NULL DEFAULT 0,
+  input        jsonb NOT NULL DEFAULT 'null',
+  checkpoint   jsonb NOT NULL DEFAULT 'null',
+  result       jsonb,
+  -- current or last wait; wait id = the phase that requested the sleep
+  wait_signal  text,
+  wake_at      timestamptz,
+  wait_result  text CHECK (wait_result IN ('signal','timeout','child')),
+  signal_value jsonb
+);
+CREATE INDEX task_ready ON task (session_id, id) WHERE state = 'ready';
+CREATE INDEX task_wake  ON task (session_id, wake_at) WHERE state = 'sleeping';
+CREATE INDEX task_parent ON task (parent_id);
+
+CREATE TABLE attempt (
+  task_id          bigint NOT NULL REFERENCES task,
+  attempt_no       int NOT NULL,
+  runtime_id       text NOT NULL,
+  lease_generation bigint NOT NULL,
+  state            text NOT NULL CHECK (state IN ('running','done','drained','interrupted')),
+  started_at       timestamptz NOT NULL DEFAULT clock_timestamp(),
+  PRIMARY KEY (task_id, attempt_no)
+);
+
+CREATE TABLE submission (
+  session_id   text NOT NULL REFERENCES session,
+  request_id   text NOT NULL CHECK (request_id <> ''),
+  payload_hash bytea NOT NULL,
+  task_id      bigint NOT NULL REFERENCES task DEFERRABLE INITIALLY DEFERRED,
+  PRIMARY KEY (session_id, request_id)
+);
+
+CREATE TABLE intent (
+  task_id      bigint PRIMARY KEY REFERENCES task,
+  tool         text NOT NULL,
+  tool_version int NOT NULL,
+  replay       text NOT NULL CHECK (replay IN ('safe','unsafe')),
+  args         jsonb NOT NULL,
+  op_key       text NOT NULL
+);
+CREATE FUNCTION intent_immutable() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN RAISE EXCEPTION 'intent rows are immutable'; END $$;
+CREATE TRIGGER intent_immutable BEFORE UPDATE OR DELETE ON intent
+  FOR EACH ROW EXECUTE FUNCTION intent_immutable();
+
+CREATE TABLE signal (
+  task_id bigint NOT NULL REFERENCES task,
+  wait_id int NOT NULL,
+  name    text NOT NULL,
+  value   jsonb NOT NULL,
+  sender  text NOT NULL,
+  PRIMARY KEY (task_id, wait_id, name)
+);
+
+CREATE TABLE entry (
+  id         bigserial PRIMARY KEY,
+  session_id text NOT NULL REFERENCES session,
+  task_id    bigint,
+  attempt_no int,
+  kind       text NOT NULL,
+  body       jsonb NOT NULL,
+  UNIQUE (task_id, attempt_no)
+);
+
+CREATE TABLE outbox (
+  id       bigserial PRIMARY KEY,
+  entry_id bigint NOT NULL REFERENCES entry
+);
+
+-- live stream document: one row per model-call attempt
+CREATE TABLE live (
+  task_id    bigint NOT NULL REFERENCES task,
+  attempt_no int NOT NULL,
+  text       text NOT NULL,
+  PRIMARY KEY (task_id, attempt_no)
+);
