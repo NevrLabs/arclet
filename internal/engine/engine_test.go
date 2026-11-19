@@ -18,13 +18,17 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 // pgWaitingN counts backends waiting on a lock while running SQL containing marker.
 func pgWaitingN(t testing.TB, e *Engine, marker string) int {
 	t.Helper()
+	// ponytail: matches by SQL text within this test's own database (one per top-level
+	// test, subtests sequential); use pg_blocking_pids if tests ever run in parallel.
 	return q[int](t, e, `SELECT count(*)::int FROM pg_stat_activity
-		WHERE wait_event_type = 'Lock' AND query LIKE '%' || $1 || '%' AND pid <> pg_backend_pid()`, marker)
+		WHERE datname = current_database() AND wait_event_type = 'Lock'
+		AND query LIKE '%' || $1 || '%' AND pid <> pg_backend_pid()`, marker)
 }
 
 // sqlBlocker runs a locking statement in a transaction on its own connection
@@ -74,12 +78,18 @@ const interruptedJSON = `{"interrupted":true,"note":"may have partially run"}`
 // ---- admission ----------------------------------------------------------------
 
 func TestAdmission(t *testing.T) {
+	const callers = 8
 	e := newEngine(t, newDB(t), "a", fastLimits())
 	ctx := context.Background()
+	cfg := e.Pool.Config()
+	cfg.MaxConns = callers + 2 // every submitter plus the polling query
+	pool, err := pgxpool.NewWithConfig(ctx, cfg)
+	must(t, err)
+	t.Cleanup(pool.Close)
+	e.Pool = pool
 	must(t, e.CreateSession(ctx, "s"))
 	inHook, release := make(chan struct{}), make(chan struct{})
 	e.beforeSubmitCommit = func() { close(inHook); <-release }
-	const callers = 8
 	ids := make([]int64, callers)
 	errs := make([]error, callers)
 	var wg sync.WaitGroup
@@ -183,6 +193,15 @@ func TestSignals(t *testing.T) {
 		wantEq(t, "state", taskState(t, e, id), "sleeping")
 		sig(t, id, 1, "h1", "right", Delivered)
 		must(t, l.Drive(ctx))
+		wantJSON(t, e, id, `{"by":"signal","value":"right"}`)
+	})
+	t.Run("wrong and right early approvals both arrive before the wait", func(t *testing.T) {
+		id := submit(t, "early-both", map[string]string{"bind": "h1"})
+		sig(t, id, 1, "h2", "wrong", Stored)
+		sig(t, id, 1, "h1", "right", Stored)
+		sig(t, id, 1, "h1", "right", Duplicate)
+		must(t, l.Drive(ctx))
+		wantEq(t, "state", taskState(t, e, id), "done")
 		wantJSON(t, e, id, `{"by":"signal","value":"right"}`)
 	})
 	t.Run("an early approval with the right hash is consumed", func(t *testing.T) {
@@ -745,13 +764,13 @@ func TestDrain(t *testing.T) {
 		wantEq(t, "state", taskState(t, e, id), "ready")
 	})
 
-	t.Run("drain mid-stream keeps the partial and the crash count, then resumes", func(t *testing.T) {
+	t.Run("drain mid-stream flushes the tail, keeps the crash count, then resumes", func(t *testing.T) {
 		e := newEngine(t, dsn, "a", fastLimits())
 		rec := &recorder{}
 		e.trace = rec.add
 		e.Model = &fakeModel{open: func(n int) io.ReadCloser {
-			if n == 1 {
-				return &stream{chunk: 512, every: 20 * time.Millisecond, total: -1}
+			if n == 1 { // 8 KiB (checkpointed), then a 1,000-byte tail, then nothing
+				return &scripted{chunks: []int{8 << 10, 1000}}
 			}
 			return &stream{chunk: 1000, total: 3000}
 		}}
@@ -764,16 +783,25 @@ func TestDrain(t *testing.T) {
 		must(t, err)
 		drive := make(chan error, 1)
 		go func() { drive <- l.Drive(ctx) }()
-		rec.wait(t, "commit", time.Time{}, 5*time.Second)
-		time.Sleep(300 * time.Millisecond)
+		first := rec.wait(t, "commit", time.Time{}, 5*time.Second)
+		wantEq(t, "first checkpoint bytes", first.n, 8<<10)
+		// The tail is read while the first checkpoint commits or just after it;
+		// either way it is buffered and not yet checkpointed (4 KiB / 1 s not reached).
+		waitFor(t, "the tail to be buffered", 5*time.Second, func() bool {
+			for _, ev := range rec.all("buf") {
+				if ev.n == 8<<10+1000 || (ev.n == 1000 && !ev.at.Before(first.at)) {
+					return true
+				}
+			}
+			return false
+		})
 		l.Drain()
 		must(t, <-drive)
-		persisted := 0
-		for _, ev := range append(rec.all("commit"), rec.all("drained")...) {
-			persisted += ev.n
-		}
+		drained := rec.all("drained")
+		wantEq(t, "drain events", len(drained), 1)
+		wantEq(t, "bytes flushed by the drain", drained[0].n, 1000)
 		live := q[string](t, e, `SELECT text FROM arclet_core.live WHERE task_id=$1 AND attempt_no=1`, id)
-		wantEq(t, "persisted partial bytes", len(live), persisted)
+		wantEq(t, "persisted partial bytes", len(live), 8<<10+1000)
 		wantEq(t, "attempts after drain", attempts(t, e, id), "drained")
 		wantEq(t, "crash count after drain", crashes(t, e, id), 2)
 		wantEq(t, "state after drain", taskState(t, e, id), "ready")
@@ -785,9 +813,29 @@ func TestDrain(t *testing.T) {
 		wantEq(t, "crash count", crashes(t, e, id), 2)
 		wantEq(t, "entries", q[string](t, e, `SELECT string_agg(kind || ':' || attempt_no, ',' ORDER BY id) FROM arclet_core.entry WHERE task_id=$1`, id), "aborted:1,answer:2")
 		wantEq(t, "aborted text = drained partial", q[string](t, e, `SELECT body->>'text' FROM arclet_core.entry WHERE task_id=$1 AND kind='aborted'`, id), live)
-		t.Logf("drained with %d bytes persisted", persisted)
 	})
 }
+
+// scripted yields the given chunk sizes, then blocks until the call is cancelled.
+type scripted struct {
+	chunks []int
+	ctx    context.Context
+}
+
+func (s *scripted) Read(p []byte) (int, error) {
+	if len(s.chunks) == 0 {
+		<-s.ctx.Done()
+		return 0, s.ctx.Err()
+	}
+	n := min(s.chunks[0], len(p))
+	s.chunks = s.chunks[1:]
+	for i := range p[:n] {
+		p[i] = 'x'
+	}
+	return n, nil
+}
+
+func (s *scripted) Close() error { return nil }
 
 // ---- tool replay --------------------------------------------------------------
 
@@ -891,7 +939,10 @@ func (m *fakeModel) Open(ctx context.Context, _ json.RawMessage) (io.ReadCloser,
 		m.mu.Unlock()
 	}()
 	rc := m.open(n)
-	if s, ok := rc.(*stream); ok {
+	switch s := rc.(type) {
+	case *stream:
+		s.ctx = ctx
+	case *scripted:
 		s.ctx = ctx
 	}
 	return rc, nil
@@ -1084,6 +1135,79 @@ func TestStreamCancelDeadline(t *testing.T) {
 	t.Logf("cancel %v and provider cancel %v after the stop; checkpoint committed %v after the stop; retry opened %v after storage came back",
 		cancel[0].at.Sub(stop.at).Round(time.Millisecond), cancels[0].Sub(stop.at).Round(time.Millisecond),
 		storageBack.Sub(stop.at).Round(time.Millisecond), opens[1].Sub(storageBack).Round(time.Millisecond))
+}
+
+func TestStreamProgressResetsDeadline(t *testing.T) {
+	ctx := context.Background()
+	e := newEngine(t, newDB(t), "a", fastLimits()) // ADR defaults: 64 KiB / 5 s, cancel 10 s after the stop
+	rec := &recorder{}
+	e.trace = rec.add
+	tokens := make(chan struct{}) // each checkpoint commit waits for one token
+	e.beforeCheckpoint = func() { <-tokens }
+	m := &fakeModel{open: func(int) io.ReadCloser { return &stream{chunk: 16 << 10, every: 2 * time.Millisecond, total: 96 << 10} }}
+	e.Model = m
+	must(t, e.CreateSession(ctx, "s"))
+	id, err := e.Submit(ctx, "s", "r", "model", nil)
+	must(t, err)
+	l, err := e.Acquire(ctx, "s")
+	must(t, err)
+	drive := make(chan error, 1)
+	go func() { drive <- l.Drive(ctx) }()
+
+	stop1 := rec.wait(t, "stop", time.Time{}, 5*time.Second)
+	wantEq(t, "bytes at the first stop", stop1.n, 64<<10)
+	time.Sleep(time.Until(stop1.at.Add(9900 * time.Millisecond)))
+	tokens <- struct{}{} // the first checkpoint (16 KiB) commits just before the deadline...
+	c1 := rec.wait(t, "commit", stop1.at, 2*time.Second)
+	if !c1.at.Before(stop1.at.Add(10 * time.Second)) {
+		t.Fatalf("first checkpoint committed %v after the stop; the scenario needs it before 10 s", c1.at.Sub(stop1.at))
+	}
+	// ...but the remaining 48 KiB are older than 5 s, so reading stays stopped
+	// under a fresh deadline. The second checkpoint is held past the old one.
+	stop2 := rec.wait(t, "stop", c1.at, time.Second)
+	wantEq(t, "bytes at the second stop", stop2.n, 48<<10)
+	time.Sleep(time.Until(stop1.at.Add(11 * time.Second)))
+	tokens <- struct{}{}
+	close(tokens) // later checkpoints pass
+	must(t, <-drive)
+	wantEq(t, "cancellations", len(rec.all("cancel")), 0)
+	wantEq(t, "opens", m.opens.Load(), int32(1))
+	wantEq(t, "attempts", attempts(t, e, id), "done")
+	wantEq(t, "answer bytes", q[int](t, e, `SELECT length(body->>'text') FROM arclet_core.entry WHERE task_id=$1 AND kind='answer'`, id), 96<<10)
+	t.Logf("first checkpoint %v after the stop; fresh stop %v after it; second checkpoint released 11 s after the first stop; no cancellation",
+		c1.at.Sub(stop1.at).Round(time.Millisecond), stop2.at.Sub(c1.at).Round(time.Millisecond))
+}
+
+func TestStreamCancelDoesNotHangOnCheckpoint(t *testing.T) {
+	ctx := context.Background()
+	lim := fastLimits()
+	lim.CancelAfter = time.Second
+	e := newEngine(t, newDB(t), "a", lim)
+	rec := &recorder{}
+	e.trace = rec.add
+	gate := make(chan struct{})
+	t.Cleanup(func() { close(gate) })
+	e.beforeCheckpoint = func() { <-gate } // the checkpoint never returns while the test runs
+	e.Model = &fakeModel{open: func(int) io.ReadCloser { return &stream{chunk: 16 << 10, every: 2 * time.Millisecond, total: -1} }}
+	must(t, e.CreateSession(ctx, "s"))
+	id, err := e.Submit(ctx, "s", "r", "model", nil)
+	must(t, err)
+	l, err := e.Acquire(ctx, "s")
+	must(t, err)
+	dctx, cancelDrive := context.WithCancel(ctx)
+	drive := make(chan error, 1)
+	go func() { drive <- l.Drive(dctx) }()
+	rec.wait(t, "cancel", time.Time{}, 5*time.Second) // model cancelled; now joining the stuck checkpoint
+	cancelDrive()                                     // e.g. lost lease or shutdown
+	select {
+	case err := <-drive:
+		if err == nil {
+			t.Fatal("Drive returned nil")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("Drive still blocked on the checkpoint 1 s after its context was cancelled")
+	}
+	wantEq(t, "attempts", attempts(t, e, id), "running") // left for reconciliation, no retry started
 }
 
 func TestRecoveryRunsTwice(t *testing.T) {

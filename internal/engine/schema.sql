@@ -75,9 +75,9 @@ CREATE TABLE signal (
   wait_id int NOT NULL,
   name    text NOT NULL,
   value   jsonb NOT NULL,
-  bind    text,
+  bind    text NOT NULL DEFAULT '', -- '' = unbound
   sender  text NOT NULL,
-  PRIMARY KEY (task_id, wait_id, name)
+  PRIMARY KEY (task_id, wait_id, name, bind)
 );
 
 CREATE TABLE entry (

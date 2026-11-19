@@ -623,15 +623,11 @@ func (l *Lease) finish(ctx context.Context, t *task, out Outcome, extra func(pgx
 				t.id, wait, out.checkpoint, out.signal, out.until, out.bind); err != nil {
 				break
 			}
-			// An early signal bound to other arguments is rejected (dropped,
-			// so a correct one can still arrive); a matching one is consumed.
-			// ponytail: rejected early signals leave no record; keep one if audit needs it.
-			if _, err = tx.Exec(ctx, `DELETE FROM arclet_core.signal WHERE task_id=$1 AND wait_id=$2 AND name=$3
-				AND bind IS DISTINCT FROM $4`, t.id, wait, out.signal, out.bind); err != nil {
-				break
-			}
+			// Early signals are stored per binding; only the one bound to the
+			// arguments this wait approves is consumed.
 			_, err = tx.Exec(ctx, `UPDATE arclet_core.task t SET state='ready', wait_result='signal', signal_value=s.value
-				FROM arclet_core.signal s WHERE t.id=$1 AND s.task_id=$1 AND s.wait_id=$2 AND s.name=$3`, t.id, wait, out.signal)
+				FROM arclet_core.signal s WHERE t.id=$1 AND s.task_id=$1 AND s.wait_id=$2 AND s.name=$3
+				AND s.bind = coalesce($4, '')`, t.id, wait, out.signal, out.bind)
 		}
 		return err
 	})
@@ -655,10 +651,6 @@ const (
 // are serialized on the task row; the first transition wins.
 func (e *Engine) Signal(ctx context.Context, taskID int64, waitID int, name, bind string, value any, sender string) (SignalStatus, error) {
 	raw := mustJSON(value)
-	var bindArg *string
-	if bind != "" {
-		bindArg = &bind
-	}
 	var st SignalStatus
 	err := pgx.BeginFunc(ctx, e.Pool, func(tx pgx.Tx) error {
 		var session, state string
@@ -676,9 +668,9 @@ func (e *Engine) Signal(ctx context.Context, taskID int64, waitID int, name, bin
 		if e.afterSignalLock != nil {
 			e.afterSignalLock()
 		}
-		var same bool
-		err = tx.QueryRow(ctx, `SELECT value = $4::jsonb AND bind IS NOT DISTINCT FROM $5 FROM arclet_core.signal
-			WHERE task_id=$1 AND wait_id=$2 AND name=$3`, taskID, waitID, name, raw, bindArg).Scan(&same)
+		var same bool // one signal per (task, wait, name, binding)
+		err = tx.QueryRow(ctx, `SELECT value = $5::jsonb FROM arclet_core.signal
+			WHERE task_id=$1 AND wait_id=$2 AND name=$3 AND bind=$4`, taskID, waitID, name, bind, raw).Scan(&same)
 		if err == nil {
 			st = Closed
 			if same {
@@ -694,7 +686,7 @@ func (e *Engine) Signal(ctx context.Context, taskID int64, waitID int, name, bin
 		case state == "done" || state == "faulted", phase > waitID, phase == waitID && !sleepingHere:
 			st = Closed
 			return nil
-		case sleepingHere && (waitBind == nil) != (bindArg == nil),
+		case sleepingHere && (waitBind == nil) != (bind == ""),
 			sleepingHere && waitBind != nil && *waitBind != bind:
 			st = Rejected
 			return nil
@@ -708,7 +700,7 @@ func (e *Engine) Signal(ctx context.Context, taskID int64, waitID int, name, bin
 			st = Stored
 		}
 		if _, err := tx.Exec(ctx, `INSERT INTO arclet_core.signal(task_id, wait_id, name, value, bind, sender) VALUES ($1,$2,$3,$4,$5,$6)`,
-			taskID, waitID, name, raw, bindArg, sender); err != nil {
+			taskID, waitID, name, raw, bind, sender); err != nil {
 			return err
 		}
 		_, err = tx.Exec(ctx, `SELECT pg_notify('arclet_session', $1)`, session)

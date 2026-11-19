@@ -151,7 +151,7 @@ func (l *Lease) runModel(ctx context.Context, t *task) error {
 		inflight   bool // a checkpoint commit is running
 		inK, inN   int
 		retryAfter time.Time
-		commitRes  = make(chan error, 1)
+		commitRes  = make(chan commitDone, 1)
 	)
 	startCommit := func() {
 		inflight, inK, inN = true, len(pieces), len(pending)
@@ -161,11 +161,12 @@ func (l *Lease) runModel(ctx context.Context, t *task) error {
 			if l.e.beforeCheckpoint != nil {
 				l.e.beforeCheckpoint()
 			}
-			commitRes <- l.Commit(ctx, func(tx pgx.Tx) error {
+			err := l.Commit(ctx, func(tx pgx.Tx) error {
 				_, err := tx.Exec(ctx, `INSERT INTO arclet_core.live(task_id, attempt_no, text) VALUES ($1,$2,$3)
 					ON CONFLICT (task_id, attempt_no) DO UPDATE SET text = live.text || EXCLUDED.text`, t.id, t.attempt, data)
 				return err
 			})
+			commitRes <- commitDone{err, time.Now()}
 		}()
 	}
 
@@ -176,8 +177,12 @@ func (l *Lease) runModel(ctx context.Context, t *task) error {
 		if !stoppedAt.IsZero() && !now.Before(stoppedAt.Add(lim.CancelAfter)) {
 			cancelModel()
 			l.e.tr("cancel", len(pending))
-			if inflight {
-				<-commitRes // bounded by transaction_timeout; a late success stays in live
+			if inflight { // a late success stays in live and becomes part of the aborted entry
+				select {
+				case <-commitRes:
+				case <-ctx.Done(): // lost lease or shutdown: the attempt stays running for reconciliation
+					return context.Cause(ctx)
+				}
 			}
 			return l.interruptSelf(ctx, t)
 		}
@@ -277,14 +282,21 @@ func (l *Lease) runModel(ctx context.Context, t *task) error {
 					streamErr = c.err
 				}
 			}
-		case err := <-commitRes:
+		case res := <-commitRes:
 			inflight = false
+			err := res.err
 			switch {
 			case err == nil:
 				all.Write(pending[:inN])
 				pending = append([]byte(nil), pending[inN:]...)
 				pieces = append([]piece(nil), pieces[inK:]...)
-				l.e.tr("commit", inN) // the loop top clears the stop, unless the deadline already passed
+				// Progress made in time ends the stop; if the remaining backlog is
+				// still over a threshold, the loop top starts a fresh deadline.
+				// A commit that returned after the deadline does not count.
+				if !stoppedAt.IsZero() && res.at.Before(stoppedAt.Add(lim.CancelAfter)) {
+					stoppedAt = time.Time{}
+				}
+				l.e.tr("commit", inN)
 			case errors.Is(err, ErrFenced) || ctx.Err() != nil:
 				timer.Stop()
 				return errOr(ctx, err)
@@ -299,6 +311,11 @@ func (l *Lease) runModel(ctx context.Context, t *task) error {
 		}
 		timer.Stop()
 	}
+}
+
+type commitDone struct {
+	err error
+	at  time.Time // when the commit returned
 }
 
 // interruptSelf closes this runtime's own attempt as interrupted once storage

@@ -13,13 +13,17 @@ ADR 0001 build order step 2. Engine: [`internal/engine/`](../../../internal/engi
 - MacBook: Darwin 25.6.0 arm64, macOS 26.6.2, 11 CPUs, 19,327,352,832 bytes of memory. Go 1.26.0.
 - PostgreSQL 18.7 from `theseus-rs/postgresql-binaries` 18.7.0 (`aarch64-apple-darwin`). The archive's sha256 is checked against the pinned value on every run (`ASSERT PASS … 86456c0e…d216e7`), then unpacked fresh.
 - `go mod verify`: all modules verified. The source manifest in the log is taken **after** dependency preparation; its hashes for `go.mod`, `go.sum`, `internal/engine/*`, the ADR and `run.sh` match the commit that adds this log.
-- Every test uses its own database.
+- Every top-level test uses its own database; its subtests run one after another in it.
 
 ## Result
 
-`go test -v -count=1`: **15 top-level tests PASS with 40 subtests PASS, 0 FAIL**, 38.7 s. Skipped by design: `TestHelperProcess` (the child the kill tests start) and `TestS2Memory` (runs separately). Then S2 alone: PASS, 4.4 s. The log ends `run.sh exit=0` (from the script) and `exit=0` (from the wrapper that took the shared lock).
+`go test -v -count=1`: **17 top-level tests PASS with 41 subtests PASS, 0 FAIL**; package time 50.381 s. Skipped by design: `TestHelperProcess` (the child the kill tests start) and `TestS2Memory` (runs separately). Then S2 alone: test 5.16 s, package 5.397 s, PASS. The log ends `run.sh exit=0` (from the script) and `exit=0` (from the wrapper that took the shared lock).
 
-History, from session notes, not retained in a log: the first run failed the commit-across-expiry case, which found the `clock_timestamp()` defect below. A second run passed, but an independent review (round 1, PR #2) found that several tests could pass without exercising their scenario, plus four engine defects. This run is the third, after those fixes.
+History, from session notes, not retained in a log:
+1. First run: the commit-across-expiry case failed, which found the `clock_timestamp()` defect below.
+2. Second run passed, but independent review round 1 (PR #2) found tests that could pass without exercising their scenario and four engine defects.
+3. Third run passed; review round 2 found three more engine defects (SP2-01..03).
+4. This run, after those fixes. An intermediate attempt failed `TestDrain` because the new tail-flush test waited for the wrong trace event (the tail can be read during the first checkpoint); the test's wait was corrected, the engine was not changed.
 
 ## S1 pass conditions
 
@@ -38,17 +42,17 @@ Each test was written so that it fails if the property breaks. Where a race is c
 | Takeover vs in-flight commit, both lock orders | `TestLeaseLockOrders` | (1) The takeover is observed waiting until the old commit's `COMMIT`; the old write is visible; a later commit by the old owner is fenced. (2) A takeover holding the row, by the **same runtime** with a fresh expiry, fences the queued commit **by generation alone** |
 | Late commit after takeover rejected; delayed release changes nothing | `TestLeaseLockOrders`, `TestLeaseFence/stale_generation…` | Delayed release from the stale generation leaves owner and generation unchanged |
 | A held transaction is cut by `transaction_timeout` | `TestLeaseFence/transaction_timeout…` | Cut after 501 ms (limit 500 ms); the lease row is then free |
-| Self-fencing kills the old owner's tools | `TestSelfFence` | Healthy renewals: no fence over 1.5 s. **One failed renewal** (ttl 6 s): fenced 154 ms after the renewal started, i.e. at its `lock_timeout`, long before ttl/2; storage recovering right after does not undo it. **A renewal hanging past ttl/2** (ttl 3 s): fenced at +1.501 s (ttl/2 = 1.5 s). The tool's child process is killed in both |
-| Live partitioned old owner, and the same runtime reacquiring | `TestAttemptsReconcile` | Attempt state and crash count asserted after each step and after two reacquisitions: `interrupted`, crash count 1, then `interrupted,done` |
+| Self-fencing kills the old owner's tools | `TestSelfFence` | Healthy renewals: no fence over 1.5 s. **One failed renewal** (ttl 6 s): fenced 154 ms after the renewal started, i.e. at its `lock_timeout`, long before ttl/2; storage recovering right after does not undo it. **A renewal hanging past ttl/2** (ttl 3 s): fenced at +1.5 s (ttl/2 = 1.5 s). The tool's child process ended 1 ms after the fence in both |
+| Live partitioned old owner, and the same runtime reacquiring | `TestAttemptsReconcile` | Old owner: `interrupted` and crash count 1 after the takeover and after its fenced late commit, then `interrupted,done`. Same runtime: still `interrupted` with crash count 1 after each of two reacquisitions |
 | Admission: one `request_id` → one submission; different payload → conflict | `TestAdmission` | 7 callers observed blocked behind an uncommitted first submission; all 8 get the same task id; 1 submission row pointing at it; 1 task |
 | Early, duplicate, late signals; an old approval cannot satisfy a new wait | `TestSignals` | Exact returned statuses and persisted results |
-| Approval bound to the resolved-argument hash | `TestSignals/approval_bound…`, `…early_approval…` | A wrong or missing hash is `rejected` and stores nothing; an early signal with the wrong hash is not consumed by the wait; the right one is |
+| Approval bound to the resolved-argument hash | `TestSignals/approval_bound…`, `…early…` | A wrong or missing hash at a sleeping wait is `rejected` and stores nothing. Early signals are kept per hash: a wrong and a right one both arriving **before** the wait are both `stored`, and the wait consumes only the right one |
 | Timeout racing a signal | `TestTimeoutRacesSignal` | Both lock orders forced: signal first → `delivered` + signal result; timeout first → `closed` + timeout result |
 | 5 interrupted attempts → `faulted`, parent settled, handler not run again | `TestCrashLimit` | 5 handler runs; child attempts `interrupted`×5; child result `{"error":"restart_limit"}`; parent `done` with exactly that child result |
-| A clean drain is not counted | `TestDrain` | Drain requested while `pick` waits on the task row → **no attempt starts**. Drain mid-stream with crash count 2: attempt `drained`, crash count stays 2, persisted partial equals the committed bytes (11,776), then resume → `drained,done` |
-| Storage blocked mid-stream: read stops at 64 KiB or 5 s, buffer ≤ 128 KiB, cancel 10 s after the stop, no retry until a commit succeeds | `TestStreamThresholds`, `TestStreamCancelDeadline` | Checkpoints held by a test gate. **Size:** stop at exactly 65,536 bytes after 4 reads of 16 KiB; no read requested after the stop; every read buffer 64 KiB. **Ceiling:** 60 KiB chunks stop at 122,880 bytes after 2 reads. **Age:** stop when the oldest uncommitted byte was 5,000 ms old. **Cancel:** a checkpoint started just before the deadline and committing 10.302 s after the stop does **not** postpone it: the engine cancelled, and the provider saw the cancellation, at 10.002 s. The retry opened 19 ms after storage came back, after the attempt was closed `interrupted` |
+| A clean drain is not counted | `TestDrain` | Drain requested while `pick` waits on the task row → **no attempt starts**. Drain mid-stream with crash count 2, after an 8 KiB checkpoint and a buffered 1,000-byte tail: the drain flushes exactly the 1,000-byte tail, the persisted partial is 9,192 bytes, attempt `drained`, crash count stays 2; resume → `drained,done` |
+| Storage blocked mid-stream: read stops at 64 KiB or 5 s, buffer ≤ 128 KiB, cancel 10 s after the stop, no retry until a commit succeeds | `TestStreamThresholds`, `TestStreamCancelDeadline` | Checkpoints held by a test gate. **Size:** stop at exactly 65,536 bytes after 4 reads of 16 KiB; no read requested after the stop; every read buffer 64 KiB. **Ceiling:** 60 KiB chunks stop at 122,880 bytes after 2 reads. **Age:** stop when the oldest uncommitted byte was 5,000 ms old. **Cancel:** a checkpoint started 9.9 s after the stop is held at the database until the test releases its blocker 10.3 s after the stop; it does **not** postpone the deadline. The engine cancelled, and the fake model's context saw the cancellation, 10.002 s after the stop. The held checkpoint did land (its 16 KiB are in the aborted entry; the log does not time that commit). The retry opened 9 ms after the blocker was released, after the attempt was closed `interrupted`. **Progress resets the deadline:** a checkpoint committing 9.906 s after a stop ends that stop; the remaining 48 KiB, already older than 5 s, start a fresh stop at once; the second checkpoint, held until 11 s after the first stop, then completes the call with no cancellation (`TestStreamProgressResetsDeadline`). **No hang:** with the model cancelled and a checkpoint that never returns, cancelling `Drive`'s context returns it at once and leaves the attempt `running` for reconciliation (`TestStreamCancelDoesNotHangOnCheckpoint`) |
 | Recovery run twice → one aborted entry and one outbox row | `TestRecoveryRunsTwice` | Two **acquisitions** by two runtimes: one `aborted` entry (5,000 bytes) with exactly one outbox row joined to it; crash count 1 |
-| NOTIFY wake latency recorded | `TestNotifyLatency` | From the start of a commit to the listener's wake, same host, 200 trials: **p50 63 µs, p99 100 µs, max 198 µs** |
+| NOTIFY wake latency recorded | `TestNotifyLatency` | From the start of a commit to the listener's wake, same host, 200 trials: **p50 65 µs, p99 300 µs, max 301 µs** |
 
 ## Defects found
 
@@ -56,6 +60,9 @@ Each test was written so that it fails if the property breaks. Where a race is c
 2. **Stream deadlines depended on the commit they bound** (review SP1-01). Checkpoints now commit in the background; the read-stop and cancel deadlines are timers.
 3. **Self-fencing ignored one failed renewal and had no ttl/2 watchdog** (review SP1-02). Now: any failed renewal fences at once; a watchdog fences at ttl/2 even while a renewal hangs, and a renewal that succeeds late does not revive the lease.
 4. **`Acquire` could lock zero rows**, **a removed tool returned "unknown tool" instead of "interrupted"**, **a drain could start new work**, and **approvals were not bound to argument hashes** (review SP1-03 to SP1-06). All fixed; each has a test above.
+5. **A checkpoint committed in time did not reset the cancel deadline** (review SP2-01): the call could be cancelled after progress. Now a checkpoint that returns before the deadline ends the stop; a backlog still over a threshold starts a fresh one.
+6. **After cancelling the model, waiting for an in-flight checkpoint ignored cancellation** (SP2-02): a stalled connection could hang `Drive`. The wait now also ends on the lease or caller context, leaving the attempt for reconciliation.
+7. **A wrong early approval crowded out the right one** (SP2-03): the second early signal for the same wait was refused. Early signals are now keyed by hash.
 
 ## S2 memory (1,000 idle sessions + 20 streaming)
 
@@ -63,19 +70,19 @@ Each test was written so that it fails if the property breaks. Where a race is c
 
 | Sample | RSS | Go heap in use | Heap released to OS | Goroutines |
 |---|---|---|---|---|
-| settled: baseline (pool open) | 14.8 MiB | 1.1 MiB | 6.4 MiB | 3 |
-| settled: 1,000 sessions, rows only | 15.6 MiB | 1.1 MiB | 6.3 MiB | 3 |
-| settled: 1,000 leases held (one renewal goroutine each) | 21.8 MiB | 3.4 MiB | 4.7 MiB | 1,003 |
-| live: 20 of them streaming, 1 s in | 38.9 MiB | — | — | 1,064 |
-| live: peak while streaming (every 100 ms, sampler joined) | 41.4 MiB | — | — | — |
-| settled: after streaming, leases still held | 54.2 MiB | 8.4 MiB | 31.9 MiB | 1,003 |
-| settled: all leases released, pool still open | 54.2 MiB | 7.2 MiB | 34.0 MiB | 3 |
+| settled: baseline (pool open) | 14.9 MiB | 1.1 MiB | 6.4 MiB | 3 |
+| settled: 1,000 sessions, rows only | 15.5 MiB | 1.2 MiB | 6.2 MiB | 3 |
+| settled: 1,000 leases held (one renewal goroutine each) | 21.8 MiB | 3.4 MiB | 4.8 MiB | 1,003 |
+| live: 20 of them streaming, 1 s in | 38.1 MiB | — | — | 1,064 |
+| live: peak while streaming (every 100 ms, sampler joined) | 49.0 MiB | — | — | — |
+| settled: after streaming, leases still held | 59.9 MiB | 8.2 MiB | 34.6 MiB | 1,003 |
+| settled: all leases released, pool still open | 59.9 MiB | 6.9 MiB | 37.0 MiB | 3 |
 
 Reading it:
 
 - "Loaded" here means a held lease and its parked renewal goroutine. No transcript is resident, so this is **not** the per-session cost P1 names.
-- The rows-only step added 0.8 MiB and the lease step 6.2 MiB to the whole process. Dividing by 1,000 gives about 6 KiB per held lease, but that is an unisolated process-wide delta, **not a measured per-session cost**. Scaling beyond 1,000 sessions is **unmeasured**.
-- RSS **rose** after streaming, to 54.2 MiB, 12.8 MiB above the live peak, and did not fall after releasing every lease, although the Go heap was 7–8 MiB and the runtime reports 32–34 MiB released to the OS. **Cause not established.** (Go 1.26 on Darwin releases memory with `MADV_FREE_REUSABLE`; whether macOS still counts those pages in RSS was not tested. The pool's connections stay open.)
+- The rows-only step added 0.6 MiB and the lease step 6.3 MiB to the whole process. Dividing by 1,000 gives about 6 KiB per held lease, but that is an unisolated process-wide delta, **not a measured per-session cost**. Scaling beyond 1,000 sessions is **unmeasured**.
+- RSS **rose** after streaming, to 59.9 MiB, 10.9 MiB above the live peak, and did not fall after releasing every lease, although the Go heap was 7–8 MiB and the runtime reports 35–37 MiB released to the OS. The earlier runs showed the same pattern (54–57 MiB). **Cause not established.** (Go 1.26 on Darwin releases memory with `MADV_FREE_REUSABLE`; whether macOS still counts those pages in RSS was not tested. The pool's connections stay open.)
 - The run ends before the first 10 s renewal tick, so renewal traffic is not in these numbers.
 
 ## Not covered
