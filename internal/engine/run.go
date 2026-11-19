@@ -166,7 +166,11 @@ func (l *Lease) runModel(ctx context.Context, t *task) error {
 				l.e.beforeCheckpoint()
 			}
 			err := l.Commit(ctx, func(tx pgx.Tx) error {
-				_, err := tx.Exec(ctx, `INSERT INTO arclet_core.live(task_id, attempt_no, text) VALUES ($1,$2,$3)
+				running, err := taskRunning(ctx, tx, t.id)
+				if err != nil || !running {
+					return err // Already stopped; don't append more provisional text.
+				}
+				_, err = tx.Exec(ctx, `INSERT INTO arclet_core.live(task_id, attempt_no, text) VALUES ($1,$2,$3)
 					ON CONFLICT (task_id, attempt_no) DO UPDATE SET text = live.text || EXCLUDED.text`, t.id, t.attempt, data)
 				return err
 			})
@@ -257,6 +261,10 @@ func (l *Lease) runModel(ctx context.Context, t *task) error {
 		if l.draining.Load() && !inflight {
 			cancelModel()
 			if err := l.Commit(ctx, func(tx pgx.Tx) error {
+				running, err := taskRunning(ctx, tx, t.id)
+				if err != nil || !running {
+					return err // Stop won; never make the task runnable again.
+				}
 				if len(pending) > 0 {
 					if _, err := tx.Exec(ctx, `INSERT INTO arclet_core.live(task_id, attempt_no, text) VALUES ($1,$2,$3)
 						ON CONFLICT (task_id, attempt_no) DO UPDATE SET text = live.text || EXCLUDED.text`, t.id, t.attempt, string(pending)); err != nil {

@@ -11,7 +11,7 @@ import termios
 import time
 
 
-def run_tui(binary, env, session, prompt, expected, *, pending=False, before_ack=None) -> bytes:
+def run_tui(binary, env, session, prompt, expected, *, pending=False, before_ack=None, stop_after=None) -> bytes:
     """Send a prompt or reopen with an empty prompt; exit when the expected row appears.
 
     Return only raw PTY output, including normal terminal teardown. The TUI
@@ -74,6 +74,9 @@ def run_tui(binary, env, session, prompt, expected, *, pending=False, before_ack
         elif pending:
             read_until('accepted turn', 5, re.compile(rb'Arclet: Pending'))
         else:
+            if stop_after:
+                read_until('incremental reply before Stop', 5, re.compile(re.escape(stop_after.encode())))
+                send(b'\x18')  # Ctrl-X; unlike Ctrl-C this must settle the admission.
             read_until('the expected reply', 12, reply)
         send(b'\x03')
         read_until('terminal teardown after Ctrl-C', 3)

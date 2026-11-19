@@ -8,11 +8,36 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"reflect"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 )
+
+func TestLiveCursorDoesNotReplayRetriedAttempt(t *testing.T) {
+	var c liveCursor
+	var shown []string
+	for _, snapshot := range []liveTurn{
+		{turn: turn{State: "running", Text: "a🌈"}, Attempt: 1},
+		{turn: turn{State: "running"}, Attempt: 1}, // reconnect, same cursor
+		{turn: turn{State: "ready"}, Attempt: 1},   // interrupted
+		{turn: turn{State: "running"}, Attempt: 2},
+		{turn: turn{State: "running", Text: "a🌈"}, Attempt: 2},
+		{turn: turn{State: "done", Text: "a🌈b"}, Attempt: 2},
+	} {
+		text, reset := c.update(snapshot)
+		if reset {
+			shown = append(shown, "retry")
+		}
+		if text != "" {
+			shown = append(shown, text)
+		}
+	}
+	if !reflect.DeepEqual(shown, []string{"a🌈", "retry"}) || c.text != "a🌈" {
+		t.Fatalf("unexpected provisional output: %q (%q)", shown, c.text)
+	}
+}
 
 func TestACPRecoveryWhenTerminalWriteFails(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -42,7 +67,8 @@ func TestACPRecoveryWhenTerminalWriteFails(t *testing.T) {
 			}
 			status, tr.State = http.StatusAccepted, "accepted"
 		case http.MethodGet:
-			tr = turn{Request: r.URL.Path[strings.LastIndexByte(r.URL.Path, '/')+1:], State: "done", Text: "committed reply"}
+			path := strings.TrimSuffix(r.URL.Path, "/live")
+			tr = turn{Request: path[strings.LastIndexByte(path, '/')+1:], State: "done", Text: "committed reply"}
 		default:
 			return nil, fmt.Errorf("unexpected gateway method: %s", r.Method)
 		}

@@ -250,6 +250,84 @@ func (e *Engine) submitTx(ctx context.Context, tx pgx.Tx, session, requestID, ki
 	return id, nil
 }
 
+// Cancel settles exactly one admitted turn or memory command. The task row
+// serializes this transition with pick, finish, drain and recovery. A terminal
+// task is untouched; a missing pair returns pgx.ErrNoRows. No lease ownership
+// is needed to send Stop, but take the lease lock first to order with takeover.
+func (e *Engine) Cancel(ctx context.Context, session, request string) error {
+	return pgx.BeginFunc(ctx, e.Pool, func(tx pgx.Tx) error {
+		if err := lockRow(ctx, tx, "SHARE", session); errors.Is(err, ErrNoSession) {
+			return pgx.ErrNoRows
+		} else if err != nil {
+			return err
+		}
+		var id int64
+		var state string
+		if err := tx.QueryRow(ctx, `SELECT t.id, t.state FROM arclet_core.submission s
+			JOIN arclet_core.task t ON t.id=s.task_id
+			WHERE s.session_id=$1 AND s.request_id=$2 AND t.kind IN ($3,$4)
+			FOR NO KEY UPDATE OF t`, session, request, TurnKind, MemoryKind).Scan(&id, &state); err != nil {
+			return err
+		}
+		if state == "done" || state == "faulted" {
+			return nil
+		}
+		// Keep the task terminal without a schema migration. Cancelled results
+		// have no text and aren't replayed into the next model call.
+		if _, err := tx.Exec(ctx, `UPDATE arclet_core.task SET state='done', result='{"cancelled":true}' WHERE id=$1`, id); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `UPDATE arclet_core.attempt SET state='done' WHERE task_id=$1 AND state='running'`, id); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, `SELECT pg_notify('arclet_session', $1)`, session)
+		return err
+	})
+}
+
+var errAdmissionCancelled = errors.New("admission cancelled")
+
+func (l *Lease) runAdmission(ctx context.Context, t *task) error {
+	work, stop := context.WithCancelCause(ctx)
+	defer stop(nil)
+	// ponytail: short bounded reads of the durable result work across runtimes;
+	// switch to NOTIFY plus polling if the number of active sessions grows.
+	poll := min(100*time.Millisecond, l.e.Lim.CancelAfter/4)
+	if poll <= 0 {
+		poll = 100 * time.Millisecond
+	}
+	cancelled := func() bool {
+		query, cancel := context.WithTimeout(work, poll)
+		defer cancel()
+		var yes bool
+		return l.e.Pool.QueryRow(query, `SELECT coalesce(result @> '{"cancelled":true}', false)
+			FROM arclet_core.task WHERE id=$1`, t.id).Scan(&yes) == nil && yes
+	}
+	if cancelled() {
+		return nil // Cancel won between pick and the provider call.
+	}
+	go func() {
+		ticker := time.NewTicker(poll)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-work.Done():
+				return
+			case <-ticker.C:
+				if cancelled() {
+					stop(errAdmissionCancelled)
+					return
+				}
+			}
+		}
+	}()
+	err := l.run(work, t)
+	if errors.Is(context.Cause(work), errAdmissionCancelled) {
+		return nil // Already durable; keep driving other admissions.
+	}
+	return err
+}
+
 // ---- leases (P3) -------------------------------------------------------------
 
 type Lease struct {
@@ -353,6 +431,11 @@ func (e *Engine) reconcile(ctx context.Context, tx pgx.Tx, session string, gen i
 // closeInterrupted closes a running attempt as one crash and turns its stream,
 // if any, into an aborted entry. Repeating it changes nothing.
 func closeInterrupted(ctx context.Context, tx pgx.Tx, taskID int64, attempt int) error {
+	// Lock task before attempt, as Cancel and finish do. A cancelled task's
+	// attempt is already closed, so there is no crash or aborted entry.
+	if _, err := tx.Exec(ctx, `SELECT id FROM arclet_core.task WHERE id=$1 FOR NO KEY UPDATE`, taskID); err != nil {
+		return err
+	}
 	tag, err := tx.Exec(ctx, `UPDATE arclet_core.attempt SET state='interrupted'
 		WHERE task_id=$1 AND attempt_no=$2 AND state='running'`, taskID, attempt)
 	if err != nil || tag.RowsAffected() == 0 {
@@ -512,7 +595,11 @@ func (l *Lease) Drive(ctx context.Context) error {
 		if t.faulted {
 			continue
 		}
-		if err := l.run(ctx, t); err != nil {
+		run := l.run
+		if t.kind == TurnKind || t.kind == MemoryKind {
+			run = l.runAdmission
+		}
+		if err := run(ctx, t); err != nil {
 			return errOr(ctx, err)
 		}
 	}
@@ -640,6 +727,10 @@ func (l *Lease) finish(ctx context.Context, t *task, out Outcome, extra func(pgx
 		out = Done(map[string]string{"error": "bound wait with an empty hash"})
 	}
 	return l.Commit(ctx, func(tx pgx.Tx) error {
+		running, err := taskRunning(ctx, tx, t.id)
+		if err != nil || !running {
+			return err // Stop already committed. Do not write reply entries.
+		}
 		if _, err := tx.Exec(ctx, `UPDATE arclet_core.attempt SET state='done' WHERE task_id=$1 AND attempt_no=$2`, t.id, t.attempt); err != nil {
 			return err
 		}
@@ -648,7 +739,6 @@ func (l *Lease) finish(ctx context.Context, t *task, out Outcome, extra func(pgx
 				return err
 			}
 		}
-		var err error
 		switch out.kind {
 		case outDone:
 			if _, err = tx.Exec(ctx, `UPDATE arclet_core.task SET state='done', result=$2 WHERE id=$1`, t.id, out.result); err == nil {
@@ -683,6 +773,14 @@ func (l *Lease) finish(ctx context.Context, t *task, out Outcome, extra func(pgx
 		}
 		return err
 	})
+}
+
+// taskRunning serializes a worker transition with Cancel. Use a lock that
+// does not conflict with foreign-key references to this task.
+func taskRunning(ctx context.Context, tx pgx.Tx, id int64) (bool, error) {
+	var state string
+	err := tx.QueryRow(ctx, `SELECT state FROM arclet_core.task WHERE id=$1 FOR NO KEY UPDATE`, id).Scan(&state)
+	return state == "running", err
 }
 
 // ---- signals ------------------------------------------------------------------
