@@ -9,3 +9,7 @@ A durable, self-modifying agent runtime written in Go.
 **Status:** design. No implementation yet.
 
 - [ADR 0001: arclet core](docs/adr/0001-arclet-core.md)
+
+## Licence
+
+[FSL-1.1-ALv2](LICENSE.md) (Functional Source License, Apache-2.0 future licence): read, modify and self-host freely; no competing commercial offering; each release becomes Apache-2.0 two years after publication.
