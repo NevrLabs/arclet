@@ -1,0 +1,17 @@
+go version go1.26.0 darwin/arm64
+51d811344da60c5f7e56b8dc0a078f79a4f8f653eb610b8c0a039465312a2dee  gate.sh
+4e6d36239ffe9941c3bbd752daf61bcc4bc81cda3f0625ac61c6e13c4ed6c06c  go.mod
+68ded79506cbb8847bd46e7475e9cb90e12c3d89098a700e938866d05406ae79  go.sum
+go: downloading golang.org/x/crypto v0.59.0
+go: downloading golang.org/x/text v0.44.0
+go: downloading golang.org/x/mod v0.42.0
+go: downloading golang.org/x/sync v0.25.0
+go: downloading golang.org/x/tools v0.52.0
+go: downloading golang.org/x/sys v0.50.0
+go: upgraded go 1.25.0 => 1.26.0
+go: upgraded golang.org/x/crypto v0.42.0 => v0.59.0
+go: upgraded golang.org/x/sync v0.21.0 => v0.25.0
+go: upgraded golang.org/x/sys v0.47.0 => v0.50.0
+go: upgraded golang.org/x/text v0.29.0 => v0.44.0
+df51c9bb992dc1ecc08f7c45b7687df4758b2fdf4c76759605cd6778bfb13b97  go.mod
+c8b1d7068d2717a1204b290103f58b97af19684d21bca1b0f45c8c552812ad26  go.sum
