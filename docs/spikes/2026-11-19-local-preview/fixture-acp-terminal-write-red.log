@@ -1,0 +1,33 @@
+waiting for server to start.... done
+server started
+78194e16755707184394ac288b364af5883511ea2bfa5f5843a643d8dd3afff3  cmd/arclet/acp.go
+55edddf843b889a319f0dc69d41c30e2b5512775c5240432f28f805ccbfc07fa  cmd/arclet/acp_test.go
+5d0350b43954d4952d6c080331f02e786b43add8d34b6fe460b9bc3accf1e3c4  cmd/arclet/main.go
+2e43aa53f342f67564eabf90c15caa7169819baa56c3ba954a26f1719dc4525f  cmd/arclet/main_test.go
+a81397355db244dfb7ba204de434b618c086ce3893844b6e22c0a27b1a7c4215  cmd/arclet/skill.go
+8c4cd215408d6100ff081701ba06c5fbdb3854a8fc9f179e6ea28345686b6e46  cmd/arclet/skill_test.go
+95be262dabadf5f845e52014ff49c61caf5c7666b13f4ec58bcbae3e14c08220  cmd/arclet/tui.go
+6e3b38832c4d659a9adf529c524fc1e465c3b093a52af7d987db2504ff4fca55  cmd/arclet/tui_test.go
+cd1d84c8651793e686ea33d78e256fb23b553440ed976a4d3342821f5be9192a  internal/engine/conversation.go
+e8072f405f926996c676bafa6dc91859d4778a87af7d237a307eb032126eefc5  internal/engine/conversation_test.go
+4fbe5df8079b11d05a3deaff7bcc8cd774ad1f605872d38ba29cb480eb8d98b3  internal/engine/engine.go
+3747db4fa243e57948d2dc13516b3c032c60a96af4d4bd0764d60985b6b21258  internal/engine/engine_test.go
+9656e22f3bbb8ffbc5817cd5c07ad88d0e11efdb91e4d6655e074a0e27614d20  internal/engine/helpers_test.go
+2c17b917f32de9f6acce2f5df359d236f437a1e0b6a8cf4db7943c04241bd387  internal/engine/run.go
+d96771ce5b92f8f337f38b07b68e185892cd07b2a0da4b67b4f791a6127d189b  internal/engine/s2_test.go
+d67fb88ce95c67ef298bcd068961f2cb00f2c76a9970a01e05273222a42b0b66  internal/engine/schema.sql
+80d9c138d89492e36b6a480c01e4f66097112e57dd751d2f47eb3ac647f81956  internal/openai/client.go
+080c3aecfb80c8eecee81974f1fce2d84d0e3f62bda6ddc5572df2277cb13f8d  internal/openai/client_test.go
+c8bd58e4e31096b1a80802ec4a69afe63722f3b3b931705174a1e099abd60ccf  internal/secrets/store.go
+ea3f9c9e67d97f753c01fa5dda16da30ee91f4d455f9d29b150358f3bcfa977d  internal/secrets/store_test.go
+48ada2717ed6b25584a628ad861bc2f62f4f393356abd3fd91ef3906b16bb191  go.mod
+7b48b69ad5031be185ea2d57d39fba4f7fb70e91c146e27fe4c25e8b2923b013  go.sum
+3d4ac1d966dfa391003d1d1e39ea81d71682caab2c897ec722216f6e03118c45  docs/plans/preview-smoke.py
+9261acce5253c7df11fae59540d16ca2212074c705390abdb719a5868dd489ea  docs/plans/tui-smoke.py
+all modules verified
+=== RUN   TestACPRecoveryWhenTerminalWriteFails
+    acp_test.go:102: terminal write failure lost recovery ID: posts=1, stderr=""
+--- FAIL: TestACPRecoveryWhenTerminalWriteFails (0.00s)
+FAIL
+FAIL	github.com/NevrLabs/arclet/cmd/arclet	0.539s
+FAIL

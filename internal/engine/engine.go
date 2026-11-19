@@ -176,15 +176,27 @@ func (e *Engine) CreateSession(ctx context.Context, id string) error {
 	return err
 }
 
-// Submit admits a task exactly once per (session, requestID).
+// Submit admits a task and its inbox entry exactly once per (session, requestID).
 func (e *Engine) Submit(ctx context.Context, session, requestID, kind string, input any) (int64, error) {
+	raw := mustJSON(input)
+	return e.submit(ctx, session, requestID, kind, raw, raw)
+}
+
+func (e *Engine) submit(ctx context.Context, session, requestID, kind string, raw, request json.RawMessage) (int64, error) {
 	if requestID == "" {
 		return 0, errors.New("request_id is required")
 	}
-	raw := mustJSON(input)
-	h := sha256.Sum256(append([]byte(kind+"\x00"), raw...))
+	h := sha256.Sum256(append([]byte(kind+"\x00"), request...))
 	var id int64
 	err := pgx.BeginFunc(ctx, e.Pool, func(tx pgx.Tx) error {
+		if kind == TurnKind || kind == MemoryKind {
+			// Allocate in commit order within a conversation. A higher turn ID
+			// must not become runnable while a lower turn ID is still invisible.
+			var one int
+			if err := tx.QueryRow(ctx, `SELECT 1 FROM arclet_core.session WHERE id=$1 FOR NO KEY UPDATE`, session).Scan(&one); err != nil {
+				return err
+			}
+		}
 		if err := tx.QueryRow(ctx, `SELECT nextval('arclet_core.task_id_seq')`).Scan(&id); err != nil {
 			return err
 		}
@@ -194,7 +206,14 @@ func (e *Engine) Submit(ctx context.Context, session, requestID, kind string, in
 			return err
 		}
 		if tag.RowsAffected() == 1 {
-			_, err = tx.Exec(ctx, `INSERT INTO arclet_core.task(id, session_id, kind, input) VALUES ($1,$2,$3,$4)`, id, session, kind, raw)
+			_, err = tx.Exec(ctx, `WITH task AS (
+				INSERT INTO arclet_core.task(id, session_id, kind, input) VALUES ($1,$2,$3,$4) RETURNING id
+			), inbox AS (
+				INSERT INTO arclet_core.entry(session_id, task_id, kind, body)
+				SELECT $2, id, 'inbox', jsonb_build_object('request_id', $5::text, 'kind', $3::text, 'input', $4::jsonb)
+				FROM task RETURNING id
+			)
+			INSERT INTO arclet_core.outbox(entry_id) SELECT id FROM inbox`, id, session, kind, raw, requestID)
 			if err == nil && e.beforeSubmitCommit != nil {
 				e.beforeSubmitCommit()
 			}
@@ -568,6 +587,10 @@ func (l *Lease) run(ctx context.Context, t *task) error {
 	switch t.kind {
 	case "model":
 		return l.runModel(ctx, t)
+	case TurnKind:
+		return l.runTurn(ctx, t)
+	case MemoryKind:
+		return l.runMemory(ctx, t)
 	case "tool":
 		if out, err = l.runTool(ctx, t); err != nil {
 			return err // fence or storage, not a tool result

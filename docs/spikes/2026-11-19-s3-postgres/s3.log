@@ -1,0 +1,65 @@
+b978a5ab219f557467ed33c59f44b05d4c82dd970fb7062ea80fcf556d926d6b  docs/spikes/2026-11-19-s3-postgres/run.sh
+Darwin 25.6.0 arm64
+26.6.2
+2026-11-19T11:38:19Z
+scratch=/private/tmp/arclet-s3.0SOBOj
+postgresql-18.7.0-aarch64-apple-darwin.tar.gz: OK
+postgres (PostgreSQL) 18.7
+waiting for server to start.... done
+server started
+idle sample: PID PPID RSS_KiB COMMAND
+34211     1  12608 /private/tmp/arclet-s3.0SOBOj/pg/bin/postgres
+34212 34211   3408 postgres: io worker 0
+34213 34211   3072 postgres: io worker 1
+34214 34211   3072 postgres: io worker 2
+34215 34211   3216 postgres: checkpointer 
+34216 34211   3168 postgres: background writer 
+34218 34211   3248 postgres: walwriter 
+34219 34211   4800 postgres: autovacuum launcher 
+34220 34211   4448 postgres: logical replication launcher 
+idle RSS: summed ps RSS=41040 KiB across 9 processes (postmaster + direct children)
+WARNING: password file "/dev/null" is not a plain file
+pg_ctl: another server might be running; trying to start server anyway
+waiting for server to start.... stopped waiting
+pg_ctl: could not start server
+Examine the log output.
+2026-11-19 18:38:37.256 WIB [34230] FATAL:  lock file "postmaster.pid" already exists
+2026-11-19 18:38:37.256 WIB [34230] HINT:  Is another postmaster (PID 34211) running in data directory "/private/tmp/arclet-s3.0SOBOj/src"?
+WARNING: password file "/dev/null" is not a plain file
+PASS: live PGDATA refused second startup; original still serves queries
+WARNING: password file "/dev/null" is not a plain file
+WARNING: password file "/dev/null" is not a plain file
+WARNING: password file "/dev/null" is not a plain file
+WARNING: password file "/dev/null" is not a plain file
+0b0008c12e1ffa76b08775ba40fd3f18ace8beb0cf4a85d9c57596d08bd02900  backup.tar
+WARNING: password file "/dev/null" is not a plain file
+WARNING: password file "/dev/null" is not a plain file
+WARNING: password file "/dev/null" is not a plain file
+pg_restore: error: input file does not appear to be a valid archive (too short?)
+Backup rejected: pg_restore --list failed; not publishing
+backup.tar: OK
+PASS: rejected backup left the previous good artifact unchanged
+waiting for server to start.... done
+server started
+WARNING: password file "/dev/null" is not a plain file
+WARNING: password file "/dev/null" is not a plain file
+fsync|on|
+listen_addresses||
+max_connections|20|
+server_version|18.7|
+shared_buffers|4096|8kB
+plpgsql|1.0
+WARNING: password file "/dev/null" is not a plain file
+WARNING: password file "/dev/null" is not a plain file
+WARNING: password file "/dev/null" is not a plain file
+WARNING: password file "/dev/null" is not a plain file
+WARNING: password file "/dev/null" is not a plain file
+PASS: published artifact restored into different scratch PGDATA; role, owner and rows verified
+WARNING: password file "/dev/null" is not a plain file
+waiting for server to shut down.... done
+server stopped
+WARNING: password file "/dev/null" is not a plain file
+waiting for server to shut down.... done
+server stopped
+S3 scratch slice exit=0
+exit=0

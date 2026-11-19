@@ -153,7 +153,7 @@ func (l *Lease) runModel(ctx context.Context, t *task) error {
 		inK, inN   int
 		retryAfter time.Time
 		commitRes  = make(chan commitDone, 1)
-		// pubMu orders a checkpoint's completion time against the loop's clock
+		// pubMu orders a checkpoint result's publication against the loop's clock
 		// sample: a result timed before that sample is already in commitRes.
 		pubMu sync.Mutex
 	)
@@ -189,7 +189,7 @@ func (l *Lease) runModel(ctx context.Context, t *task) error {
 			pieces = append([]piece(nil), pieces[inK:]...)
 			// Progress made in time ends the stop; if the remaining backlog is
 			// still over a threshold, the loop top starts a fresh deadline.
-			// A commit that returned after the deadline does not count.
+			// A result timestamped at or after the deadline does not count.
 			if !stoppedAt.IsZero() && res.at.Before(stoppedAt.Add(lim.CancelAfter)) {
 				stoppedAt = time.Time{}
 			}
@@ -219,15 +219,15 @@ func (l *Lease) runModel(ctx context.Context, t *task) error {
 		}
 		pubMu.Unlock()
 		if queued != nil {
-			// A checkpoint finished at or before this sample; onCommit ends the
-			// stop only if it finished before the deadline.
+			// This result was published before the clock sample. onCommit
+			// clears the stop only for a success timestamped before the deadline.
 			if exit, err := onCommit(*queued); exit {
 				return err
 			}
 			continue
 		}
-		// Cancel deadline: a checkpoint that finishes after it does not count,
-		// and no commit in flight can postpone it.
+		// No timely success was published; do not wait for an in-flight
+		// checkpoint before cancelling the model.
 		if !stoppedAt.IsZero() && !now.Before(stoppedAt.Add(lim.CancelAfter)) {
 			cancelModel()
 			l.e.tr("cancel", len(pending))
@@ -352,7 +352,7 @@ func (l *Lease) runModel(ctx context.Context, t *task) error {
 
 type commitDone struct {
 	err error
-	at  time.Time // when the commit returned
+	at  time.Time // worker timestamp at publication, not the DB commit time
 }
 
 // interruptSelf closes this runtime's own attempt as interrupted once storage

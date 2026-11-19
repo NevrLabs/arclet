@@ -3,6 +3,11 @@
 CREATE SCHEMA arclet_core;
 SET search_path = arclet_core;
 
+CREATE TABLE secrets (
+  name   text PRIMARY KEY,
+  sealed bytea NOT NULL CHECK (octet_length(sealed) BETWEEN 41 AND 4136)
+);
+
 CREATE TABLE session (
   id         text PRIMARY KEY,
   created_at timestamptz NOT NULL DEFAULT clock_timestamp()

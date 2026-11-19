@@ -1,0 +1,28 @@
+ProductName:		macOS
+ProductVersion:		26.6.2
+BuildVersion:		25G83
+llama.tar.gz: OK
+model.gguf: OK
+b3dff79d4ddb7fecda470d45c22f4de955b2d4d6772f2f46e1ded4e638e755f4  cmd/arclet/main.go
+1790a9f7baffd156047c2860b13f3a61d964118b7404ff6566b8426ede547ae4  internal/engine/conversation.go
+4f5c1b6047cc638d9f89eb45918a2c0f69e62eb0a01cf5ace3f20b8beb2294bd  internal/engine/conversation_test.go
+d688d8f589b6a2f8084db7ae62e84d2423a1c936055dfc20dd5ff45db5261382  internal/engine/engine.go
+3747db4fa243e57948d2dc13516b3c032c60a96af4d4bd0764d60985b6b21258  internal/engine/engine_test.go
+9656e22f3bbb8ffbc5817cd5c07ad88d0e11efdb91e4d6655e074a0e27614d20  internal/engine/helpers_test.go
+2c17b917f32de9f6acce2f5df359d236f437a1e0b6a8cf4db7943c04241bd387  internal/engine/run.go
+d96771ce5b92f8f337f38b07b68e185892cd07b2a0da4b67b4f791a6127d189b  internal/engine/s2_test.go
+c84dd34633c48470b3788a5e4ed5722f28ceb18be493e9dfbb206ef4f1a990e7  internal/engine/schema.sql
+c27f9e0206c896efe5c7c93568b9cd0c2c7be1fe5391fa2130a783f4fd427529  internal/openai/client.go
+41f2e868d4a46adbd4df8939d11e4e6989a369065a0506cbf16fc6b5d4eceb42  internal/openai/client_test.go
+927fd6c78f019873508cac313ebeac1e6b6656f9b97f82f6cfa4ed4a1b028b14  go.mod
+a5e7a8db07eba28dbde48bf9a54c4e9084a5a95ded581c0ff44c08b74e3dfe69  go.sum
+waiting for server to start.... done
+server started
+{"status":"ok"}
+> Arclet: Session note saved.
+> Arclet: Paris
+The project color is violet.
+> Arclet: Violet
+Arclet: Paris
+Arclet: Violet
+PASS: real local Qwen inference through Arclet; PostgreSQL history and note recovered after gateway restart.

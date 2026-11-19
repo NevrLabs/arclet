@@ -1,0 +1,533 @@
+#!/usr/bin/env python3
+"""Run against an empty disposable PostgreSQL 18 DB, with ARCLET_DSN set."""
+from contextlib import closing, contextmanager
+import http.client
+import http.server
+from runpy import run_path
+import json
+import os
+from pathlib import Path
+import re
+import secrets
+import select
+import shutil
+import socket
+import socketserver
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from urllib.parse import parse_qs, urlsplit
+
+
+class UnixHTTP(http.client.HTTPConnection):
+    def __init__(self, path):
+        super().__init__('arclet', timeout=3)
+        self.path = path
+
+    def connect(self):
+        self.sock = socket.socket(socket.AF_UNIX)
+        self.sock.settimeout(self.timeout)
+        self.sock.connect(str(self.path))
+
+
+@contextmanager
+def hold_ack(gateway_path):
+    """Forward admission to the real gateway and hold its 202 until released."""
+    received, release = threading.Event(), threading.Event()
+    posts = []
+
+    class HoldAck(http.server.BaseHTTPRequestHandler):
+        timeout = 5
+
+        def do_GET(self):
+            if self.path != '/session/pre-ack':
+                self.send_error(404)
+                return
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(b'[]')
+
+        def do_POST(self):
+            assert re.fullmatch(r'/session/[A-Za-z0-9_-]{1,64}', self.path)
+            body = self.rfile.read(int(self.headers['Content-Length']))
+            with closing(UnixHTTP(gateway_path)) as conn:
+                conn.request('POST', self.path, body, {'Content-Type': 'application/json'})
+                response = conn.getresponse()
+                ack = json.loads(response.read())
+                if response.status != 202 or ack['request'] != json.loads(body)['request']:
+                    self.send_error(502)
+                    return
+            posts.append(json.loads(body))
+            received.set()
+            release.wait()  # Do not send any response bytes to the client.
+
+        def log_message(self, *args):
+            pass
+
+    with tempfile.TemporaryDirectory(prefix='arclet-ack-') as home:
+        with socketserver.UnixStreamServer(str(Path(home) / 'gateway.sock'), HoldAck) as server:
+            worker = threading.Thread(target=server.serve_forever)
+            worker.start()
+            try:
+                yield home, received, posts
+            finally:
+                release.set()
+                server.shutdown()
+                worker.join()
+
+
+def quit_before_ack(binary, env, gateway_path, run_tui):
+    with hold_ack(gateway_path) as (home, received, posts):
+        capture = run_tui(binary, dict(env, ARCLET_HOME=home), 'pre-ack', 'first', '',
+                          before_ack=received)
+    assert len(posts) == 1 and posts[0]['prompt'] == 'first'
+    before, teardown, after = capture.partition(b'\x1b[?1049l')
+    assert b'Submitting...' in before and b'Arclet: Pending' not in before and b'Submission unconfirmed' not in before
+    match = re.search(rb'arclet history pre-ack ([a-f0-9]{32})`\. Do not resend', after)
+    assert teardown and match, 'TUI did not print the exact request lookup after quit before acknowledgment'
+    request = match[1].decode()
+    assert request == posts[0]['request'], 'exit hint named a different request'
+    return request
+
+
+@contextmanager
+def acp_client(binary, home):
+    with subprocess.Popen([binary, 'acp'], env={'ARCLET_HOME': home}, stdin=subprocess.PIPE,
+                          stdout=subprocess.PIPE, stderr=subprocess.PIPE) as child:
+        buffer = bytearray()
+
+        def send(method, params, **fields):
+            child.stdin.write(json.dumps(dict(jsonrpc='2.0', method=method, params=params, **fields)).encode() + b'\n')
+            child.stdin.flush()
+
+        def call(request, method, params):
+            send(method, params, id=request)
+            deadline = time.monotonic() + 8
+            updates = []
+            while True:
+                if b'\n' not in buffer:
+                    remaining = deadline - time.monotonic()
+                    assert remaining > 0 and select.select([child.stdout], [], [], remaining)[0], f'ACP timed out: {method}'
+                    chunk = os.read(child.stdout.fileno(), 4096)
+                    assert chunk, f'ACP closed before replying: {method}'
+                    buffer.extend(chunk)
+                    assert len(buffer) <= 128 * 1024
+                    continue
+                end = buffer.index(b'\n')
+                message = json.loads(buffer[:end])
+                del buffer[:end + 1]
+                assert message['jsonrpc'] == '2.0'
+                if 'id' in message:
+                    assert message['id'] == request
+                    return message, updates
+                assert message['method'] == 'session/update'
+                updates.append(message['params'])
+                assert len(updates) <= 8
+
+        try:
+            hello, updates = call(1, 'initialize', {'protocolVersion': 1})
+            assert hello['result']['protocolVersion'] == 1 and not updates
+            assert not hello['result'].get('agentCapabilities', {}).get('loadSession')
+            opened, updates = call(2, 'session/new', {'cwd': home, 'mcpServers': []})
+            session = opened['result']['sessionId']
+            assert re.fullmatch(r'[a-f0-9]{32}', session) and not updates
+            yield child, send, call, session
+        finally:
+            if child.poll() is None:
+                child.kill()
+                child.wait(timeout=3)
+
+
+def text_prompt(session, text):
+    return {'sessionId': session, 'prompt': [{'type': 'text', 'text': text}]}
+
+
+def acp_smoke(binary, env, turns=(('first', 'one'), ('acp-second', 'acp-two'))):
+    with acp_client(binary, env['ARCLET_HOME']) as (child, send, call, session):
+        refusal, updates = call(3, 'session/prompt', {'sessionId': session, 'prompt': [
+            {'type': 'image', 'mimeType': 'image/png', 'data': 'AA=='}]})
+        assert 'error' in refusal and not updates
+        for request, (text, expected) in enumerate(turns, start=4):
+            done, updates = call(request, 'session/prompt', text_prompt(session, text))
+            assert done['result']['stopReason'] == 'end_turn'
+            assert len(updates) == 1 and updates[0]['sessionId'] == session
+            update = updates[0]['update']
+            assert update['sessionUpdate'] == 'agent_message_chunk'
+            assert update['content']['type'] == 'text'
+            assert re.fullmatch(expected, update['content']['text']), 'unexpected ACP reply'
+        child.stdin.close()
+        assert child.wait(timeout=5) == 0
+        assert not child.stderr.read(), 'settled ACP turns should not print recovery hints'
+        return session
+
+
+def acp_boundaries(binary, home, query):
+    count = 'SELECT count(*) FROM arclet_core.submission'
+    before = query(count)
+    with acp_client(binary, home) as (child, send, call, session):
+        send('session/prompt', text_prompt(session, 'first'))
+        send('session/prompt', text_prompt(session, 'first'), id=None)
+        reply, updates = call('barrier', 'session/prompt', text_prompt('unknown', 'first'))
+        assert query(count) == before, 'ACP notification admitted work'
+        assert 'error' in reply and not updates
+        # Exercise the exact bound with a non-admitting request.
+        frame = b'{"jsonrpc":"2.0","id":5,"method":"initialize","params":{"protocolVersion":1}}'
+        limit = 128 * 1024
+        child.stdin.write(frame.ljust(limit - 1) + b'\n')
+        child.stdin.flush()
+        assert select.select([child.stdout], [], [], 5)[0], 'ACP rejected a frame at the limit'
+        assert json.loads(child.stdout.readline())['id'] == 5
+        try:
+            child.stdin.write(frame.ljust(limit) + b'\n')
+            child.stdin.flush()
+        except BrokenPipeError:
+            pass  # The reader may close before the last byte is written.
+        assert child.wait(timeout=5) != 0, 'ACP accepted an oversized frame'
+        assert child.stdout.read() == b'' and b'ACP frame exceeds 128 KiB' in child.stderr.read()
+        assert query(count) == before
+
+
+def acp_quit_before_ack(binary, gateway_path):
+    with hold_ack(gateway_path) as (home, received, posts):
+        with acp_client(binary, home) as (child, send, call, session):
+            send('session/prompt', text_prompt(session, 'first'), id=3)
+            assert received.wait(5), 'ACP turn did not reach durable admission'
+            blocked, updates = call(4, 'session/prompt', text_prompt(session, 'first'))
+            assert not updates and blocked['error']['data']['requestId'] == posts[0]['request']
+            child.stdin.close()
+            assert child.wait(timeout=5) == 0
+            assert not child.stdout.read(), 'unacknowledged ACP turn emitted a response'
+            diagnostic = child.stderr.read()
+    assert len(posts) == 1
+    request = posts[0]['request']
+    assert f'arclet history {session} {request}'.encode() in diagnostic, 'ACP lost the original request ID'
+    return session, request
+
+
+SKILL = '---\nname: demo\n---\nAnswer briefly.\n'
+
+
+class Provider(http.server.BaseHTTPRequestHandler):
+    def do_POST(self):
+        self.server.calls += 1
+        if self.headers.get('Authorization') != 'Bearer ' + self.server.fixture_token:
+            self.send_error(401)
+            return
+        req = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
+        messages = req['messages']
+        prompt = messages[-1]['content']
+        if prompt == 'first':
+            if messages != [{'role': 'user', 'content': 'first'}]:
+                self.send_error(400)
+                return
+            answer = 'one'
+        elif prompt == 'acp-second':
+            if messages != [{'role': 'user', 'content': 'first'},
+                            {'role': 'assistant', 'content': 'one'},
+                            {'role': 'user', 'content': 'acp-second'}]:
+                self.send_error(400)
+                return
+            answer = 'acp-two'
+        elif prompt == 'second':
+            if messages != [{'role': 'system', 'content': SKILL},
+                            {'role': 'user', 'content': 'Saved session note:\nblue\n\nfirst'},
+                            {'role': 'assistant', 'content': 'one'},
+                            {'role': 'user', 'content': 'second'}]:
+                self.send_error(400)
+                return
+            answer = 'two'
+        elif prompt == 'stalled':
+            if messages[0] != {'role': 'system', 'content': SKILL}:
+                self.send_error(400)
+                return
+            with self.server.stall_lock:
+                self.server.stall_calls += 1
+                first = self.server.stall_calls == 1
+            if first:
+                self.send_response(200)
+                self.send_header('Content-Type', 'text/event-stream')
+                self.end_headers()
+                self.wfile.write(b'data: {"choices":[{"delta":{"content":"partial"}}]}\n\n')
+                self.wfile.flush()
+                self.server.stalled.set()
+                self.server.release.wait(10)
+                return
+            answer = 'recovered'
+        elif prompt == 'third':
+            if messages != [{'role': 'system', 'content': SKILL},
+                            {'role': 'user', 'content': 'first'},
+                            {'role': 'assistant', 'content': 'one'},
+                            {'role': 'user', 'content': 'second'},
+                            {'role': 'assistant', 'content': 'two'},
+                            {'role': 'user', 'content': 'third'}]:
+                self.send_error(400)
+                return
+            answer = 'three'
+        else:
+            self.send_error(400)
+            return
+        self.send_response(200)
+        self.send_header('Content-Type', 'text/event-stream')
+        self.end_headers()
+        chunk = json.dumps({'choices': [{'delta': {'content': answer}}]})
+        self.wfile.write(f'data: {chunk}\n\ndata: [DONE]\n\n'.encode())
+
+    def log_message(self, *args):
+        pass
+
+
+def smoke(binary, home, provider):
+    env = dict(os.environ, ARCLET_HOME=home, ARCLET_MODEL='fixture',
+               ARCLET_PROVIDER_SECRET='fixture', ARCLET_ENDPOINT=f'http://127.0.0.1:{provider.server_port}/chat')
+    dsn = urlsplit(env['ARCLET_DSN'])
+    params = parse_qs(dsn.query)
+    assert dsn.password is None and params['host'][0].startswith('/')
+    pg = Path(os.environ.get('ARCLET_TEST_PSQL', 'psql')).parent
+    connection = ['-h', params['host'][0], '-p', params['port'][0], '-U', dsn.username]
+    db = dsn.path[1:]
+
+    def query(statement, database=db):
+        return subprocess.check_output([str(pg / 'psql'), '-XAt', '-v', 'ON_ERROR_STOP=1',
+                                        *connection, '-d', database, '-c', statement], text=True, timeout=5).strip()
+
+    def cli(*args, prompt=None):
+        return subprocess.run([binary, *args], env=env, input=prompt,
+                              text=True, capture_output=True, timeout=12, check=True).stdout
+
+    def submit(path, prompt, request='retry-note'):
+        with closing(UnixHTTP(path)) as conn:
+            conn.request('POST', '/session/smoke', json.dumps({'request': request, 'prompt': prompt}),
+                         {'Content-Type': 'application/json'})
+            response = conn.getresponse()
+            return response.status, response.read()
+
+    def rotate_token():
+        token = secrets.token_hex(24)
+        cli('secrets', 'set', 'fixture', prompt=token + '\n')
+        provider.fixture_token = token
+
+    keys = Path(home) / 'keys'
+    keys.mkdir()
+    keys.chmod(0o755)
+    blocked = subprocess.run([binary, 'init'], env=env, capture_output=True, timeout=5)
+    assert blocked.returncode != 0 and query("SELECT to_regnamespace('arclet_core') IS NULL") == 't'
+    keys.rmdir()
+    cli('init')
+    rotate_token()
+    fifo = Path(home) / 'public-token-input'
+    os.mkfifo(fifo)
+    fifo.chmod(0o666)
+    fd = os.open(fifo, os.O_RDONLY | os.O_NONBLOCK)
+    try:
+        with fifo.open('wb') as writer:
+            writer.write(secrets.token_hex(24).encode())
+        blocked = subprocess.run([binary, 'secrets', 'set', 'fixture'], env=env, stdin=fd,
+                                 text=True, capture_output=True, timeout=5)
+        assert blocked.returncode != 0 and 'private pipe' in blocked.stderr, 'public FIFO not refused'
+    finally:
+        os.close(fd)
+        fifo.unlink()
+    skill_file = Path(home) / 'skills' / 'demo' / 'SKILL.md'
+    skill_file.parent.mkdir(parents=True)
+    skill_file.write_text(SKILL, encoding='utf-8')
+    archive = Path(home) / 'fixture.dump'
+    stalled_task = """SELECT t.state || ':' || t.crash_count::text
+                      FROM arclet_core.task t WHERE t.session_id='smoke'
+                      AND t.input->>'prompt'='stalled'"""
+    for phase in ('first', 'second', 'recovered', 'restored'):
+        if phase == 'restored':
+            assert provider.fixture_token.encode() not in archive.read_bytes()
+            # Also inspect the uncompressed logical row, not just the compressed archive.
+            sealed = query("SELECT encode(sealed, 'hex') FROM arclet_core.secrets WHERE name='fixture'")
+            assert provider.fixture_token.encode() not in bytes.fromhex(sealed)
+            restore_db = 'arclet_restore_' + secrets.token_hex(6)
+            subprocess.run([str(pg / 'createdb'), *connection, restore_db], check=True, timeout=10)
+            subprocess.run([str(pg / 'pg_restore'), *connection, '-d', restore_db, '--exit-on-error', str(archive)],
+                           check=True, timeout=15)
+            restore_home = Path(home) / 'r'
+            env['ARCLET_HOME'] = str(restore_home)
+            env['ARCLET_DSN'] = f'postgres://{dsn.netloc}/{restore_db}?{dsn.query}'
+            before = provider.calls
+            missing = subprocess.run([binary, 'serve'], env=env, text=True, capture_output=True, timeout=5)
+            assert missing.returncode != 0 and 'key directory' in missing.stderr and provider.calls == before
+            (restore_home / 'keys').mkdir(mode=0o700)
+            restore_key = restore_home / 'keys' / 'secret.key'
+            fd = os.open(restore_key, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+            with os.fdopen(fd, 'wb') as f:
+                f.write(secrets.token_bytes(32))
+            wrong = subprocess.run([binary, 'serve'], env=env, text=True, capture_output=True, timeout=5)
+            assert wrong.returncode != 0 and 'cannot resolve provider secret' in wrong.stderr
+            assert not (restore_home / 'gateway.sock').exists() and provider.calls == before
+            blocked = subprocess.run([binary, 'secrets', 'set', 'fixture'], env=env,
+                                     input=secrets.token_hex(24), text=True, capture_output=True, timeout=5)
+            assert blocked.returncode != 0
+            assert query("SELECT encode(sealed, 'hex') FROM arclet_core.secrets WHERE name='fixture'", restore_db) == sealed
+            assert query(stalled_task, restore_db) == 'ready:0'
+            shutil.copyfile(Path(home) / 'keys' / 'secret.key', restore_key)
+        env['ARCLET_SKILL'] = 'demo' if phase == 'second' else ''
+        gateway = subprocess.Popen([binary, 'serve'], env=env)
+        try:
+            path = Path(env['ARCLET_HOME']) / 'gateway.sock'
+            until = time.monotonic() + 5
+            while time.monotonic() < until:
+                if gateway.poll() is not None:
+                    raise RuntimeError(f'gateway exited {gateway.returncode}')
+                try:
+                    with socket.socket(socket.AF_UNIX) as sock:
+                        sock.connect(str(path))
+                    break
+                except OSError:
+                    time.sleep(.02)
+            else:
+                raise RuntimeError('gateway socket not ready')
+            assert path.stat().st_mode & 0o777 == 0o600
+            duplicate = subprocess.run([binary, 'serve'], env=env, text=True,
+                                       capture_output=True, timeout=5)
+            assert duplicate.returncode != 0 and 'gateway lock' in duplicate.stderr
+            if phase == 'first':
+                assert cli('sessions') == '', 'new database must have no listed sessions'
+                query("INSERT INTO arclet_core.session(id) SELECT 'page-' || lpad(i::text, 2, '0') "
+                      "FROM generate_series(0, 50) AS n(i) ORDER BY i % 2, i DESC")
+                query("INSERT INTO arclet_core.session(id) VALUES ('!not-a-cli-id')")
+                session_rows = "SELECT ctid, xmin, id, created_at FROM arclet_core.session ORDER BY id"
+                before_listing = query(session_rows)
+                assert cli('sessions').splitlines() == [f'page-{i:02}' for i in range(50)]
+                assert cli('sessions', 'page-49') == 'page-50\n'
+                assert cli('sessions', 'page-50') == ''
+                for cursor in ('bad%2Fcursor', '%', 'page-00&after=page-01'):
+                    with closing(UnixHTTP(path)) as conn:
+                        conn.request('GET', '/sessions?after=' + cursor)
+                        response = conn.getresponse()
+                        assert response.status == 400
+                        response.read()
+                invalid = subprocess.run([binary, 'sessions', 'bad/cursor'], env=env, text=True,
+                                         capture_output=True, timeout=5)
+                assert invalid.returncode != 0 and 'cursor' in invalid.stderr
+                assert query(session_rows) == before_listing, 'listing changed persisted session rows'
+                assert query('SELECT count(*) FROM arclet_core.lease') == '0'
+                assert query('SELECT count(*) FROM arclet_core.task') == '0'
+                query("DELETE FROM arclet_core.session WHERE id LIKE 'page-%' OR id='!not-a-cli-id'")
+                assert provider.calls == 0, 'listing sessions must not call the model'
+                print('PASS: session listing is read-only, sorted and paginated')
+                acp_boundaries(binary, home, query)
+                assert provider.calls == 0
+                print('PASS: ACP ignored prompt notifications and enforced the 128 KiB frame limit')
+                session = acp_smoke(binary, env)
+                assert cli('history', session) == 'You: first\nArclet: one\nYou: acp-second\nArclet: acp-two\n'
+                assert query("SELECT count(*) FROM arclet_core.submission WHERE session_id='" + session + "'") == '2'
+                assert provider.calls == 2, 'ACP must call the provider only for the two valid prompts'
+                print('PASS: ACP stdio completed two committed turns; unsupported content was not admitted')
+                session, request = acp_quit_before_ack(binary, path)
+                assert query("SELECT request_id FROM arclet_core.submission WHERE session_id='" + session + "'") == request
+                until = time.monotonic() + 5
+                while cli('history', session, request) != 'You: first\nArclet: one\n':
+                    assert time.monotonic() < until, 'turn did not complete after ACP quit before acknowledgment'
+                    time.sleep(.05)
+                print('PASS: ACP quit before acknowledgment; stderr recovered the only admitted turn')
+                with acp_client(binary, home) as (child, send, _, session):
+                    child.stdout.close()
+                    send('session/prompt', text_prompt(session, 'first'), id=3)
+                    status = child.wait(timeout=8)
+                    assert status == 1, f'ACP did not handle the broken stdout pipe: exit {status}'
+                    diagnostic = child.stderr.read()
+                request = query("SELECT request_id FROM arclet_core.submission WHERE session_id='" + session + "'")
+                assert re.fullmatch(r'[a-f0-9]{32}', request), 'expected exactly one admitted ACP turn'
+                assert f'arclet history {session} {request}'.encode() in diagnostic
+                assert b'ACP output write failed' in diagnostic
+                assert cli('history', session, request) == 'You: first\nArclet: one\n'
+                print('PASS: ACP handled a real broken stdout pipe and recovered one committed turn')
+                result = cli('chat', 'smoke', prompt='first\n')
+                assert 'Arclet: one' in result, result
+                rotate_token()
+                run_tui = run_path(str(Path(__file__).with_name('tui-smoke.py')))['run_tui']
+                capture = run_tui(binary, env, 'rotation', 'first', 'one')
+                assert 'Arclet: one' in cli('history', 'rotation')
+                request = quit_before_ack(binary, env, path, run_tui)
+                assert query("SELECT count(*) FROM arclet_core.submission WHERE session_id='pre-ack'") == '1'
+                until = time.monotonic() + 5
+                while cli('history', 'pre-ack', request) != 'You: first\nArclet: one\n':
+                    assert time.monotonic() < until, 'turn did not complete after TUI quit before acknowledgment'
+                    time.sleep(.05)
+                print('PASS: quit before POST acknowledgment; exit hint recovered one admitted turn')
+                if output := os.environ.get('ARCLET_TEST_TUI_CAPTURE'):
+                    Path(output).write_bytes(capture)
+                assert submit(path, '/remember blue')[0] == 202
+                result = cli('chat', 'smoke', prompt='/memory\n')
+                assert 'Arclet: Saved session note:\nblue' in result, result
+            elif phase == 'second':
+                assert 'Arclet: Saved session note:\nblue' in cli('history', 'smoke')
+                result = cli('chat', 'smoke', prompt='second\n/forget\n')
+                assert 'Arclet: two' in result and 'Arclet: Session note cleared.' in result, result
+                assert submit(path, '/remember blue')[0] == 202
+                assert submit(path, '/remember red')[0] == 409
+                result = cli('chat', 'smoke', prompt='/memory\nthird\n')
+                assert 'Arclet: No saved session note.' in result and 'Arclet: three' in result, result
+                history = cli('history', 'smoke')
+                assert history.count('You: /remember blue\n') == 1 and 'Arclet: three' in history, history
+                pending_capture = run_tui(binary, env, 'smoke', 'stalled', '', pending=True)
+                assert provider.stalled.wait(5), 'provider did not start the accepted turn'
+                recovery = re.search(rb'arclet history smoke ([a-f0-9]{32})', pending_capture)
+                assert recovery, 'TUI did not print the exact request lookup on exit'
+                stalled_request = recovery[1].decode()
+                assert stalled_request == query("SELECT s.request_id FROM arclet_core.submission s "
+                                                "JOIN arclet_core.task t ON t.id=s.task_id "
+                                                "WHERE t.session_id='smoke' AND t.input->>'prompt'='stalled'")
+                assert 'Arclet: running (' + stalled_request + ')' in cli('history', 'smoke', stalled_request)
+                gateway.terminate()
+                assert gateway.wait(timeout=10) == 0
+                provider.release.set()
+                sql = """SELECT a.state || ':' || t.crash_count::text
+                         FROM arclet_core.task t JOIN arclet_core.attempt a ON a.task_id=t.id
+                         WHERE t.session_id='smoke' AND t.input->>'prompt'='stalled'"""
+                assert query(sql) == 'drained:0'
+                assert query(stalled_task) == 'ready:0'
+                subprocess.run([str(pg / 'pg_dump'), *connection, '-d', db, '-Fc', '-f', str(archive)],
+                               check=True, timeout=15)
+            elif phase == 'recovered':
+                assert 'smoke' in cli('sessions').splitlines(), 'session missing after gateway restart'
+                run_tui(binary, env, 'smoke', '', 'recovered')
+                assert query(stalled_task) == 'done:0' and provider.stall_calls == 2
+                for i in range(16):
+                    assert submit(path, '/memory', request=f'after-stall-{i}')[0] == 202
+                assert 'You: stalled\n' not in cli('history', 'smoke')
+                assert cli('history', 'smoke', stalled_request) == 'You: stalled\nArclet: recovered\n'
+                missing = subprocess.run([binary, 'history', 'smoke', 'missing'], env=env,
+                                         text=True, capture_output=True, timeout=5)
+                assert missing.returncode != 0 and 'HTTP 404' in missing.stderr
+                assert provider.stall_calls == 2
+                if output := os.environ.get('ARCLET_TEST_TUI_CAPTURE'):
+                    Path(output + '.pending').write_bytes(pending_capture)
+            else:
+                run_tui(binary, env, 'smoke', '', 'recovered')
+                assert query(stalled_task, restore_db) == 'done:0'
+                assert 'Arclet: one' in cli('chat', 'after-restore', prompt='first\n')
+                assert provider.calls == before + 2
+        finally:
+            gateway.terminate()
+            try:
+                assert gateway.wait(timeout=8) == 0
+            except subprocess.TimeoutExpired:
+                gateway.kill()
+                gateway.wait()
+                raise
+
+
+if __name__ == '__main__':
+    if not os.environ.get('ARCLET_DSN'):
+        sys.exit('ARCLET_DSN must point to a disposable uninitialized PostgreSQL database')
+    # Keep AF_UNIX path short on macOS.
+    with tempfile.TemporaryDirectory(prefix='arclet-') as home, http.server.ThreadingHTTPServer(('127.0.0.1', 0), Provider) as provider:
+        provider.stall_lock = threading.Lock()
+        provider.stall_calls = 0
+        provider.calls = 0
+        provider.stalled = threading.Event()
+        provider.release = threading.Event()
+        worker = threading.Thread(target=provider.serve_forever, daemon=True)
+        worker.start()
+        try:
+            smoke(str(Path(sys.argv[1]).resolve()), home, provider)
+        finally:
+            provider.shutdown()
+    print('PASS: terminal → Unix socket → PostgreSQL → SSE fixture, duplicate gateway refused, history and model context recovered after restart')

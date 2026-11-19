@@ -123,6 +123,35 @@ func TestAdmission(t *testing.T) {
 		t.Fatal("empty request_id accepted")
 	}
 	wantEq(t, "tasks after rejected submissions", q[int64](t, e, `SELECT count(*) FROM arclet_core.task`), int64(1))
+	wantEq(t, "inbox entries", q[int64](t, e, `SELECT count(*) FROM arclet_core.entry`), int64(1))
+	wantEq(t, "inbox for the original request", q[bool](t, e, `SELECT EXISTS (
+		SELECT 1 FROM arclet_core.entry WHERE session_id='s' AND task_id=$1 AND attempt_no IS NULL
+		AND kind='inbox' AND body = '{"request_id":"req-1","kind":"approve","input":{"x":1}}'::jsonb)`, ids[0]), true)
+	wantEq(t, "outbox for the inbox", q[int64](t, e, `SELECT count(*) FROM arclet_core.outbox o
+		JOIN arclet_core.entry en ON en.id=o.entry_id WHERE en.task_id=$1 AND en.kind='inbox'`, ids[0]), int64(1))
+}
+
+func TestAdmissionRollsBackIfOutboxFails(t *testing.T) {
+	e := newEngine(t, newDB(t), "a", fastLimits())
+	ctx := context.Background()
+	must(t, e.CreateSession(ctx, "s"))
+	_, err := e.Pool.Exec(ctx, `ALTER TABLE arclet_core.outbox ADD CONSTRAINT reject_outbox CHECK (false)`)
+	must(t, err)
+	_, err = e.Submit(ctx, "s", "r", "model", nil)
+	var pgErr *pgconn.PgError
+	if !errors.As(err, &pgErr) || pgErr.ConstraintName != "reject_outbox" {
+		t.Fatalf("submit error = %v, want outbox constraint failure", err)
+	}
+	wantEq(t, "no admission rows left after rollback", q[int64](t, e, `SELECT
+		(SELECT count(*) FROM arclet_core.submission) + (SELECT count(*) FROM arclet_core.task) +
+		(SELECT count(*) FROM arclet_core.entry) + (SELECT count(*) FROM arclet_core.outbox)`), int64(0))
+	_, err = e.Pool.Exec(ctx, `ALTER TABLE arclet_core.outbox DROP CONSTRAINT reject_outbox`)
+	must(t, err)
+	id, err := e.Submit(ctx, "s", "r", "model", nil)
+	must(t, err)
+	wantEq(t, "retry admitted with inbox and outbox", q[int64](t, e, `SELECT count(*) FROM arclet_core.outbox o
+		JOIN arclet_core.entry en ON en.id=o.entry_id JOIN arclet_core.submission s ON s.task_id=en.task_id
+		WHERE s.task_id=$1 AND s.request_id='r' AND en.kind='inbox'`, id), int64(1))
 }
 
 // ---- signals ------------------------------------------------------------------
@@ -1144,7 +1173,8 @@ func TestStreamCancelDeadline(t *testing.T) {
 	wantEq(t, "crash count", crashes(t, e, id), 1)
 	wantEq(t, "entries", q[string](t, e, `SELECT string_agg(kind || ':' || attempt_no, ',' ORDER BY id) FROM arclet_core.entry WHERE task_id=$1`, id), "aborted:1,answer:2")
 	wantEq(t, "aborted bytes (the late checkpoint)", q[int](t, e, `SELECT length(body->>'text') FROM arclet_core.entry WHERE task_id=$1 AND kind='aborted'`, id), 16<<10)
-	wantEq(t, "outbox rows", q[int64](t, e, `SELECT count(*) FROM arclet_core.outbox`), int64(2))
+	wantEq(t, "stream outbox rows", q[int64](t, e, `SELECT count(*) FROM arclet_core.outbox o
+		JOIN arclet_core.entry en ON en.id=o.entry_id WHERE en.task_id=$1 AND en.kind IN ('aborted','answer')`, id), int64(2))
 	t.Logf("engine cancel %v and fake-model context cancelled %v after the stop; blocker released %v after the stop; retry opened %v after the blocker was released",
 		cancel[0].at.Sub(stop.at).Round(time.Millisecond), cancels[0].Sub(stop.at).Round(time.Millisecond),
 		storageBack.Sub(stop.at).Round(time.Millisecond), opens[1].Sub(storageBack).Round(time.Millisecond))
@@ -1236,7 +1266,7 @@ func TestStreamQueuedCommitBeatsDeadline(t *testing.T) {
 	}
 	wantEq(t, "committed bytes", q[int](t, e, `SELECT length(text) FROM arclet_core.live WHERE task_id=$1`, id), 16<<10)
 	time.Sleep(time.Until(stop.at.Add(10200 * time.Millisecond)))
-	resumed := time.Now()
+	released := time.Now()
 	close(resume) // ...and the loop samples the clock past the deadline with that success queued
 	close(tokens)
 	must(t, <-drive)
@@ -1244,8 +1274,8 @@ func TestStreamQueuedCommitBeatsDeadline(t *testing.T) {
 	wantEq(t, "opens", m.opens.Load(), int32(1))
 	wantEq(t, "attempts", attempts(t, e, id), "done")
 	wantEq(t, "answer bytes", q[int](t, e, `SELECT length(body->>'text') FROM arclet_core.entry WHERE task_id=$1 AND kind='answer'`, id), 96<<10)
-	t.Logf("checkpoint result published to the loop %v after the stop; loop resumed %v after the stop with it queued; no cancellation",
-		handed.Sub(stop.at).Round(time.Millisecond), resumed.Sub(stop.at).Round(time.Millisecond))
+	t.Logf("post-publication hook sampled %v after the stop; test released the parked loop %v after the stop with the result queued; no cancellation",
+		handed.Sub(stop.at).Round(time.Millisecond), released.Sub(stop.at).Round(time.Millisecond))
 }
 
 func TestStreamCancelDoesNotHangOnCheckpoint(t *testing.T) {
@@ -1306,11 +1336,11 @@ func TestRecoveryRunsTwice(t *testing.T) {
 		wantEq(t, fmt.Sprintf("aborted entries after recovery %d", i+1), q[int64](t, a, `SELECT count(*) FROM arclet_core.entry WHERE task_id=$1 AND kind='aborted'`, id), int64(1))
 		wantEq(t, fmt.Sprintf("outbox rows for it after recovery %d", i+1), q[int64](t, a,
 			`SELECT count(*) FROM arclet_core.outbox o JOIN arclet_core.entry en ON en.id = o.entry_id WHERE en.task_id=$1 AND en.kind='aborted'`, id), int64(1))
-		wantEq(t, "outbox rows", q[int64](t, a, `SELECT count(*) FROM arclet_core.outbox`), int64(1))
+		wantEq(t, "outbox rows", q[int64](t, a, `SELECT count(*) FROM arclet_core.outbox`), int64(2)) // inbox + aborted
 		wantEq(t, "crash count", crashes(t, a, id), 1)
 		wantEq(t, "attempts", attempts(t, a, id), "interrupted")
 	}
-	wantEq(t, "aborted bytes", q[int](t, a, `SELECT length(body->>'text') FROM arclet_core.entry WHERE task_id=$1`, id), 5000)
+	wantEq(t, "aborted bytes", q[int](t, a, `SELECT length(body->>'text') FROM arclet_core.entry WHERE task_id=$1 AND kind='aborted'`, id), 5000)
 }
 
 func TestNotifyLatency(t *testing.T) {

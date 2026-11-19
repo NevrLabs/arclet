@@ -1,0 +1,13 @@
+waiting for server to start.... done
+server started
+d5e2af7a5f720abf565e1a065cf8144c1f56c2e4d3b384e8950c05e25003a5e4  docs/plans/preview-smoke.py
+9261acce5253c7df11fae59540d16ca2212074c705390abdb719a5868dd489ea  docs/plans/tui-smoke.py
+9b1c8953cd734e6c4fc729be2ace3be54362302abeb56a139e571dfadcd97e8c  arclet
+Traceback (most recent call last):
+  File "/Users/rpw/work/arclet-preack.RZo1nn/docs/plans/preview-smoke.py", line 352, in <module>
+    smoke(str(Path(sys.argv[1]).resolve()), home, provider)
+  File "/Users/rpw/work/arclet-preack.RZo1nn/docs/plans/preview-smoke.py", line 270, in smoke
+    request = quit_before_ack(binary, env, path, run_tui)
+  File "/Users/rpw/work/arclet-preack.RZo1nn/docs/plans/preview-smoke.py", line 84, in quit_before_ack
+    assert teardown and match, 'TUI did not print the exact request lookup after quit before acknowledgment'
+AssertionError: TUI did not print the exact request lookup after quit before acknowledgment
