@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Run against an empty disposable PostgreSQL 18 DB, with ARCLET_DSN set."""
 from contextlib import closing, contextmanager
+from hashlib import sha256
 import http.client
 import http.server
 from runpy import run_path
@@ -13,6 +14,7 @@ import select
 import shutil
 import socket
 import socketserver
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -299,6 +301,13 @@ class Provider(http.server.BaseHTTPRequestHandler):
                 self.send_error(400)
                 return
             answer = 'acp-two'
+        elif prompt == 'hermes-continue':
+            if messages != [{'role': 'user', 'content': 'hello'},
+                            {'role': 'assistant', 'content': 'remember violet'},
+                            {'role': 'user', 'content': 'hermes-continue'}]:
+                self.send_error(400)
+                return
+            answer = 'violet'
         elif prompt == 'second':
             if messages != [{'role': 'system', 'content': SKILL},
                             {'role': 'user', 'content': 'Saved session note:\nblue\n\nfirst'},
@@ -366,6 +375,70 @@ class Provider(http.server.BaseHTTPRequestHandler):
 
     def log_message(self, *args):
         pass
+
+
+def hermes_import(binary, env, cli, query, provider):
+    fixture = Path(env['ARCLET_HOME']) / 'synthetic #?.db'
+    schema = Path(__file__).parents[1] / 'spikes/2026-11-20-import/hermes-schema.sql'
+    with closing(sqlite3.connect(fixture)) as db, db:
+        db.executescript(schema.read_text())
+        db.executemany('INSERT INTO sessions(id, source, title, parent_session_id, started_at) VALUES (?, ?, ?, ?, ?)', [
+            ('parent', 'cli', 'Synthetic parent', None, 100),
+            ('child', 'cli', 'Synthetic child', 'parent', 200),
+        ])
+        db.executemany('''INSERT INTO messages(id, session_id, role, content, tool_calls, timestamp, active, compacted)
+                          VALUES (?, ?, ?, ?, ?, ?, ?, ?)''', [
+            (1, 'child', 'tool', 'compacted result', None, 210, 0, 1),
+            (2, 'child', 'system', 'archived instruction', None, 209, 1, 0),
+            (3, 'child', 'user', '\x00json:[{"type":"text","text":"hello"},{"type":"image_url","image_url":"omit-me"}]', None, 208, 1, 0),
+            (4, 'child', 'assistant', None, '[{"function":{"name":"never_dispatch","arguments":"{}"}}]', 207, 1, 0),
+            (5, 'child', 'tool', 'old result', None, 206, 1, 0),
+            (6, 'child', 'assistant', 'remember violet', None, 205, 1, 0),
+            (7, 'child', 'user', sqlite3.Binary(b'not text'), None, 204, 1, 0),
+            (8, 'child', 'assistant', 'x' * 16385, None, 203, 1, 0),
+            (9, 'child', 'user', 'rewound', None, 202, 0, 0),
+            (10, 'child', 'assistant', None, '[malformed', 201, 1, 0),
+        ])
+    digest = sha256(fixture.read_bytes()).hexdigest()
+    print('synthetic SQLite fixture sha256:', digest)
+    fixture.chmod(0o400)
+    args = ('import', 'hermes', '--from', str(fixture))
+    dry = subprocess.run([binary, *args], env=dict(env, ARCLET_DSN='invalid'),
+                         text=True, capture_output=True, timeout=10)
+    assert dry.returncode == 0, f'Hermes import dry-run failed: {dry.stderr.strip()}'
+    assert 'dry-run: 2 sessions, 6 messages' in dry.stdout
+    assert '3 invalid messages' in dry.stdout and '1 rewound message' in dry.stdout
+    assert 'never_dispatch' not in dry.stdout and 'Synthetic child' not in dry.stdout
+    assert cli('sessions') == ''
+    child = 'hermes-' + sha256(b'child').hexdigest()[:56]
+    parent = 'hermes-' + sha256(b'parent').hexdigest()[:56]
+    archive = cli(*args, '--apply')
+    assert 'applied: 2 new sessions, 6 new messages' in archive
+    assert 'applied: 0 new sessions, 0 new messages' in cli(*args, '--apply')
+    assert sha256(fixture.read_bytes()).hexdigest() == digest
+    assert not list(fixture.parent.glob(fixture.name + '-*'))
+    assert cli('sessions').splitlines() == sorted([child, parent])
+    assert query("SELECT title || ':' || parent_session_id FROM arclet_core.hermes_session WHERE source_id='child'") == f'Synthetic child:{parent}'
+    for table in ('task', 'submission', 'attempt', 'intent'):
+        assert query(f'SELECT count(*) FROM arclet_core.{table}') == '0'
+    history = cli('history', child)
+    assert history.splitlines() == [
+        'Hermes tool: [tool result] compacted result', 'Hermes system: archived instruction',
+        'Hermes user: hello', 'Hermes assistant: [tool calls] [{"function":{"name":"never_dispatch","arguments":"{}"}}]',
+        'Hermes tool: [tool result] old result', 'Hermes assistant: remember violet',
+    ]
+    archived = subprocess.run([binary, 'history', child, 'hermes:3'], env=env,
+                              text=True, capture_output=True, timeout=5)
+    assert archived.returncode == 0 and archived.stdout == 'Hermes user: hello\n', 'archive needs its own lookup namespace'
+    missing = subprocess.run([binary, 'history', child, 'hermes-3'], env=env,
+                             text=True, capture_output=True, timeout=5)
+    assert missing.returncode != 0 and 'HTTP 404' in missing.stderr, 'archive row shadowed an unadmitted native request'
+    assert provider.calls == 0, 'import or history contacted the provider'
+    assert 'Arclet: violet' in cli('chat', child, prompt='hermes-continue\n')
+    assert cli('history', child) == history + 'You: hermes-continue\nArclet: violet\n'
+    assert provider.calls == 1
+    assert 'applied: 0 new sessions, 0 new messages' in cli(*args, '--apply')
+    print('PASS: Hermes dry-run, historical apply, stable rerun, unchanged source and bounded continuation')
 
 
 def smoke(binary, home, provider):
@@ -504,10 +577,11 @@ def smoke(binary, home, provider):
                 acp_boundaries(binary, home, query)
                 assert provider.calls == 0
                 print('PASS: ACP ignored prompt notifications and enforced the 128 KiB frame limit')
+                hermes_import(binary, env, cli, query, provider)
                 session = acp_smoke(binary, env)
                 assert cli('history', session) == 'You: first\nArclet: one\nYou: acp-second\nArclet: acp-two\n'
                 assert query("SELECT count(*) FROM arclet_core.submission WHERE session_id='" + session + "'") == '2'
-                assert provider.calls == 2, 'ACP must call the provider only for the two valid prompts'
+                assert provider.calls == 3, 'ACP must call the provider only for the two valid prompts'
                 print('PASS: ACP stdio completed two committed turns; unsupported content was not admitted')
                 session, request = acp_quit_before_ack(binary, path)
                 assert query("SELECT request_id FROM arclet_core.submission WHERE session_id='" + session + "'") == request

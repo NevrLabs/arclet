@@ -128,9 +128,20 @@ func (l *Lease) runTurn(ctx context.Context, t *task) error {
 	}
 	// ponytail: replay a bounded suffix of complete pairs; a newest pair
 	// that does not fit leaves no history. Add compaction for longer context.
-	rows, err := l.e.Pool.Query(ctx, `SELECT coalesce(input->>'prompt', input #>> '{}'), result->>'text'
+	rows, err := l.e.Pool.Query(ctx, `WITH recent AS (
+		SELECT id, coalesce(input->>'prompt', input #>> '{}') AS prompt, result->>'text' AS answer
 		FROM arclet_core.task WHERE session_id=$1 AND kind=$2 AND id<$3 AND state='done'
-		AND result ? 'text' ORDER BY id DESC LIMIT 16`, l.Session, TurnKind, t.id)
+		AND result ? 'text' ORDER BY id DESC LIMIT 16
+	), archive AS (
+		SELECT source_id, role, body, lead(role) OVER in_order AS next_role, lead(body) OVER in_order AS answer
+		FROM (SELECT source_id, role, body FROM arclet_core.hermes_message WHERE session_id=$1 AND replay
+			ORDER BY source_id DESC LIMIT 64) AS tail WINDOW in_order AS (ORDER BY source_id)
+	)
+	SELECT prompt, answer FROM (
+		SELECT true AS native, id, prompt, answer FROM recent
+		UNION ALL
+		SELECT false, source_id, body, answer FROM archive WHERE role='user' AND next_role='assistant'
+	) AS pairs ORDER BY native DESC, id DESC LIMIT 16`, l.Session, TurnKind, t.id)
 	if err != nil {
 		return err
 	}
