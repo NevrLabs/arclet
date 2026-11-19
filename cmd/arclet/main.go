@@ -51,7 +51,10 @@ func main() {
 }
 
 func run(ctx context.Context, args []string, in io.Reader, out io.Writer) error {
-	usage := errors.New("usage: arclet init | serve | secrets set NAME | sessions [after] | chat [session] | history [session [request]] | tui [session] | acp")
+	usage := errors.New("usage: arclet init | serve | secrets set NAME | sessions [after] | chat [session] | history [session [request]] | tui [session] | acp | import hermes --from PATH [--apply]")
+	if len(args) > 0 && args[0] == "import" {
+		return importHermes(ctx, args[1:], out)
+	}
 	if len(args) == 1 && args[0] == "acp" {
 		client, err := gatewayClient()
 		if err != nil {
@@ -90,7 +93,7 @@ func run(ctx context.Context, args []string, in io.Reader, out io.Writer) error 
 	if !validID(session) {
 		return errors.New("session must be 1–64 letters, digits, underscores or dashes")
 	}
-	if len(args) == 3 && !validID(args[2]) {
+	if len(args) == 3 && !validHistoryRequest(args[2]) {
 		return errors.New("request must be 1–64 letters, digits, underscores or dashes")
 	}
 	client, err := gatewayClient()
@@ -110,8 +113,10 @@ func run(ctx context.Context, args []string, in io.Reader, out io.Writer) error 
 		if tr.Request != args[2] {
 			return errors.New("gateway returned a different request")
 		}
-		fmt.Fprintf(out, "You: %s\n", display(tr.Prompt))
-		show(out, tr)
+		if !showHermes(out, tr) {
+			fmt.Fprintf(out, "You: %s\n", display(tr.Prompt))
+			show(out, tr)
+		}
 		return nil
 	}
 	var history []turn
@@ -119,6 +124,9 @@ func run(ctx context.Context, args []string, in io.Reader, out io.Writer) error 
 		return err
 	}
 	for _, tr := range history {
+		if showHermes(out, tr) {
+			continue
+		}
 		fmt.Fprintf(out, "You: %s\n", display(tr.Prompt))
 		if args[0] == "chat" && tr.State != "done" && tr.State != "faulted" {
 			tr, err = waitTurn(ctx, client, base, tr.Request)
@@ -523,15 +531,11 @@ func readSessions(w http.ResponseWriter, r *http.Request, e *engine.Engine) {
 
 func readTurns(w http.ResponseWriter, r *http.Request, e *engine.Engine, one bool) {
 	session, request := r.PathValue("session"), r.PathValue("request")
-	if !validID(session) || (one && !validID(request)) {
+	if !validID(session) || (one && !validHistoryRequest(request)) {
 		http.Error(w, "invalid identifier", http.StatusBadRequest)
 		return
 	}
-	rows, err := e.Pool.Query(r.Context(), `SELECT s.request_id, left(coalesce(t.input->>'prompt', t.input #>> '{}'), 16384), t.state,
-		coalesce(left(t.result->>'text', 65536), ''), coalesce(t.result->>'error', '')
-		FROM arclet_core.submission s JOIN arclet_core.task t ON t.id=s.task_id
-		WHERE s.session_id=$1 AND t.kind IN ($2, $3) AND ($4='' OR s.request_id=$4)
-		ORDER BY t.id DESC LIMIT 16`, session, engine.TurnKind, engine.MemoryKind, request)
+	rows, err := historyRows(r.Context(), e, session, request)
 	if err != nil {
 		http.Error(w, "cannot read session", http.StatusServiceUnavailable)
 		return
