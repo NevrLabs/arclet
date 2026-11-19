@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>dev.arclet.gateway</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>/absolute/path/to/.local/bin/arclet</string>
+        <string>serve</string>
+    </array>
+    <key>EnvironmentVariables</key>
+    <dict>
+        <key>ARCLET_DSN</key>
+        <string>postgres://arclet@localhost/arclet?sslmode=disable</string>
+        <key>ARCLET_ENDPOINT</key>
+        <string>http://127.0.0.1:8080/v1/chat/completions</string>
+        <key>ARCLET_MODEL</key>
+        <string>arclet-local</string>
+    </dict>
+    <key>RunAtLoad</key>
+    <true/>
+    <key>KeepAlive</key>
+    <dict>
+        <key>SuccessfulExit</key>
+        <false/>
+    </dict>
+    <key>ExitTimeOut</key>
+    <integer>15</integer>
+</dict>
+</plist>

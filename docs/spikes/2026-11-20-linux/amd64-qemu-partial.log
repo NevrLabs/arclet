@@ -1,0 +1,709 @@
+Colima Docker 29.5.2
+go.tar.gz: OK
+385d46d311ab3f761b7fdf3691104c2811f366152e363836460b14076c5370a1  docs/spikes/2026-11-20-linux/run-qwen.sh
+llama.tar.gz: OK
+207ad3b3132c478d139ef261d706a135d237edaa5ddfcfd872e8cde3c5e5617b  gate.sh
+b37a8e0ab394bd9133be7784a385c29732acee22f10d94d58102a4867a41ba6b  docs/spikes/2026-11-20-linux/run-in-container.sh
+b180c5dd347cdbd93b100eab324dbe639c41a1b41f42f99989dc4151ca870738  docs/spikes/2026-11-20-linux/check-systemd.py
+066075949d2c0635a9cfe241f5d91f3008465284d085ced4ec45da62a3734111  deploy/systemd/arclet.service
+d22b9825433dc3c3a76579b3282525a5537d5ddd70218e7dbdd147eb2e3ecfba  deploy/launchd/dev.arclet.gateway.plist
+deploy/launchd/dev.arclet.gateway.plist: OK
+Selecting previously unselected package systemd-sysv.
+(Reading database ... (Reading database ... 5%(Reading database ... 10%(Reading database ... 15%(Reading database ... 20%(Reading database ... 25%(Reading database ... 30%(Reading database ... 35%(Reading database ... 40%(Reading database ... 45%(Reading database ... 50%(Reading database ... 55%(Reading database ... 60%(Reading database ... 65%(Reading database ... 70%(Reading database ... 75%(Reading database ... 80%(Reading database ... 85%(Reading database ... 90%(Reading database ... 95%(Reading database ... 100%(Reading database ... 12517 files and directories currently installed.)
+Preparing to unpack .../0-systemd-sysv_257.13-1~deb13u1_arm64.deb ...
+Unpacking systemd-sysv (257.13-1~deb13u1) ...
+Selecting previously unselected package libdbus-1-3:arm64.
+Preparing to unpack .../1-libdbus-1-3_1.16.2-2_arm64.deb ...
+Unpacking libdbus-1-3:arm64 (1.16.2-2) ...
+Selecting previously unselected package dbus-bin.
+Preparing to unpack .../2-dbus-bin_1.16.2-2_arm64.deb ...
+Unpacking dbus-bin (1.16.2-2) ...
+Selecting previously unselected package dbus-session-bus-common.
+Preparing to unpack .../3-dbus-session-bus-common_1.16.2-2_all.deb ...
+Unpacking dbus-session-bus-common (1.16.2-2) ...
+Selecting previously unselected package libexpat1:arm64.
+Preparing to unpack .../4-libexpat1_2.9.0-1~deb13u1_arm64.deb ...
+Unpacking libexpat1:arm64 (2.9.0-1~deb13u1) ...
+Selecting previously unselected package dbus-daemon.
+Preparing to unpack .../5-dbus-daemon_1.16.2-2_arm64.deb ...
+Unpacking dbus-daemon (1.16.2-2) ...
+Selecting previously unselected package dbus-system-bus-common.
+Preparing to unpack .../6-dbus-system-bus-common_1.16.2-2_all.deb ...
+Unpacking dbus-system-bus-common (1.16.2-2) ...
+Selecting previously unselected package dbus.
+Preparing to unpack .../7-dbus_1.16.2-2_arm64.deb ...
+Unpacking dbus (1.16.2-2) ...
+Selecting previously unselected package libpython3.13-minimal:arm64.
+Preparing to unpack .../8-libpython3.13-minimal_3.13.5-2+deb13u5_arm64.deb ...
+Unpacking libpython3.13-minimal:arm64 (3.13.5-2+deb13u5) ...
+Selecting previously unselected package python3.13-minimal.
+Preparing to unpack .../9-python3.13-minimal_3.13.5-2+deb13u5_arm64.deb ...
+Unpacking python3.13-minimal (3.13.5-2+deb13u5) ...
+Setting up libpython3.13-minimal:arm64 (3.13.5-2+deb13u5) ...
+Setting up libexpat1:arm64 (2.9.0-1~deb13u1) ...
+Setting up python3.13-minimal (3.13.5-2+deb13u5) ...
+Selecting previously unselected package python3-minimal.
+(Reading database ... (Reading database ... 5%(Reading database ... 10%(Reading database ... 15%(Reading database ... 20%(Reading database ... 25%(Reading database ... 30%(Reading database ... 35%(Reading database ... 40%(Reading database ... 45%(Reading database ... 50%(Reading database ... 55%(Reading database ... 60%(Reading database ... 65%(Reading database ... 70%(Reading database ... 75%(Reading database ... 80%(Reading database ... 85%(Reading database ... 90%(Reading database ... 95%(Reading database ... 100%(Reading database ... 12943 files and directories currently installed.)
+Preparing to unpack .../python3-minimal_3.13.5-1_arm64.deb ...
+Unpacking python3-minimal (3.13.5-1) ...
+Selecting previously unselected package media-types.
+Preparing to unpack .../media-types_13.0.0_all.deb ...
+Unpacking media-types (13.0.0) ...
+Selecting previously unselected package libpython3.13-stdlib:arm64.
+Preparing to unpack .../libpython3.13-stdlib_3.13.5-2+deb13u5_arm64.deb ...
+Unpacking libpython3.13-stdlib:arm64 (3.13.5-2+deb13u5) ...
+Selecting previously unselected package python3.13.
+Preparing to unpack .../python3.13_3.13.5-2+deb13u5_arm64.deb ...
+Unpacking python3.13 (3.13.5-2+deb13u5) ...
+Selecting previously unselected package libpython3-stdlib:arm64.
+Preparing to unpack .../libpython3-stdlib_3.13.5-1_arm64.deb ...
+Unpacking libpython3-stdlib:arm64 (3.13.5-1) ...
+Setting up python3-minimal (3.13.5-1) ...
+Selecting previously unselected package python3.
+(Reading database ... (Reading database ... 5%(Reading database ... 10%(Reading database ... 15%(Reading database ... 20%(Reading database ... 25%(Reading database ... 30%(Reading database ... 35%(Reading database ... 40%(Reading database ... 45%(Reading database ... 50%(Reading database ... 55%(Reading database ... 60%(Reading database ... 65%(Reading database ... 70%(Reading database ... 75%(Reading database ... 80%(Reading database ... 85%(Reading database ... 90%(Reading database ... 95%(Reading database ... 100%(Reading database ... 13397 files and directories currently installed.)
+Preparing to unpack .../00-python3_3.13.5-1_arm64.deb ...
+Unpacking python3 (3.13.5-1) ...
+Selecting previously unselected package libmagic-mgc.
+Preparing to unpack .../01-libmagic-mgc_1%3a5.46-5_arm64.deb ...
+Unpacking libmagic-mgc (1:5.46-5) ...
+Selecting previously unselected package libmagic1t64:arm64.
+Preparing to unpack .../02-libmagic1t64_1%3a5.46-5_arm64.deb ...
+Unpacking libmagic1t64:arm64 (1:5.46-5) ...
+Selecting previously unselected package file.
+Preparing to unpack .../03-file_1%3a5.46-5_arm64.deb ...
+Unpacking file (1:5.46-5) ...
+Selecting previously unselected package libpam-systemd:arm64.
+Preparing to unpack .../04-libpam-systemd_257.13-1~deb13u1_arm64.deb ...
+Unpacking libpam-systemd:arm64 (257.13-1~deb13u1) ...
+Selecting previously unselected package libsframe1:arm64.
+Preparing to unpack .../05-libsframe1_2.44-3_arm64.deb ...
+Unpacking libsframe1:arm64 (2.44-3) ...
+Selecting previously unselected package binutils-common:arm64.
+Preparing to unpack .../06-binutils-common_2.44-3_arm64.deb ...
+Unpacking binutils-common:arm64 (2.44-3) ...
+Selecting previously unselected package libbinutils:arm64.
+Preparing to unpack .../07-libbinutils_2.44-3_arm64.deb ...
+Unpacking libbinutils:arm64 (2.44-3) ...
+Selecting previously unselected package libgprofng0:arm64.
+Preparing to unpack .../08-libgprofng0_2.44-3_arm64.deb ...
+Unpacking libgprofng0:arm64 (2.44-3) ...
+Selecting previously unselected package libctf-nobfd0:arm64.
+Preparing to unpack .../09-libctf-nobfd0_2.44-3_arm64.deb ...
+Unpacking libctf-nobfd0:arm64 (2.44-3) ...
+Selecting previously unselected package libctf0:arm64.
+Preparing to unpack .../10-libctf0_2.44-3_arm64.deb ...
+Unpacking libctf0:arm64 (2.44-3) ...
+Selecting previously unselected package libjansson4:arm64.
+Preparing to unpack .../11-libjansson4_2.14-2+b3_arm64.deb ...
+Unpacking libjansson4:arm64 (2.14-2+b3) ...
+Selecting previously unselected package binutils-aarch64-linux-gnu.
+Preparing to unpack .../12-binutils-aarch64-linux-gnu_2.44-3_arm64.deb ...
+Unpacking binutils-aarch64-linux-gnu (2.44-3) ...
+Selecting previously unselected package binutils.
+Preparing to unpack .../13-binutils_2.44-3_arm64.deb ...
+Unpacking binutils (2.44-3) ...
+Selecting previously unselected package libisl23:arm64.
+Preparing to unpack .../14-libisl23_0.27-1_arm64.deb ...
+Unpacking libisl23:arm64 (0.27-1) ...
+Selecting previously unselected package libmpfr6:arm64.
+Preparing to unpack .../15-libmpfr6_4.2.2-1_arm64.deb ...
+Unpacking libmpfr6:arm64 (4.2.2-1) ...
+Selecting previously unselected package libmpc3:arm64.
+Preparing to unpack .../16-libmpc3_1.3.1-1+b3_arm64.deb ...
+Unpacking libmpc3:arm64 (1.3.1-1+b3) ...
+Selecting previously unselected package cpp-14-aarch64-linux-gnu.
+Preparing to unpack .../17-cpp-14-aarch64-linux-gnu_14.2.0-19_arm64.deb ...
+Unpacking cpp-14-aarch64-linux-gnu (14.2.0-19) ...
+Selecting previously unselected package cpp-14.
+Preparing to unpack .../18-cpp-14_14.2.0-19_arm64.deb ...
+Unpacking cpp-14 (14.2.0-19) ...
+Selecting previously unselected package cpp-aarch64-linux-gnu.
+Preparing to unpack .../19-cpp-aarch64-linux-gnu_4%3a14.2.0-1_arm64.deb ...
+Unpacking cpp-aarch64-linux-gnu (4:14.2.0-1) ...
+Selecting previously unselected package cpp.
+Preparing to unpack .../20-cpp_4%3a14.2.0-1_arm64.deb ...
+Unpacking cpp (4:14.2.0-1) ...
+Selecting previously unselected package libbrotli1:arm64.
+Preparing to unpack .../21-libbrotli1_1.1.0-2+deb13u1_arm64.deb ...
+Unpacking libbrotli1:arm64 (1.1.0-2+deb13u1) ...
+Selecting previously unselected package libnghttp2-14:arm64.
+Preparing to unpack .../22-libnghttp2-14_1.64.0-1.1+deb13u1_arm64.deb ...
+Unpacking libnghttp2-14:arm64 (1.64.0-1.1+deb13u1) ...
+Selecting previously unselected package libnghttp3-9:arm64.
+Preparing to unpack .../23-libnghttp3-9_1.8.0-1_arm64.deb ...
+Unpacking libnghttp3-9:arm64 (1.8.0-1) ...
+Selecting previously unselected package libpsl5t64:arm64.
+Preparing to unpack .../24-libpsl5t64_0.21.2-1.1+b1_arm64.deb ...
+Unpacking libpsl5t64:arm64 (0.21.2-1.1+b1) ...
+Selecting previously unselected package librtmp1:arm64.
+Preparing to unpack .../25-librtmp1_2.4+20151223.gitfa8646d.1-2+b5_arm64.deb ...
+Unpacking librtmp1:arm64 (2.4+20151223.gitfa8646d.1-2+b5) ...
+Selecting previously unselected package libssh2-1t64:arm64.
+Preparing to unpack .../26-libssh2-1t64_1.11.1-1+deb13u2_arm64.deb ...
+Unpacking libssh2-1t64:arm64 (1.11.1-1+deb13u2) ...
+Selecting previously unselected package libcurl4t64:arm64.
+Preparing to unpack .../27-libcurl4t64_8.14.1-2+deb13u7_arm64.deb ...
+Unpacking libcurl4t64:arm64 (8.14.1-2+deb13u7) ...
+Selecting previously unselected package curl.
+Preparing to unpack .../28-curl_8.14.1-2+deb13u7_arm64.deb ...
+Unpacking curl (8.14.1-2+deb13u7) ...
+Selecting previously unselected package libcc1-0:arm64.
+Preparing to unpack .../29-libcc1-0_14.2.0-19_arm64.deb ...
+Unpacking libcc1-0:arm64 (14.2.0-19) ...
+Selecting previously unselected package libgomp1:arm64.
+Preparing to unpack .../30-libgomp1_14.2.0-19_arm64.deb ...
+Unpacking libgomp1:arm64 (14.2.0-19) ...
+Selecting previously unselected package libitm1:arm64.
+Preparing to unpack .../31-libitm1_14.2.0-19_arm64.deb ...
+Unpacking libitm1:arm64 (14.2.0-19) ...
+Selecting previously unselected package libatomic1:arm64.
+Preparing to unpack .../32-libatomic1_14.2.0-19_arm64.deb ...
+Unpacking libatomic1:arm64 (14.2.0-19) ...
+Selecting previously unselected package libasan8:arm64.
+Preparing to unpack .../33-libasan8_14.2.0-19_arm64.deb ...
+Unpacking libasan8:arm64 (14.2.0-19) ...
+Selecting previously unselected package liblsan0:arm64.
+Preparing to unpack .../34-liblsan0_14.2.0-19_arm64.deb ...
+Unpacking liblsan0:arm64 (14.2.0-19) ...
+Selecting previously unselected package libtsan2:arm64.
+Preparing to unpack .../35-libtsan2_14.2.0-19_arm64.deb ...
+Unpacking libtsan2:arm64 (14.2.0-19) ...
+Selecting previously unselected package libubsan1:arm64.
+Preparing to unpack .../36-libubsan1_14.2.0-19_arm64.deb ...
+Unpacking libubsan1:arm64 (14.2.0-19) ...
+Selecting previously unselected package libhwasan0:arm64.
+Preparing to unpack .../37-libhwasan0_14.2.0-19_arm64.deb ...
+Unpacking libhwasan0:arm64 (14.2.0-19) ...
+Selecting previously unselected package libgcc-14-dev:arm64.
+Preparing to unpack .../38-libgcc-14-dev_14.2.0-19_arm64.deb ...
+Unpacking libgcc-14-dev:arm64 (14.2.0-19) ...
+Selecting previously unselected package gcc-14-aarch64-linux-gnu.
+Preparing to unpack .../39-gcc-14-aarch64-linux-gnu_14.2.0-19_arm64.deb ...
+Unpacking gcc-14-aarch64-linux-gnu (14.2.0-19) ...
+Selecting previously unselected package gcc-14.
+Preparing to unpack .../40-gcc-14_14.2.0-19_arm64.deb ...
+Unpacking gcc-14 (14.2.0-19) ...
+Selecting previously unselected package gcc-aarch64-linux-gnu.
+Preparing to unpack .../41-gcc-aarch64-linux-gnu_4%3a14.2.0-1_arm64.deb ...
+Unpacking gcc-aarch64-linux-gnu (4:14.2.0-1) ...
+Selecting previously unselected package gcc.
+Preparing to unpack .../42-gcc_4%3a14.2.0-1_arm64.deb ...
+Unpacking gcc (4:14.2.0-1) ...
+Selecting previously unselected package libc-dev-bin.
+Preparing to unpack .../43-libc-dev-bin_2.41-12+deb13u4_arm64.deb ...
+Unpacking libc-dev-bin (2.41-12+deb13u4) ...
+Selecting previously unselected package linux-libc-dev.
+Preparing to unpack .../44-linux-libc-dev_6.12.117-1_all.deb ...
+Unpacking linux-libc-dev (6.12.117-1) ...
+Selecting previously unselected package libcrypt-dev:arm64.
+Preparing to unpack .../45-libcrypt-dev_1%3a4.4.38-1_arm64.deb ...
+Unpacking libcrypt-dev:arm64 (1:4.4.38-1) ...
+Selecting previously unselected package rpcsvc-proto.
+Preparing to unpack .../46-rpcsvc-proto_1.4.3-1+b1_arm64.deb ...
+Unpacking rpcsvc-proto (1.4.3-1+b1) ...
+Selecting previously unselected package libc6-dev:arm64.
+Preparing to unpack .../47-libc6-dev_2.41-12+deb13u4_arm64.deb ...
+Unpacking libc6-dev:arm64 (2.41-12+deb13u4) ...
+Selecting previously unselected package qemu-user.
+Preparing to unpack .../48-qemu-user_1%3a10.0.13+ds-0+deb13u1_arm64.deb ...
+Unpacking qemu-user (1:10.0.13+ds-0+deb13u1) ...
+Setting up media-types (13.0.0) ...
+Setting up systemd-sysv (257.13-1~deb13u1) ...
+Setting up libmagic-mgc (1:5.46-5) ...
+Setting up libbrotli1:arm64 (1.1.0-2+deb13u1) ...
+Setting up libmagic1t64:arm64 (1:5.46-5) ...
+Setting up binutils-common:arm64 (2.44-3) ...
+Setting up libpsl5t64:arm64 (0.21.2-1.1+b1) ...
+Setting up libnghttp2-14:arm64 (1.64.0-1.1+deb13u1) ...
+Setting up linux-libc-dev (6.12.117-1) ...
+Setting up libctf-nobfd0:arm64 (2.44-3) ...
+Setting up file (1:5.46-5) ...
+Setting up libgomp1:arm64 (14.2.0-19) ...
+Setting up libsframe1:arm64 (2.44-3) ...
+Setting up libjansson4:arm64 (2.14-2+b3) ...
+Setting up rpcsvc-proto (1.4.3-1+b1) ...
+Setting up libmpfr6:arm64 (4.2.2-1) ...
+Setting up librtmp1:arm64 (2.4+20151223.gitfa8646d.1-2+b5) ...
+Setting up qemu-user (1:10.0.13+ds-0+deb13u1) ...
+Setting up libdbus-1-3:arm64 (1.16.2-2) ...
+Setting up libmpc3:arm64 (1.3.1-1+b3) ...
+Setting up libatomic1:arm64 (14.2.0-19) ...
+Setting up libnghttp3-9:arm64 (1.8.0-1) ...
+Setting up libubsan1:arm64 (14.2.0-19) ...
+Setting up libhwasan0:arm64 (14.2.0-19) ...
+Setting up libcrypt-dev:arm64 (1:4.4.38-1) ...
+Setting up dbus-session-bus-common (1.16.2-2) ...
+Setting up libasan8:arm64 (14.2.0-19) ...
+Setting up libssh2-1t64:arm64 (1.11.1-1+deb13u2) ...
+Setting up libtsan2:arm64 (14.2.0-19) ...
+Setting up libbinutils:arm64 (2.44-3) ...
+Setting up dbus-system-bus-common (1.16.2-2) ...
+Creating group 'messagebus' with GID 996.
+Creating user 'messagebus' (System Message Bus) with UID 996 and GID 996.
+Setting up libisl23:arm64 (0.27-1) ...
+Setting up libc-dev-bin (2.41-12+deb13u4) ...
+Setting up libpython3.13-stdlib:arm64 (3.13.5-2+deb13u5) ...
+Setting up libcc1-0:arm64 (14.2.0-19) ...
+Setting up dbus-bin (1.16.2-2) ...
+Setting up liblsan0:arm64 (14.2.0-19) ...
+Setting up libitm1:arm64 (14.2.0-19) ...
+Setting up libpython3-stdlib:arm64 (3.13.5-1) ...
+Setting up libctf0:arm64 (2.44-3) ...
+Setting up libcurl4t64:arm64 (8.14.1-2+deb13u7) ...
+Setting up python3.13 (3.13.5-2+deb13u5) ...
+Setting up binutils-aarch64-linux-gnu (2.44-3) ...
+Setting up python3 (3.13.5-1) ...
+Setting up dbus-daemon (1.16.2-2) ...
+Setting up libgprofng0:arm64 (2.44-3) ...
+Setting up dbus (1.16.2-2) ...
+invoke-rc.d: could not determine current runlevel
+invoke-rc.d: policy-rc.d denied execution of start.
+Setting up cpp-14-aarch64-linux-gnu (14.2.0-19) ...
+Setting up libpam-systemd:arm64 (257.13-1~deb13u1) ...
+Setting up libc6-dev:arm64 (2.41-12+deb13u4) ...
+Setting up curl (8.14.1-2+deb13u7) ...
+Setting up libgcc-14-dev:arm64 (14.2.0-19) ...
+Setting up binutils (2.44-3) ...
+Setting up cpp-aarch64-linux-gnu (4:14.2.0-1) ...
+Setting up cpp-14 (14.2.0-19) ...
+Setting up cpp (4:14.2.0-1) ...
+Setting up gcc-14-aarch64-linux-gnu (14.2.0-19) ...
+Setting up gcc-aarch64-linux-gnu (4:14.2.0-1) ...
+Setting up gcc-14 (14.2.0-19) ...
+Setting up gcc (4:14.2.0-1) ...
+Processing triggers for systemd (257.13-1~deb13u1) ...
+Processing triggers for libc-bin (2.41-12+deb13u4) ...
+degraded
+Linux 6.8.0-117-generic aarch64
+Debian GNU/Linux 13 (trixie)
+systemd 257 (257.13-1~deb13u1)
++PAM +AUDIT +SELINUX +APPARMOR +IMA +IPE +SMACK +SECCOMP +GCRYPT -GNUTLS +OPENSSL +ACL +BLKID +CURL +ELFUTILS +FIDO2 +IDN2 -IDN +IPTC +KMOD +LIBCRYPTSETUP +LIBCRYPTSETUP_PLUGINS +LIBFDISK +PCRE2 +PWQUALITY +P11KIT +QRENCODE +TPM2 +BZIP2 +LZ4 +XZ +ZLIB +ZSTD +BPF_FRAMEWORK +BTF -XKBCOMMON -UTMP +SYSVINIT +LIBARCHIVE
+pg_ctl (PostgreSQL) 18.7 (Debian 18.7-1.pgdg13+2)
+go version go1.26.11 linux/arm64
+waiting for server to start.... done
+server started
+18.7 (Debian 18.7-1.pgdg13+2)
+67bedde630abf07c106161ba932714616dee7c7148509106d5e9ca52812c7fbe  cmd/arclet/acp.go
+55edddf843b889a319f0dc69d41c30e2b5512775c5240432f28f805ccbfc07fa  cmd/arclet/acp_test.go
+918df837be280117ada2a103409fe625d97b2b4cdaaf1ea384eb6089f1c33bfb  cmd/arclet/main.go
+2e43aa53f342f67564eabf90c15caa7169819baa56c3ba954a26f1719dc4525f  cmd/arclet/main_test.go
+a81397355db244dfb7ba204de434b618c086ce3893844b6e22c0a27b1a7c4215  cmd/arclet/skill.go
+8c4cd215408d6100ff081701ba06c5fbdb3854a8fc9f179e6ea28345686b6e46  cmd/arclet/skill_test.go
+95be262dabadf5f845e52014ff49c61caf5c7666b13f4ec58bcbae3e14c08220  cmd/arclet/tui.go
+6e3b38832c4d659a9adf529c524fc1e465c3b093a52af7d987db2504ff4fca55  cmd/arclet/tui_test.go
+cd1d84c8651793e686ea33d78e256fb23b553440ed976a4d3342821f5be9192a  internal/engine/conversation.go
+e8072f405f926996c676bafa6dc91859d4778a87af7d237a307eb032126eefc5  internal/engine/conversation_test.go
+4fbe5df8079b11d05a3deaff7bcc8cd774ad1f605872d38ba29cb480eb8d98b3  internal/engine/engine.go
+3747db4fa243e57948d2dc13516b3c032c60a96af4d4bd0764d60985b6b21258  internal/engine/engine_test.go
+9656e22f3bbb8ffbc5817cd5c07ad88d0e11efdb91e4d6655e074a0e27614d20  internal/engine/helpers_test.go
+2c17b917f32de9f6acce2f5df359d236f437a1e0b6a8cf4db7943c04241bd387  internal/engine/run.go
+d96771ce5b92f8f337f38b07b68e185892cd07b2a0da4b67b4f791a6127d189b  internal/engine/s2_test.go
+d67fb88ce95c67ef298bcd068961f2cb00f2c76a9970a01e05273222a42b0b66  internal/engine/schema.sql
+80d9c138d89492e36b6a480c01e4f66097112e57dd751d2f47eb3ac647f81956  internal/openai/client.go
+080c3aecfb80c8eecee81974f1fce2d84d0e3f62bda6ddc5572df2277cb13f8d  internal/openai/client_test.go
+c8bd58e4e31096b1a80802ec4a69afe63722f3b3b931705174a1e099abd60ccf  internal/secrets/store.go
+ea3f9c9e67d97f753c01fa5dda16da30ee91f4d455f9d29b150358f3bcfa977d  internal/secrets/store_test.go
+48ada2717ed6b25584a628ad861bc2f62f4f393356abd3fd91ef3906b16bb191  go.mod
+7b48b69ad5031be185ea2d57d39fba4f7fb70e91c146e27fe4c25e8b2923b013  go.sum
+3d4ac1d966dfa391003d1d1e39ea81d71682caab2c897ec722216f6e03118c45  docs/plans/preview-smoke.py
+9261acce5253c7df11fae59540d16ca2212074c705390abdb719a5868dd489ea  docs/plans/tui-smoke.py
+all modules verified
+go: downloading github.com/jackc/pgx/v5 v5.11.0
+go: downloading golang.org/x/crypto v0.42.0
+go: downloading github.com/charmbracelet/bubbletea v1.3.10
+go: downloading github.com/coder/acp-go-sdk v0.20.0
+go: downloading github.com/charmbracelet/lipgloss v1.1.0
+go: downloading github.com/charmbracelet/x/ansi v0.10.1
+go: downloading github.com/charmbracelet/x/term v0.2.1
+go: downloading github.com/muesli/ansi v0.0.0-20230316100256-276c6243b2f6
+go: downloading github.com/muesli/cancelreader v0.2.2
+go: downloading github.com/jackc/puddle/v2 v2.2.2
+go: downloading github.com/jackc/pgpassfile v1.0.0
+go: downloading github.com/jackc/pgservicefile v0.0.0-20240606120523-5a60cdf6a761
+go: downloading golang.org/x/text v0.29.0
+go: downloading golang.org/x/sys v0.36.0
+go: downloading github.com/charmbracelet/x/cellbuf v0.0.13-0.20250311204145-2c3ea96c31dd
+go: downloading github.com/muesli/termenv v0.16.0
+go: downloading github.com/rivo/uniseg v0.4.7
+go: downloading github.com/lucasb-eyer/go-colorful v1.2.0
+go: downloading github.com/mattn/go-runewidth v0.0.16
+go: downloading golang.org/x/sync v0.17.0
+go: downloading github.com/charmbracelet/colorprofile v0.2.3-0.20250311203215-f60798e515dc
+go: downloading github.com/aymanbagabas/go-osc52/v2 v2.0.1
+go: downloading github.com/mattn/go-isatty v0.0.20
+go: downloading github.com/xo/terminfo v0.0.0-20220910002029-abceb7e1c41e
+=== RUN   TestACPRecoveryWhenTerminalWriteFails
+--- PASS: TestACPRecoveryWhenTerminalWriteFails (0.00s)
+=== RUN   TestSocketPathUsesCleanHome
+--- PASS: TestSocketPathUsesCleanHome (0.00s)
+=== RUN   TestReadSkill
+=== RUN   TestReadSkill/valid
+=== RUN   TestReadSkill/CRLF_and_BOM
+=== RUN   TestReadSkill/opaque_frontmatter
+=== RUN   TestReadSkill/size_limit
+=== RUN   TestReadSkill/oversize
+=== RUN   TestReadSkill/invalid_UTF-8
+=== RUN   TestReadSkill/NUL
+=== RUN   TestReadSkill/no_frontmatter
+=== RUN   TestReadSkill/not_an_opening_fence
+=== RUN   TestReadSkill/not_a_closing_fence
+=== RUN   TestReadSkill/empty_body
+--- PASS: TestReadSkill (0.01s)
+    --- PASS: TestReadSkill/valid (0.00s)
+    --- PASS: TestReadSkill/CRLF_and_BOM (0.00s)
+    --- PASS: TestReadSkill/opaque_frontmatter (0.00s)
+    --- PASS: TestReadSkill/size_limit (0.00s)
+    --- PASS: TestReadSkill/oversize (0.00s)
+    --- PASS: TestReadSkill/invalid_UTF-8 (0.00s)
+    --- PASS: TestReadSkill/NUL (0.00s)
+    --- PASS: TestReadSkill/no_frontmatter (0.00s)
+    --- PASS: TestReadSkill/not_an_opening_fence (0.00s)
+    --- PASS: TestReadSkill/not_a_closing_fence (0.00s)
+    --- PASS: TestReadSkill/empty_body (0.00s)
+=== RUN   TestReadSkillRejectsEscape
+--- PASS: TestReadSkillRejectsEscape (0.00s)
+=== RUN   TestReadSkillRejectsLinkedSkillsDirectory
+--- PASS: TestReadSkillRejectsLinkedSkillsDirectory (0.00s)
+=== RUN   TestReadSkillRejectsNonRegular
+--- PASS: TestReadSkillRejectsNonRegular (0.00s)
+=== RUN   TestTUIRecentHistory
+--- PASS: TestTUIRecentHistory (0.00s)
+=== RUN   TestTUISubmissionUncertainty
+=== RUN   TestTUISubmissionUncertainty/lost_acknowledgment,_committed
+=== RUN   TestTUISubmissionUncertainty/lost_acknowledgment,_not_found
+=== RUN   TestTUISubmissionUncertainty/accepted,_wait_failed
+--- PASS: TestTUISubmissionUncertainty (0.00s)
+    --- PASS: TestTUISubmissionUncertainty/lost_acknowledgment,_committed (0.00s)
+    --- PASS: TestTUISubmissionUncertainty/lost_acknowledgment,_not_found (0.00s)
+    --- PASS: TestTUISubmissionUncertainty/accepted,_wait_failed (0.00s)
+=== RUN   TestTUIHistoryFailureBlocksSubmission
+--- PASS: TestTUIHistoryFailureBlocksSubmission (0.00s)
+PASS
+ok  	github.com/NevrLabs/arclet/cmd/arclet	0.012s
+=== RUN   TestConversationSurvivesReopen
+--- PASS: TestConversationSurvivesReopen (0.08s)
+=== RUN   TestAdmittedTurnKeepsSkillOnRetry
+--- PASS: TestAdmittedTurnKeepsSkillOnRetry (0.04s)
+=== RUN   TestAdmission
+--- PASS: TestAdmission (0.05s)
+=== RUN   TestAdmissionRollsBackIfOutboxFails
+--- PASS: TestAdmissionRollsBackIfOutboxFails (0.04s)
+=== RUN   TestSignals
+=== RUN   TestSignals/early,_duplicate,_closed,_late
+=== RUN   TestSignals/an_old_approval_cannot_satisfy_a_new_wait
+=== RUN   TestSignals/not_found
+=== RUN   TestSignals/approval_bound_to_the_argument_hash
+=== RUN   TestSignals/an_early_approval_with_the_wrong_hash_is_not_consumed
+=== RUN   TestSignals/wrong_and_right_early_approvals_both_arrive_before_the_wait
+=== RUN   TestSignals/Bound_with_an_empty_hash_faults_instead_of_matching_an_unbound_early_signal
+=== RUN   TestSignals/an_early_approval_with_the_right_hash_is_consumed
+--- PASS: TestSignals (0.07s)
+    --- PASS: TestSignals/early,_duplicate,_closed,_late (0.01s)
+    --- PASS: TestSignals/an_old_approval_cannot_satisfy_a_new_wait (0.01s)
+    --- PASS: TestSignals/not_found (0.00s)
+    --- PASS: TestSignals/approval_bound_to_the_argument_hash (0.00s)
+    --- PASS: TestSignals/an_early_approval_with_the_wrong_hash_is_not_consumed (0.00s)
+    --- PASS: TestSignals/wrong_and_right_early_approvals_both_arrive_before_the_wait (0.00s)
+    --- PASS: TestSignals/Bound_with_an_empty_hash_faults_instead_of_matching_an_unbound_early_signal (0.00s)
+    --- PASS: TestSignals/an_early_approval_with_the_right_hash_is_consumed (0.00s)
+=== RUN   TestTimeoutRacesSignal
+=== RUN   TestTimeoutRacesSignal/signal_locks_the_task_first
+=== RUN   TestTimeoutRacesSignal/timeout_locks_the_task_first
+--- PASS: TestTimeoutRacesSignal (0.72s)
+    --- PASS: TestTimeoutRacesSignal/signal_locks_the_task_first (0.34s)
+    --- PASS: TestTimeoutRacesSignal/timeout_locks_the_task_first (0.32s)
+=== RUN   TestLeaseFence
+=== RUN   TestLeaseFence/fence_after_expiry_fails
+=== RUN   TestLeaseFence/commit_queued_before_expiry_and_granted_after_it_is_rejected
+=== RUN   TestLeaseFence/renewal_queued_before_expiry_and_granted_after_it_is_rejected
+=== RUN   TestLeaseFence/acquire_queued_before_expiry_succeeds_after_it
+=== RUN   TestLeaseFence/stale_generation_of_the_same_runtime_is_fenced;_its_delayed_release_changes_nothing
+=== RUN   TestLeaseFence/acquire_needs_an_existing_lease_row
+=== RUN   TestLeaseFence/transaction_timeout_cuts_a_held_transaction
+    engine_test.go:455: held transaction cut after 506ms (limit 500ms); lease row free
+--- PASS: TestLeaseFence (4.00s)
+    --- PASS: TestLeaseFence/fence_after_expiry_fails (0.31s)
+    --- PASS: TestLeaseFence/commit_queued_before_expiry_and_granted_after_it_is_rejected (1.03s)
+    --- PASS: TestLeaseFence/renewal_queued_before_expiry_and_granted_after_it_is_rejected (1.02s)
+    --- PASS: TestLeaseFence/acquire_queued_before_expiry_succeeds_after_it (1.03s)
+    --- PASS: TestLeaseFence/stale_generation_of_the_same_runtime_is_fenced;_its_delayed_release_changes_nothing (0.02s)
+    --- PASS: TestLeaseFence/acquire_needs_an_existing_lease_row (0.00s)
+    --- PASS: TestLeaseFence/transaction_timeout_cuts_a_held_transaction (0.52s)
+=== RUN   TestLeaseLockOrders
+=== RUN   TestLeaseLockOrders/a_commit_holding_the_fence_makes_the_takeover_wait_for_its_COMMIT
+=== RUN   TestLeaseLockOrders/a_takeover_holding_the_row_fences_the_queued_commit_by_generation
+--- PASS: TestLeaseLockOrders (1.12s)
+    --- PASS: TestLeaseLockOrders/a_commit_holding_the_fence_makes_the_takeover_wait_for_its_COMMIT (0.53s)
+    --- PASS: TestLeaseLockOrders/a_takeover_holding_the_row_fences_the_queued_commit_by_generation (0.53s)
+=== RUN   TestSelfFence
+=== RUN   TestSelfFence/renewals_keep_the_lease
+=== RUN   TestSelfFence/one_failed_renewal_fences_at_once
+    engine_test.go:641: renewal failed at +2.003s; fenced 157ms after it started; tool killed 1ms after the fence
+=== RUN   TestSelfFence/a_renewal_hanging_past_ttl/2_fences_at_ttl/2
+    engine_test.go:669: renewal hung from +1 s; fenced at +1.5s; tool killed 1ms after the fence
+--- PASS: TestSelfFence (5.59s)
+    --- PASS: TestSelfFence/renewals_keep_the_lease (1.52s)
+    --- PASS: TestSelfFence/one_failed_renewal_fences_at_once (2.18s)
+    --- PASS: TestSelfFence/a_renewal_hanging_past_ttl/2_fences_at_ttl/2 (1.83s)
+=== RUN   TestAttemptsReconcile
+=== RUN   TestAttemptsReconcile/live_partitioned_old_owner
+=== RUN   TestAttemptsReconcile/same_runtime_reacquiring_closes_its_attempt_once
+--- PASS: TestAttemptsReconcile (0.07s)
+    --- PASS: TestAttemptsReconcile/live_partitioned_old_owner (0.01s)
+    --- PASS: TestAttemptsReconcile/same_runtime_reacquiring_closes_its_attempt_once (0.01s)
+=== RUN   TestCrashLimit
+--- PASS: TestCrashLimit (0.04s)
+=== RUN   TestDrain
+=== RUN   TestDrain/a_drain_requested_while_pick_waits_on_a_row_starts_nothing
+=== RUN   TestDrain/drain_mid-stream_flushes_the_tail,_keeps_the_crash_count,_then_resumes
+--- PASS: TestDrain (0.17s)
+    --- PASS: TestDrain/a_drain_requested_while_pick_waits_on_a_row_starts_nothing (0.01s)
+    --- PASS: TestDrain/drain_mid-stream_flushes_the_tail,_keeps_the_crash_count,_then_resumes (0.12s)
+=== RUN   TestReplay
+=== RUN   TestReplay/safe_tool_reruns
+=== RUN   TestReplay/unsafe_tool_returns_interrupted
+=== RUN   TestReplay/unsafe_then_safe
+=== RUN   TestReplay/safe_then_unsafe
+=== RUN   TestReplay/version_change_without_declared_compatibility
+=== RUN   TestReplay/declared_compatible,_safe_both_times
+=== RUN   TestReplay/tool_removed
+--- PASS: TestReplay (0.10s)
+    --- PASS: TestReplay/safe_tool_reruns (0.01s)
+    --- PASS: TestReplay/unsafe_tool_returns_interrupted (0.01s)
+    --- PASS: TestReplay/unsafe_then_safe (0.01s)
+    --- PASS: TestReplay/safe_then_unsafe (0.01s)
+    --- PASS: TestReplay/version_change_without_declared_compatibility (0.01s)
+    --- PASS: TestReplay/declared_compatible,_safe_both_times (0.01s)
+    --- PASS: TestReplay/tool_removed (0.01s)
+=== RUN   TestStreamThresholds
+=== RUN   TestStreamThresholds/size:_reads_stop_at_exactly_64_KiB
+=== RUN   TestStreamThresholds/ceiling:_a_chunk_may_overshoot,_the_buffer_stays_under_128_KiB
+=== RUN   TestStreamThresholds/age:_reads_stop_5_s_after_the_oldest_uncommitted_byte
+    engine_test.go:1121: stopped reading with 5000 bytes buffered, oldest 5001 ms old
+--- PASS: TestStreamThresholds (8.21s)
+    --- PASS: TestStreamThresholds/size:_reads_stop_at_exactly_64_KiB (0.55s)
+    --- PASS: TestStreamThresholds/ceiling:_a_chunk_may_overshoot,_the_buffer_stays_under_128_KiB (0.55s)
+    --- PASS: TestStreamThresholds/age:_reads_stop_5_s_after_the_oldest_uncommitted_byte (7.07s)
+=== RUN   TestStreamCancelDeadline
+    engine_test.go:1178: engine cancel 10.005s and fake-model context cancelled 10.006s after the stop; blocker released 10.309s after the stop; retry opened 18ms after the blocker was released
+--- PASS: TestStreamCancelDeadline (10.41s)
+=== RUN   TestStreamProgressResetsDeadline
+    engine_test.go:1220: loop received the first checkpoint's success 9.92s after the stop; fresh stop 0s after that; second checkpoint released 11 s after the first stop; no cancellation
+--- PASS: TestStreamProgressResetsDeadline (11.11s)
+=== RUN   TestStreamQueuedCommitBeatsDeadline
+    engine_test.go:1277: post-publication hook sampled 9.594s after the stop; test released the parked loop 10.205s after the stop with the result queued; no cancellation
+--- PASS: TestStreamQueuedCommitBeatsDeadline (10.32s)
+=== RUN   TestStreamCancelDoesNotHangOnCheckpoint
+--- PASS: TestStreamCancelDoesNotHangOnCheckpoint (1.10s)
+=== RUN   TestRecoveryRunsTwice
+--- PASS: TestRecoveryRunsTwice (0.07s)
+=== RUN   TestNotifyLatency
+    engine_test.go:1369: commit start -> LISTEN wake, 200 trials, same host: p50 197µs p99 277µs max 458µs
+--- PASS: TestNotifyLatency (0.08s)
+=== RUN   TestHelperProcess
+    engine_test.go:1414: helper only
+--- SKIP: TestHelperProcess (0.00s)
+=== RUN   TestKill9
+=== RUN   TestKill9/safe_tool_killed_mid-run_reruns_with_the_same_key
+=== RUN   TestKill9/unsafe_tool_killed_mid-run_returns_interrupted
+=== RUN   TestKill9/safe_tool_succeeded,_result_commit_lost:_reruns_with_the_same_key
+=== RUN   TestKill9/unsafe_tool_succeeded,_result_commit_lost:_interrupted
+=== RUN   TestKill9/model_stream_retried,_partial_kept_as_aborted
+=== RUN   TestKill9/approval_wait_is_still_waiting
+--- PASS: TestKill9 (7.06s)
+    --- PASS: TestKill9/safe_tool_killed_mid-run_reruns_with_the_same_key (1.12s)
+    --- PASS: TestKill9/unsafe_tool_killed_mid-run_returns_interrupted (1.13s)
+    --- PASS: TestKill9/safe_tool_succeeded,_result_commit_lost:_reruns_with_the_same_key (1.12s)
+    --- PASS: TestKill9/unsafe_tool_succeeded,_result_commit_lost:_interrupted (1.10s)
+    --- PASS: TestKill9/model_stream_retried,_partial_kept_as_aborted (1.42s)
+    --- PASS: TestKill9/approval_wait_is_still_waiting (1.13s)
+=== RUN   TestS2Memory
+    s2_test.go:52: settled  baseline (pool open)                   RSS   13.5 MiB  heap-inuse    1.5 MiB  heap-released    9.7 MiB  goroutines 3
+    s2_test.go:52: settled  1,000 sessions, rows only              RSS   13.5 MiB  heap-inuse    1.6 MiB  heap-released    9.7 MiB  goroutines 3
+    s2_test.go:52: settled  1,000 leases held (renewal goroutines) RSS   17.7 MiB  heap-inuse    3.6 MiB  heap-released    5.5 MiB  goroutines 1003
+    s2_test.go:97: live     20 of them streaming (mid-stream)      RSS   30.6 MiB  goroutines 1070
+    s2_test.go:101: live     peak while streaming                   RSS   35.6 MiB  (sampled every 100 ms; 20 x 256 KiB in 1.508s)
+    s2_test.go:52: settled  after streaming, leases still held     RSS   22.0 MiB  heap-inuse    6.1 MiB  heap-released   25.5 MiB  goroutines 1003
+    s2_test.go:52: settled  all leases released (pool still open)  RSS   18.8 MiB  heap-inuse    4.9 MiB  heap-released   28.6 MiB  goroutines 3
+--- PASS: TestS2Memory (4.77s)
+PASS
+ok  	github.com/NevrLabs/arclet/internal/engine	65.200s
+=== RUN   TestWire
+--- PASS: TestWire (0.00s)
+=== RUN   TestStreamFailures
+=== RUN   TestStreamFailures/missing_DONE
+=== RUN   TestStreamFailures/undelimited_DONE
+=== RUN   TestStreamFailures/provider_error
+=== RUN   TestStreamFailures/named_error
+=== RUN   TestStreamFailures/malformed
+=== RUN   TestStreamFailures/null_choice
+=== RUN   TestStreamFailures/NUL_text
+=== RUN   TestStreamFailures/tool_delta
+=== RUN   TestStreamFailures/legacy_delta
+=== RUN   TestStreamFailures/tool_finish
+=== RUN   TestStreamFailures/token_limit
+=== RUN   TestStreamFailures/oversize_line
+=== RUN   TestStreamFailures/oversize_multiline
+--- PASS: TestStreamFailures (0.00s)
+    --- PASS: TestStreamFailures/missing_DONE (0.00s)
+    --- PASS: TestStreamFailures/undelimited_DONE (0.00s)
+    --- PASS: TestStreamFailures/provider_error (0.00s)
+    --- PASS: TestStreamFailures/named_error (0.00s)
+    --- PASS: TestStreamFailures/malformed (0.00s)
+    --- PASS: TestStreamFailures/null_choice (0.00s)
+    --- PASS: TestStreamFailures/NUL_text (0.00s)
+    --- PASS: TestStreamFailures/tool_delta (0.00s)
+    --- PASS: TestStreamFailures/legacy_delta (0.00s)
+    --- PASS: TestStreamFailures/tool_finish (0.00s)
+    --- PASS: TestStreamFailures/token_limit (0.00s)
+    --- PASS: TestStreamFailures/oversize_line (0.00s)
+    --- PASS: TestStreamFailures/oversize_multiline (0.00s)
+=== RUN   TestOpenFailures
+=== RUN   TestOpenFailures/redirect
+=== RUN   TestOpenFailures/status
+=== RUN   TestOpenFailures/media_type
+=== RUN   TestOpenFailures/external_HTTP
+=== RUN   TestOpenFailures/userinfo
+=== RUN   TestOpenFailures/invalid_role
+=== RUN   TestOpenFailures/invalid_content
+=== RUN   TestOpenFailures/unexpected_options
+--- PASS: TestOpenFailures (0.00s)
+    --- PASS: TestOpenFailures/redirect (0.00s)
+    --- PASS: TestOpenFailures/status (0.00s)
+    --- PASS: TestOpenFailures/media_type (0.00s)
+    --- PASS: TestOpenFailures/external_HTTP (0.00s)
+    --- PASS: TestOpenFailures/userinfo (0.00s)
+    --- PASS: TestOpenFailures/invalid_role (0.00s)
+    --- PASS: TestOpenFailures/invalid_content (0.00s)
+    --- PASS: TestOpenFailures/unexpected_options (0.00s)
+=== RUN   TestCompletionTextBound
+--- PASS: TestCompletionTextBound (0.00s)
+=== RUN   TestStopStream
+=== RUN   TestStopStream/cancel
+=== RUN   TestStopStream/close
+--- PASS: TestStopStream (0.00s)
+    --- PASS: TestStopStream/cancel (0.00s)
+    --- PASS: TestStopStream/close (0.00s)
+PASS
+ok  	github.com/NevrLabs/arclet/internal/openai	0.011s
+=== RUN   TestReadToken
+=== RUN   TestReadToken/raw
+=== RUN   TestReadToken/LF
+=== RUN   TestReadToken/CRLF
+=== RUN   TestReadToken/max
+=== RUN   TestReadToken/max_with_CRLF
+=== RUN   TestReadToken/oversize
+=== RUN   TestReadToken/oversize_with_CRLF
+=== RUN   TestReadToken/empty
+=== RUN   TestReadToken/empty_with_CRLF
+=== RUN   TestReadToken/second_line
+=== RUN   TestReadToken/extra_newline
+=== RUN   TestReadToken/bare_CR
+=== RUN   TestReadToken/space
+=== RUN   TestReadToken/tab
+=== RUN   TestReadToken/NUL
+=== RUN   TestReadToken/DEL
+=== RUN   TestReadToken/non_ASCII
+--- PASS: TestReadToken (0.00s)
+    --- PASS: TestReadToken/raw (0.00s)
+    --- PASS: TestReadToken/LF (0.00s)
+    --- PASS: TestReadToken/CRLF (0.00s)
+    --- PASS: TestReadToken/max (0.00s)
+    --- PASS: TestReadToken/max_with_CRLF (0.00s)
+    --- PASS: TestReadToken/oversize (0.00s)
+    --- PASS: TestReadToken/oversize_with_CRLF (0.00s)
+    --- PASS: TestReadToken/empty (0.00s)
+    --- PASS: TestReadToken/empty_with_CRLF (0.00s)
+    --- PASS: TestReadToken/second_line (0.00s)
+    --- PASS: TestReadToken/extra_newline (0.00s)
+    --- PASS: TestReadToken/bare_CR (0.00s)
+    --- PASS: TestReadToken/space (0.00s)
+    --- PASS: TestReadToken/tab (0.00s)
+    --- PASS: TestReadToken/NUL (0.00s)
+    --- PASS: TestReadToken/DEL (0.00s)
+    --- PASS: TestReadToken/non_ASCII (0.00s)
+=== RUN   TestSealWireFormat
+--- PASS: TestSealWireFormat (0.00s)
+=== RUN   TestUnsealRejectsInvalidRecords
+=== RUN   TestUnsealRejectsInvalidRecords/wrong_name
+=== RUN   TestUnsealRejectsInvalidRecords/wrong_key
+=== RUN   TestUnsealRejectsInvalidRecords/short_key
+=== RUN   TestUnsealRejectsInvalidRecords/tampered_nonce
+=== RUN   TestUnsealRejectsInvalidRecords/tampered_tag
+=== RUN   TestUnsealRejectsInvalidRecords/missing_bytes
+=== RUN   TestUnsealRejectsInvalidRecords/truncated_tag
+=== RUN   TestUnsealRejectsInvalidRecords/authenticated_empty
+=== RUN   TestUnsealRejectsInvalidRecords/authenticated_oversize
+=== RUN   TestUnsealRejectsInvalidRecords/authenticated_space
+--- PASS: TestUnsealRejectsInvalidRecords (0.00s)
+    --- PASS: TestUnsealRejectsInvalidRecords/wrong_name (0.00s)
+    --- PASS: TestUnsealRejectsInvalidRecords/wrong_key (0.00s)
+    --- PASS: TestUnsealRejectsInvalidRecords/short_key (0.00s)
+    --- PASS: TestUnsealRejectsInvalidRecords/tampered_nonce (0.00s)
+    --- PASS: TestUnsealRejectsInvalidRecords/tampered_tag (0.00s)
+    --- PASS: TestUnsealRejectsInvalidRecords/missing_bytes (0.00s)
+    --- PASS: TestUnsealRejectsInvalidRecords/truncated_tag (0.00s)
+    --- PASS: TestUnsealRejectsInvalidRecords/authenticated_empty (0.00s)
+    --- PASS: TestUnsealRejectsInvalidRecords/authenticated_oversize (0.00s)
+    --- PASS: TestUnsealRejectsInvalidRecords/authenticated_space (0.00s)
+=== RUN   TestInitKeyDoesNotOverwrite
+--- PASS: TestInitKeyDoesNotOverwrite (0.01s)
+=== RUN   TestInitKeyRetriesDirectorySync
+=== RUN   TestInitKeyRetriesDirectorySync/keys
+=== RUN   TestInitKeyRetriesDirectorySync/home
+--- PASS: TestInitKeyRetriesDirectorySync (0.00s)
+    --- PASS: TestInitKeyRetriesDirectorySync/keys (0.00s)
+    --- PASS: TestInitKeyRetriesDirectorySync/home (0.00s)
+=== RUN   TestReadKeyRejectsUnsafePaths
+=== RUN   TestReadKeyRejectsUnsafePaths/missing
+=== RUN   TestReadKeyRejectsUnsafePaths/directory_mode
+=== RUN   TestReadKeyRejectsUnsafePaths/file_mode
+=== RUN   TestReadKeyRejectsUnsafePaths/short_file
+=== RUN   TestReadKeyRejectsUnsafePaths/long_file
+=== RUN   TestReadKeyRejectsUnsafePaths/directory_symlink
+=== RUN   TestReadKeyRejectsUnsafePaths/file_symlink
+=== RUN   TestReadKeyRejectsUnsafePaths/FIFO
+--- PASS: TestReadKeyRejectsUnsafePaths (0.00s)
+    --- PASS: TestReadKeyRejectsUnsafePaths/missing (0.00s)
+    --- PASS: TestReadKeyRejectsUnsafePaths/directory_mode (0.00s)
+    --- PASS: TestReadKeyRejectsUnsafePaths/file_mode (0.00s)
+    --- PASS: TestReadKeyRejectsUnsafePaths/short_file (0.00s)
+    --- PASS: TestReadKeyRejectsUnsafePaths/long_file (0.00s)
+    --- PASS: TestReadKeyRejectsUnsafePaths/directory_symlink (0.00s)
+    --- PASS: TestReadKeyRejectsUnsafePaths/file_symlink (0.00s)
+    --- PASS: TestReadKeyRejectsUnsafePaths/FIFO (0.00s)
+PASS
+ok  	github.com/NevrLabs/arclet/internal/secrets	0.020s
+/home/arclet/.local/bin/arclet:      ELF 64-bit LSB executable, ARM aarch64, version 1 (SYSV), statically linked, Go BuildID=TQ-v6uepd-OsoGZ1j_uT/tgyqSgRmCpX3w9cmW9gU/DgH_kEMwR7-fXxCMd1zI/S-CTGR182gD0Lim1Cxxz, BuildID[sha1]=5a611310e7b977c6355e7319074757098c45ed28, with debug_info, not stripped
+/var/tmp/arclet.Xr3hS4/arclet-amd64: ELF 64-bit LSB executable, x86-64, version 1 (SYSV), statically linked, Go BuildID=XPOEvu6PpJQ-yc10TFB0/cjae-v8c9DRhCyn1rziq/2m5m0E30qD12WkdQV3uk/1I6j_ABermb_tL4C26gE, BuildID[sha1]=71a2a72b4447b7429288b023a69d3bac93c941e6, with debug_info, not stripped
+4ae7c0dbccd20431fb92be05dd4b2727d25296f7c2205f82dcb941d6a7ed37c4  /home/arclet/.local/bin/arclet
+1303145927348e70ef0b8d363baa006aa0226573b69bbef0344f68efcd7a4a79  /var/tmp/arclet.Xr3hS4/arclet-amd64
+=== native arm64 preview smoke ===
+PASS: session listing is read-only, sorted and paginated
+PASS: ACP ignored prompt notifications and enforced the 128 KiB frame limit
+PASS: ACP stdio completed two committed turns; unsupported content was not admitted
+PASS: ACP quit before acknowledgment; stderr recovered the only admitted turn
+PASS: ACP handled a real broken stdout pipe and recovered one committed turn
+PASS: quit before POST acknowledgment; exit hint recovered one admitted turn
+PASS: terminal → Unix socket → PostgreSQL → SSE fixture, duplicate gateway refused, history and model context recovered after restart
+=== emulated amd64 preview smoke (arm64 PostgreSQL) ===
+qemu-x86_64 version 10.0.13 (Debian 1:10.0.13+ds-0+deb13u1)
+Copyright (c) 2003-2025 Fabrice Bellard and the QEMU Project developers
+PASS: session listing is read-only, sorted and paginated
+PASS: ACP ignored prompt notifications and enforced the 128 KiB frame limit
+PASS: ACP stdio completed two committed turns; unsupported content was not admitted
+PASS: ACP quit before acknowledgment; stderr recovered the only admitted turn
+PASS: ACP handled a real broken stdout pipe and recovered one committed turn
+Traceback (most recent call last):
+  File "/srv/arclet/docs/plans/preview-smoke.py", line 530, in <module>
+    smoke(str(Path(sys.argv[1]).resolve()), home, provider)
+    ~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/srv/arclet/docs/plans/preview-smoke.py", line 445, in smoke
+    capture = run_tui(binary, env, 'rotation', 'first', 'one')
+  File "/srv/arclet/docs/plans/tui-smoke.py", line 68, in run_tui
+    read_until('Ready', 5, ready)
+    ~~~~~~~~~~^^^^^^^^^^^^^^^^^^^
+  File "/srv/arclet/docs/plans/tui-smoke.py", line 41, in read_until
+    raise TimeoutError(f'arclet tui timed out waiting for {phase}')
+TimeoutError: arclet tui timed out waiting for Ready
+Removed disposable Linux container and anonymous volumes.
