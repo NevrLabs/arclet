@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"net/url"
 	"strconv"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -45,6 +46,7 @@ var (
 	ErrFenced    = errors.New("lease fence failed")
 	ErrLeaseHeld = errors.New("lease held by another runtime")
 	ErrConflict  = errors.New("request_id reused with a different payload")
+	ErrNoSession = errors.New("no such session")
 )
 
 // Connect opens a pool whose every transaction runs under lock_timeout and
@@ -77,9 +79,15 @@ type Engine struct {
 	Tools    map[string]Tool
 	Model    Model
 
-	noRenew   bool              // tests: no background renewal
-	trace     func(string, int) // tests: stream events
-	afterLock func()            // tests: pause inside Acquire after the row lock
+	// test hooks
+	noRenew            bool              // no background renewal
+	trace              func(string, int) // engine events
+	afterLock          func()            // pause inside Acquire after the row lock
+	afterTool          func()            // pause after a tool succeeded, before its result commit
+	beforeSubmitCommit func()            // pause inside Submit after the new rows are written
+	afterSignalLock    func()            // pause inside Signal after the task row lock
+	afterPickLock      func()            // pause inside pick after the task row lock
+	beforeCheckpoint   func()            // pause before a stream checkpoint commit
 }
 
 func (e *Engine) tr(ev string, n int) {
@@ -119,7 +127,12 @@ type Outcome struct {
 	until      *time.Time
 	childKind  string
 	childInput json.RawMessage
+	bind       *string
 }
+
+// Bound binds a sleep to the hash of the resolved arguments it approves; a
+// signal carrying another hash is rejected (ADR 0001 P2).
+func (o Outcome) Bound(hash string) Outcome { o.bind = &hash; return o }
 
 func mustJSON(v any) json.RawMessage {
 	if raw, ok := v.(json.RawMessage); ok && raw != nil {
@@ -180,6 +193,9 @@ func (e *Engine) Submit(ctx context.Context, session, requestID, kind string, in
 		}
 		if tag.RowsAffected() == 1 {
 			_, err = tx.Exec(ctx, `INSERT INTO arclet_core.task(id, session_id, kind, input) VALUES ($1,$2,$3,$4)`, id, session, kind, raw)
+			if err == nil && e.beforeSubmitCommit != nil {
+				e.beforeSubmitCommit()
+			}
 			return err
 		}
 		var prev []byte
@@ -204,17 +220,31 @@ type Lease struct {
 	ctx      context.Context
 	cancel   context.CancelCauseFunc
 	draining atomic.Bool
+	pickMu   sync.Mutex // serializes Drain with starting a new attempt
 }
 
 func ms(d time.Duration) int64 { return d.Milliseconds() }
 
+// lockRow locks the session's lease row and fails if there is none.
+func lockRow(ctx context.Context, tx pgx.Tx, mode, session string) error {
+	var one int
+	err := tx.QueryRow(ctx, `SELECT 1 FROM arclet_core.lease WHERE session_id=$1 FOR `+mode, session).Scan(&one)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrNoSession
+	}
+	return err
+}
+
 // lockLease locks the lease row, then evaluates the ownership check in a
-// SECOND statement. One statement is not enough: PostgreSQL computes the
-// select list before waiting for the row lock and does not recompute it when
-// the row was only locked, not updated, so clock_timestamp() would predate
-// the lock (found by spike S1).
+// SECOND statement. A single locking SELECT does not guarantee a post-lock
+// timestamp: PostgreSQL computes the select list before waiting for the row
+// lock and does not re-evaluate it after a lock-only wait, so
+// clock_timestamp() can predate the lock (found by spike S1).
 func lockLease(ctx context.Context, tx pgx.Tx, mode, session, runtime string, gen int64) (bool, error) {
-	if _, err := tx.Exec(ctx, `SELECT 1 FROM arclet_core.lease WHERE session_id=$1 FOR `+mode, session); err != nil {
+	if err := lockRow(ctx, tx, mode, session); err != nil {
+		if errors.Is(err, ErrNoSession) {
+			return false, nil
+		}
 		return false, err
 	}
 	var ok bool
@@ -227,18 +257,19 @@ func lockLease(ctx context.Context, tx pgx.Tx, mode, session, runtime string, ge
 // reconciles attempts of older generations in the same transaction.
 func (e *Engine) Acquire(ctx context.Context, session string) (*Lease, error) {
 	var gen int64
+	started := time.Now()
 	err := pgx.BeginFunc(ctx, e.Pool, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, `SELECT 1 FROM arclet_core.lease WHERE session_id=$1 FOR UPDATE`, session); err != nil {
+		if err := lockRow(ctx, tx, "UPDATE", session); err != nil {
 			return err
+		}
+		if e.afterLock != nil {
+			e.afterLock()
 		}
 		var holder *string
 		var expired bool
 		if err := tx.QueryRow(ctx, `SELECT runtime_id, coalesce(expires_at < clock_timestamp(), true)
 			FROM arclet_core.lease WHERE session_id=$1`, session).Scan(&holder, &expired); err != nil {
 			return err
-		}
-		if e.afterLock != nil {
-			e.afterLock()
 		}
 		if holder != nil && !expired {
 			return ErrLeaseHeld
@@ -256,7 +287,7 @@ func (e *Engine) Acquire(ctx context.Context, session string) (*Lease, error) {
 	lctx, cancel := context.WithCancelCause(context.WithoutCancel(ctx))
 	l := &Lease{e: e, Session: session, Gen: gen, ctx: lctx, cancel: cancel}
 	if !e.noRenew {
-		go l.keep()
+		go l.keep(started)
 	}
 	return l, nil
 }
@@ -344,31 +375,51 @@ func (l *Lease) renew(ctx context.Context) error {
 	})
 }
 
-// keep renews at ttl/3 and self-fences when renewal is refused or ttl/2
-// passes without a successful renewal.
-func (l *Lease) keep() {
+// keep renews at ttl/3 and self-fences (cancels the lease context, which
+// kills the session's tools) as soon as one renewal fails, or when ttl/2
+// passes since the start of the last successful renewal — measured by its own
+// timer, so a renewal that hangs cannot postpone it.
+func (l *Lease) keep(acquired time.Time) {
 	ttl := l.e.Lim.LeaseTTL
-	t := time.NewTicker(ttl / 3)
-	defer t.Stop()
-	last := time.Now()
+	tick := time.NewTicker(ttl / 3)
+	defer tick.Stop()
+	last := acquired // start of the last successful renewal (or of acquisition)
+	watchdog := time.NewTimer(time.Until(last.Add(ttl / 2)))
+	defer watchdog.Stop()
+	result := make(chan error, 1)
+	var started time.Time
+	inflight := false
+	fence := func(cause error) {
+		l.e.tr("self-fence", 0)
+		l.cancel(cause)
+	}
 	for {
 		select {
 		case <-l.ctx.Done():
 			return
-		case <-t.C:
-		}
-		rctx, cancel := context.WithTimeout(l.ctx, ttl/3)
-		err := l.renew(rctx)
-		cancel()
-		switch {
-		case err == nil:
-			last = time.Now()
-		case errors.Is(err, ErrFenced):
-			l.cancel(ErrFenced)
+		case <-watchdog.C:
+			fence(errors.New("lease not renewed within ttl/2"))
 			return
-		case time.Since(last) >= ttl/2:
-			l.cancel(fmt.Errorf("lease not renewed for ttl/2: %w", err))
-			return
+		case <-tick.C:
+			if inflight {
+				continue
+			}
+			inflight, started = true, time.Now()
+			l.e.tr("renew-start", 0)
+			go func() { result <- l.renew(l.ctx) }()
+		case err := <-result:
+			inflight = false
+			if err != nil {
+				fence(fmt.Errorf("lease renewal failed: %w", err))
+				return
+			}
+			if !time.Now().Before(last.Add(ttl / 2)) { // succeeded, but too late
+				fence(errors.New("lease not renewed within ttl/2"))
+				return
+			}
+			last = started
+			watchdog.Reset(time.Until(last.Add(ttl / 2)))
+			l.e.tr("renewed", 0)
 		}
 	}
 }
@@ -381,9 +432,14 @@ func (l *Lease) Release(ctx context.Context) error {
 	return err
 }
 
-// Drain asks Drive to stop after the current task; a running model stream
-// commits its checkpoint and its attempt as drained (not a crash).
-func (l *Lease) Drain() { l.draining.Store(true) }
+// Drain asks Drive to start no new attempt; a running model stream commits its
+// checkpoint and its attempt as drained (not a crash). Once Drain returns, no
+// attempt that was not already decided can start.
+func (l *Lease) Drain() {
+	l.pickMu.Lock()
+	l.draining.Store(true)
+	l.pickMu.Unlock()
+}
 
 // ---- running tasks (P2) ---------------------------------------------------------
 
@@ -433,6 +489,12 @@ func errOr(ctx context.Context, err error) error {
 
 func (l *Lease) pick(ctx context.Context) (*task, error) {
 	var t *task
+	locked := false
+	defer func() {
+		if locked {
+			l.pickMu.Unlock()
+		}
+	}()
 	err := l.Commit(ctx, func(tx pgx.Tx) error {
 		t = nil
 		var x task
@@ -450,6 +512,16 @@ func (l *Lease) pick(ctx context.Context) (*task, error) {
 			return err
 		}
 		x.sigval = sigval
+		if l.e.afterPickLock != nil {
+			l.e.afterPickLock()
+		}
+		// Checked after the row wait and held until COMMIT, so a Drain that
+		// returned before this point is always seen.
+		l.pickMu.Lock()
+		locked = true
+		if l.draining.Load() {
+			return nil
+		}
 		t = &x
 		if state == "sleeping" { // due: the timeout wins this race
 			to := "timeout"
@@ -547,12 +619,19 @@ func (l *Lease) finish(ctx context.Context, t *task, out Outcome, extra func(pgx
 		case outSleep:
 			wait := t.phase + 1
 			if _, err = tx.Exec(ctx, `UPDATE arclet_core.task SET phase=$2, checkpoint=$3, crash_count=0, state='sleeping',
-				wait_signal=$4, wake_at=$5, wait_result=NULL, signal_value=NULL WHERE id=$1`,
-				t.id, wait, out.checkpoint, out.signal, out.until); err == nil {
-				// a signal that arrived before the sleep is consumed now
-				_, err = tx.Exec(ctx, `UPDATE arclet_core.task t SET state='ready', wait_result='signal', signal_value=s.value
-					FROM arclet_core.signal s WHERE t.id=$1 AND s.task_id=$1 AND s.wait_id=$2 AND s.name=$3`, t.id, wait, out.signal)
+				wait_signal=$4, wake_at=$5, wait_bind=$6, wait_result=NULL, signal_value=NULL WHERE id=$1`,
+				t.id, wait, out.checkpoint, out.signal, out.until, out.bind); err != nil {
+				break
 			}
+			// An early signal bound to other arguments is rejected (dropped,
+			// so a correct one can still arrive); a matching one is consumed.
+			// ponytail: rejected early signals leave no record; keep one if audit needs it.
+			if _, err = tx.Exec(ctx, `DELETE FROM arclet_core.signal WHERE task_id=$1 AND wait_id=$2 AND name=$3
+				AND bind IS DISTINCT FROM $4`, t.id, wait, out.signal, out.bind); err != nil {
+				break
+			}
+			_, err = tx.Exec(ctx, `UPDATE arclet_core.task t SET state='ready', wait_result='signal', signal_value=s.value
+				FROM arclet_core.signal s WHERE t.id=$1 AND s.task_id=$1 AND s.wait_id=$2 AND s.name=$3`, t.id, wait, out.signal)
 		}
 		return err
 	})
@@ -568,19 +647,25 @@ const (
 	Duplicate SignalStatus = "duplicate"
 	Closed    SignalStatus = "closed"
 	NotFound  SignalStatus = "not_found"
+	Rejected  SignalStatus = "rejected" // bound to other arguments than the wait approves
 )
 
-// Signal delivers (taskID, waitID, name). Delivery, timeout and wake are
-// serialized on the task row; the first transition wins.
-func (e *Engine) Signal(ctx context.Context, taskID int64, waitID int, name string, value any, sender string) (SignalStatus, error) {
+// Signal delivers (taskID, waitID, name). bind is the hash of the resolved
+// arguments an approval approves ("" = unbound). Delivery, timeout and wake
+// are serialized on the task row; the first transition wins.
+func (e *Engine) Signal(ctx context.Context, taskID int64, waitID int, name, bind string, value any, sender string) (SignalStatus, error) {
 	raw := mustJSON(value)
+	var bindArg *string
+	if bind != "" {
+		bindArg = &bind
+	}
 	var st SignalStatus
 	err := pgx.BeginFunc(ctx, e.Pool, func(tx pgx.Tx) error {
 		var session, state string
 		var phase int
-		var waitSig *string
-		err := tx.QueryRow(ctx, `SELECT session_id, state, phase, wait_signal FROM arclet_core.task WHERE id=$1 FOR UPDATE`,
-			taskID).Scan(&session, &state, &phase, &waitSig)
+		var waitSig, waitBind *string
+		err := tx.QueryRow(ctx, `SELECT session_id, state, phase, wait_signal, wait_bind FROM arclet_core.task WHERE id=$1 FOR UPDATE`,
+			taskID).Scan(&session, &state, &phase, &waitSig, &waitBind)
 		if errors.Is(err, pgx.ErrNoRows) {
 			st = NotFound
 			return nil
@@ -588,9 +673,12 @@ func (e *Engine) Signal(ctx context.Context, taskID int64, waitID int, name stri
 		if err != nil {
 			return err
 		}
+		if e.afterSignalLock != nil {
+			e.afterSignalLock()
+		}
 		var same bool
-		err = tx.QueryRow(ctx, `SELECT value = $4::jsonb FROM arclet_core.signal WHERE task_id=$1 AND wait_id=$2 AND name=$3`,
-			taskID, waitID, name, raw).Scan(&same)
+		err = tx.QueryRow(ctx, `SELECT value = $4::jsonb AND bind IS NOT DISTINCT FROM $5 FROM arclet_core.signal
+			WHERE task_id=$1 AND wait_id=$2 AND name=$3`, taskID, waitID, name, raw, bindArg).Scan(&same)
 		if err == nil {
 			st = Closed
 			if same {
@@ -606,6 +694,10 @@ func (e *Engine) Signal(ctx context.Context, taskID int64, waitID int, name stri
 		case state == "done" || state == "faulted", phase > waitID, phase == waitID && !sleepingHere:
 			st = Closed
 			return nil
+		case sleepingHere && (waitBind == nil) != (bindArg == nil),
+			sleepingHere && waitBind != nil && *waitBind != bind:
+			st = Rejected
+			return nil
 		case sleepingHere:
 			st = Delivered
 			if _, err := tx.Exec(ctx, `UPDATE arclet_core.task SET state='ready', wait_result='signal', signal_value=$2 WHERE id=$1`,
@@ -615,8 +707,8 @@ func (e *Engine) Signal(ctx context.Context, taskID int64, waitID int, name stri
 		default:
 			st = Stored
 		}
-		if _, err := tx.Exec(ctx, `INSERT INTO arclet_core.signal(task_id, wait_id, name, value, sender) VALUES ($1,$2,$3,$4,$5)`,
-			taskID, waitID, name, raw, sender); err != nil {
+		if _, err := tx.Exec(ctx, `INSERT INTO arclet_core.signal(task_id, wait_id, name, value, bind, sender) VALUES ($1,$2,$3,$4,$5,$6)`,
+			taskID, waitID, name, raw, bindArg, sender); err != nil {
 			return err
 		}
 		_, err = tx.Exec(ctx, `SELECT pg_notify('arclet_session', $1)`, session)

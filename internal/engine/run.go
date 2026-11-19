@@ -29,10 +29,13 @@ func (t Tool) replay() string {
 	return "unsafe"
 }
 
+var interrupted = map[string]any{"interrupted": true, "note": "may have partially run"}
+
 // runTool commits the intent before running. After an interrupted attempt it
 // reruns only if the stored and current declarations are safe and the version
-// is the same or declared compatible; otherwise it returns "interrupted".
-// The returned error is infrastructure only (fence, storage).
+// is the same or declared compatible; otherwise — including when the tool no
+// longer exists — it returns "interrupted". The returned error is
+// infrastructure only (fence, storage).
 func (l *Lease) runTool(ctx context.Context, t *task) (Outcome, error) {
 	var in struct {
 		Tool string          `json:"tool"`
@@ -41,16 +44,16 @@ func (l *Lease) runTool(ctx context.Context, t *task) (Outcome, error) {
 	if err := json.Unmarshal(t.input, &in); err != nil {
 		return Done(map[string]string{"error": "bad tool input"}), nil
 	}
-	tool, ok := l.e.Tools[in.Tool]
-	if !ok {
-		return Done(map[string]string{"error": "unknown tool " + in.Tool}), nil
-	}
+	tool, known := l.e.Tools[in.Tool]
 	opKey := fmt.Sprintf("%s:%d", l.Session, t.id)
 	var storedVer int
 	var storedReplay string
 	err := l.e.Pool.QueryRow(ctx, `SELECT tool_version, replay FROM arclet_core.intent WHERE task_id=$1`, t.id).Scan(&storedVer, &storedReplay)
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
+		if !known {
+			return Done(map[string]string{"error": "unknown tool " + in.Tool}), nil
+		}
 		if err := l.Commit(ctx, func(tx pgx.Tx) error {
 			_, err := tx.Exec(ctx, `INSERT INTO arclet_core.intent(task_id, tool, tool_version, replay, args, op_key)
 				VALUES ($1,$2,$3,$4,$5,$6)`, t.id, in.Tool, tool.Version, tool.replay(), nullJSON(in.Args), opKey)
@@ -60,10 +63,13 @@ func (l *Lease) runTool(ctx context.Context, t *task) (Outcome, error) {
 		}
 	case err != nil:
 		return Outcome{}, err
-	default:
+	default: // an earlier attempt may have run it
+		if !known {
+			return Done(interrupted), nil
+		}
 		compatible := tool.Version == storedVer || (tool.CompatibleWith != nil && tool.CompatibleWith(storedVer))
 		if !(storedReplay == "safe" && tool.replay() == "safe" && compatible) {
-			return Done(map[string]any{"interrupted": true, "note": "may have partially run"}), nil
+			return Done(interrupted), nil
 		}
 	}
 	res, err := tool.Run(ctx, in.Args, opKey)
@@ -72,6 +78,9 @@ func (l *Lease) runTool(ctx context.Context, t *task) (Outcome, error) {
 	}
 	if err != nil {
 		return Done(map[string]string{"error": err.Error()}), nil
+	}
+	if l.e.afterTool != nil {
+		l.e.afterTool()
 	}
 	return Done(res), nil
 }
@@ -85,16 +94,19 @@ func nullJSON(b json.RawMessage) json.RawMessage {
 
 // ---- model calls and streaming (P2) -------------------------------------------
 
-// Model opens a streaming call. Reads return at most len(p) bytes, which the
-// runtime sets to Limits.ChunkMax.
+// Model opens a streaming call. The runtime reads with buffers of exactly
+// Limits.ChunkMax bytes and cancels ctx to cancel the call.
 type Model interface {
 	Open(ctx context.Context, input json.RawMessage) (io.ReadCloser, error)
 }
 
+// runModel streams one model call. Checkpoint commits run in the background so
+// that the read-stop and cancel deadlines are enforced by timers, never by the
+// storage operation they bound.
 func (l *Lease) runModel(ctx context.Context, t *task) error {
 	lim := l.e.Lim
-	mctx, cancel := context.WithCancel(ctx)
-	defer cancel()
+	mctx, cancelModel := context.WithCancel(ctx)
+	defer cancelModel()
 	st, err := l.e.Model.Open(mctx, t.input)
 	if err != nil {
 		return l.finish(ctx, t, Done(map[string]string{"error": err.Error()}), nil)
@@ -104,9 +116,9 @@ func (l *Lease) runModel(ctx context.Context, t *task) error {
 		b   []byte
 		err error
 	}
-	req := make(chan struct{})
-	got := make(chan chunk)
-	go func() {
+	req := make(chan struct{}, 1)
+	got := make(chan chunk, 1)
+	go func() { // one outstanding read at a time, only when asked
 		defer st.Close()
 		for {
 			select {
@@ -124,34 +136,73 @@ func (l *Lease) runModel(ctx context.Context, t *task) error {
 		}
 	}()
 
-	var all strings.Builder
-	var buf []byte
-	var bufSince, stoppedAt time.Time
-	pending, eof := false, false
-	var streamErr error
-	tick := time.NewTicker(lim.CheckpointEvery / 4)
-	defer tick.Stop()
-
-	flush := func(tx pgx.Tx) error {
-		if len(buf) == 0 {
-			return nil
-		}
-		_, err := tx.Exec(ctx, `INSERT INTO arclet_core.live(task_id, attempt_no, text) VALUES ($1,$2,$3)
-			ON CONFLICT (task_id, attempt_no) DO UPDATE SET text = live.text || EXCLUDED.text`, t.id, t.attempt, string(buf))
-		return err
+	type piece struct {
+		n  int
+		at time.Time
 	}
-	committed := func() {
-		l.e.tr("commit", len(buf))
-		all.Write(buf)
-		buf, stoppedAt = buf[:0], time.Time{}
+	var (
+		all        strings.Builder // committed text
+		pending    []byte          // uncommitted bytes, oldest first
+		pieces     []piece         // arrival time per chunk in pending
+		stoppedAt  time.Time
+		reading    bool // a read request is outstanding
+		eof        bool
+		streamErr  error
+		inflight   bool // a checkpoint commit is running
+		inK, inN   int
+		retryAfter time.Time
+		commitRes  = make(chan error, 1)
+	)
+	startCommit := func() {
+		inflight, inK, inN = true, len(pieces), len(pending)
+		data := string(pending)
+		l.e.tr("commit-start", inN)
+		go func() {
+			if l.e.beforeCheckpoint != nil {
+				l.e.beforeCheckpoint()
+			}
+			commitRes <- l.Commit(ctx, func(tx pgx.Tx) error {
+				_, err := tx.Exec(ctx, `INSERT INTO arclet_core.live(task_id, attempt_no, text) VALUES ($1,$2,$3)
+					ON CONFLICT (task_id, attempt_no) DO UPDATE SET text = live.text || EXCLUDED.text`, t.id, t.attempt, data)
+				return err
+			})
+		}()
 	}
 
 	for {
-		if l.draining.Load() {
-			cancel()
+		now := time.Now()
+		// Cancel deadline first: a checkpoint that commits after it does not
+		// count, and no commit in flight can postpone it.
+		if !stoppedAt.IsZero() && !now.Before(stoppedAt.Add(lim.CancelAfter)) {
+			cancelModel()
+			l.e.tr("cancel", len(pending))
+			if inflight {
+				<-commitRes // bounded by transaction_timeout; a late success stays in live
+			}
+			return l.interruptSelf(ctx, t)
+		}
+		var oldest time.Time
+		if len(pieces) > 0 {
+			oldest = pieces[0].at
+		}
+		stopped := len(pending) >= lim.StopBytes || (!oldest.IsZero() && now.Sub(oldest) >= lim.StopAge)
+		switch {
+		case stopped && stoppedAt.IsZero():
+			stoppedAt = now
+			l.e.tr("stop", len(pending))
+			l.e.tr("stop-age-ms", int(now.Sub(oldest).Milliseconds()))
+		case !stopped:
+			stoppedAt = time.Time{}
+		}
+
+		if l.draining.Load() && !inflight {
+			cancelModel()
 			if err := l.Commit(ctx, func(tx pgx.Tx) error {
-				if err := flush(tx); err != nil {
-					return err
+				if len(pending) > 0 {
+					if _, err := tx.Exec(ctx, `INSERT INTO arclet_core.live(task_id, attempt_no, text) VALUES ($1,$2,$3)
+						ON CONFLICT (task_id, attempt_no) DO UPDATE SET text = live.text || EXCLUDED.text`, t.id, t.attempt, string(pending)); err != nil {
+						return err
+					}
 				}
 				if _, err := tx.Exec(ctx, `UPDATE arclet_core.attempt SET state='drained' WHERE task_id=$1 AND attempt_no=$2`, t.id, t.attempt); err != nil {
 					return err
@@ -163,43 +214,21 @@ func (l *Lease) runModel(ctx context.Context, t *task) error {
 			}); err != nil {
 				return err
 			}
-			committed()
+			l.e.tr("drained", len(pending))
 			return nil
 		}
 
-		var age time.Duration
-		if len(buf) > 0 {
-			age = time.Since(bufSince)
+		if !stopped && !reading && !eof && !l.draining.Load() {
+			req <- struct{}{}
+			reading = true
+			l.e.tr("read", lim.ChunkMax)
 		}
-		stopped := len(buf) >= lim.StopBytes || age >= lim.StopAge
-		if stopped && stoppedAt.IsZero() {
-			stoppedAt = time.Now()
-			l.e.tr("stop", len(buf))
+		streamDone := eof && !reading
+		if !inflight && len(pending) > 0 && !now.Before(retryAfter) &&
+			(len(pending) >= lim.CheckpointBytes || now.Sub(oldest) >= lim.CheckpointEvery || streamDone || stopped) {
+			startCommit()
 		}
-		if !stopped && !pending && !eof {
-			select {
-			case req <- struct{}{}:
-				pending = true
-			case <-ctx.Done():
-				return context.Cause(ctx)
-			}
-		}
-		done := eof && !pending
-		if len(buf) >= lim.CheckpointBytes || age >= lim.CheckpointEvery || (done && len(buf) > 0) {
-			if err := l.Commit(ctx, flush); err == nil {
-				committed()
-			} else {
-				if errors.Is(err, ErrFenced) || ctx.Err() != nil {
-					return errOr(ctx, err)
-				}
-				if !stoppedAt.IsZero() && time.Since(stoppedAt) >= lim.CancelAfter {
-					cancel()
-					l.e.tr("cancel", len(buf))
-					return l.interruptSelf(ctx, t)
-				}
-			}
-		}
-		if done && len(buf) == 0 {
+		if streamDone && len(pending) == 0 && !inflight {
 			if streamErr != nil {
 				return l.finish(ctx, t, Done(map[string]string{"error": streamErr.Error()}), func(tx pgx.Tx) error {
 					return closeAborted(ctx, tx, t.id, t.attempt)
@@ -214,15 +243,33 @@ func (l *Lease) runModel(ctx context.Context, t *task) error {
 				return err
 			})
 		}
+
+		// Sleep until the next deadline or event; the 100 ms cap is how a Drain
+		// request is noticed while the stream is idle.
+		next := now.Add(100 * time.Millisecond)
+		at := func(d time.Time) { // past deadlines were acted on above (or wait for the commit in flight)
+			if d.After(now) && d.Before(next) {
+				next = d
+			}
+		}
+		if !oldest.IsZero() {
+			at(oldest.Add(lim.CheckpointEvery))
+			at(oldest.Add(lim.StopAge))
+		}
+		if !stoppedAt.IsZero() {
+			at(stoppedAt.Add(lim.CancelAfter))
+		}
+		if !inflight && len(pending) > 0 {
+			at(retryAfter)
+		}
+		timer := time.NewTimer(time.Until(next))
 		select {
 		case c := <-got:
-			pending = false
+			reading = false
 			if len(c.b) > 0 {
-				if len(buf) == 0 {
-					bufSince = time.Now()
-				}
-				buf = append(buf, c.b...)
-				l.e.tr("buf", len(buf))
+				pending = append(pending, c.b...)
+				pieces = append(pieces, piece{len(c.b), time.Now()})
+				l.e.tr("buf", len(pending))
 			}
 			if c.err != nil {
 				eof = true
@@ -230,19 +277,41 @@ func (l *Lease) runModel(ctx context.Context, t *task) error {
 					streamErr = c.err
 				}
 			}
-		case <-tick.C:
+		case err := <-commitRes:
+			inflight = false
+			switch {
+			case err == nil:
+				all.Write(pending[:inN])
+				pending = append([]byte(nil), pending[inN:]...)
+				pieces = append([]piece(nil), pieces[inK:]...)
+				l.e.tr("commit", inN) // the loop top clears the stop, unless the deadline already passed
+			case errors.Is(err, ErrFenced) || ctx.Err() != nil:
+				timer.Stop()
+				return errOr(ctx, err)
+			default:
+				retryAfter = time.Now().Add(100 * time.Millisecond)
+				l.e.tr("commit-fail", inN)
+			}
+		case <-timer.C:
 		case <-ctx.Done():
+			timer.Stop()
 			return context.Cause(ctx)
 		}
+		timer.Stop()
 	}
 }
 
 // interruptSelf closes this runtime's own attempt as interrupted once storage
-// accepts a commit again. Until then no retry can start.
+// accepts a commit again. Until then the task cannot be picked, so no retry
+// can start.
 func (l *Lease) interruptSelf(ctx context.Context, t *task) error {
 	for {
 		err := l.Commit(ctx, func(tx pgx.Tx) error { return closeInterrupted(ctx, tx, t.id, t.attempt) })
-		if err == nil || errors.Is(err, ErrFenced) || ctx.Err() != nil {
+		if err == nil {
+			l.e.tr("interrupted", 0)
+			return nil
+		}
+		if errors.Is(err, ErrFenced) || ctx.Err() != nil {
 			return errOr(ctx, err)
 		}
 		select {

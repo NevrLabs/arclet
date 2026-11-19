@@ -20,106 +20,56 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
-// ARCLET_TEST_DSN must point at a PostgreSQL 17+ server (URL form) whose user
-// may CREATE DATABASE. Every test gets its own database.
-
-var dbSeq atomic.Int64
-
-func newDB(t *testing.T) string {
+// pgWaitingN counts backends waiting on a lock while running SQL containing marker.
+func pgWaitingN(t testing.TB, e *Engine, marker string) int {
 	t.Helper()
-	admin := os.Getenv("ARCLET_TEST_DSN")
-	if admin == "" {
-		t.Skip("ARCLET_TEST_DSN not set")
-	}
+	return q[int](t, e, `SELECT count(*)::int FROM pg_stat_activity
+		WHERE wait_event_type = 'Lock' AND query LIKE '%' || $1 || '%' AND pid <> pg_backend_pid()`, marker)
+}
+
+// sqlBlocker runs a locking statement in a transaction on its own connection
+// and holds it until release.
+func sqlBlocker(t *testing.T, e *Engine, sql string, args ...any) func() {
+	t.Helper()
 	ctx := context.Background()
-	name := fmt.Sprintf("s1_%d_%d", os.Getpid(), dbSeq.Add(1))
-	c, err := pgx.Connect(ctx, admin)
+	c, err := pgx.ConnectConfig(ctx, e.Pool.Config().ConnConfig.Copy())
 	must(t, err)
-	_, err = c.Exec(ctx, "CREATE DATABASE "+name)
+	_, err = c.Exec(ctx, `SET transaction_timeout = 0`)
 	must(t, err)
-	c.Close(ctx)
-	dsn, err := WithDatabase(admin, name)
+	_, err = c.Exec(ctx, `BEGIN`)
 	must(t, err)
-	c, err = pgx.Connect(ctx, dsn)
+	_, err = c.Exec(ctx, sql, args...)
 	must(t, err)
-	must(t, c.PgConn().Exec(ctx, Schema).Close())
-	c.Close(ctx)
-	t.Cleanup(func() {
-		c, err := pgx.Connect(ctx, admin)
-		if err == nil {
-			c.Exec(ctx, "DROP DATABASE "+name+" WITH (FORCE)")
-			c.Close(ctx)
-		}
-	})
-	return dsn
+	var once sync.Once
+	release := func() { once.Do(func() { c.Close(ctx) }) }
+	t.Cleanup(release)
+	return release
 }
 
-// check is must for goroutines other than the test's own (t.Error, not t.Fatal).
-func check(t testing.TB, err error) {
-	t.Helper()
-	if err != nil {
-		t.Error(err)
-	}
-}
-
-func must(t testing.TB, err error) {
-	t.Helper()
-	if err != nil {
-		t.Fatal(err)
-	}
-}
-
-func fastLimits() Limits {
-	l := DefaultLimits
-	l.LeaseTTL = time.Minute
+func short(ttl time.Duration) Limits {
+	l := fastLimits()
+	l.LeaseTTL = ttl
 	return l
 }
 
-func newEngine(t testing.TB, dsn, runtime string, lim Limits) *Engine {
-	t.Helper()
-	pool, err := Connect(context.Background(), dsn, lim)
-	must(t, err)
-	t.Cleanup(pool.Close)
-	return &Engine{Pool: pool, Runtime: runtime, Lim: lim, Handlers: map[string]Handler{}, Tools: map[string]Tool{}, noRenew: true}
-}
-
-func expire(t *testing.T, e *Engine, session string) {
-	t.Helper()
-	_, err := e.Pool.Exec(context.Background(), `UPDATE arclet_core.lease SET expires_at = clock_timestamp() - interval '1 second' WHERE session_id=$1`, session)
-	must(t, err)
-}
-
-func q[T any](t testing.TB, e *Engine, sql string, args ...any) T {
-	t.Helper()
-	var v T
-	must(t, e.Pool.QueryRow(context.Background(), sql, args...).Scan(&v))
-	return v
-}
-
-func result(t testing.TB, e *Engine, id int64) map[string]any {
-	t.Helper()
-	var m map[string]any
-	must(t, e.Pool.QueryRow(context.Background(), `SELECT result FROM arclet_core.task WHERE id=$1`, id).Scan(&m))
-	return m
-}
-
-// approve: phase 0 waits for "approve", phase 1 waits for another "approve"
-// when input.twice is set, then returns how the last wait ended.
-func approveHandler(ctx context.Context, s Step) (Outcome, error) {
-	var in struct {
-		Twice bool `json:"twice"`
-		Until int64 `json:"until_ms"`
+func expired(t testing.TB, e *Engine, session string) func() bool {
+	return func() bool {
+		return q[bool](t, e, `SELECT expires_at <= clock_timestamp() FROM arclet_core.lease WHERE session_id=$1`, session)
 	}
-	json.Unmarshal(s.Input, &in)
-	var until time.Time
-	if in.Until > 0 {
-		until = time.UnixMilli(in.Until)
-	}
-	if s.Phase == 0 || (s.Phase == 1 && in.Twice) {
-		return Sleep(nil, "approve", until), nil
-	}
-	return Done(map[string]any{"by": s.WaitResult, "value": s.SignalValue}), nil
 }
+
+func writeMarker(name string) func(pgx.Tx) error {
+	return func(tx pgx.Tx) error {
+		_, err := tx.Exec(context.Background(), `INSERT INTO arclet_core.session(id) VALUES ($1)`, name)
+		return err
+	}
+}
+
+func visible(t testing.TB, e *Engine, name string) bool {
+	return q[bool](t, e, `SELECT exists(SELECT 1 FROM arclet_core.session WHERE id=$1)`, name)
+}
+
+const interruptedJSON = `{"interrupted":true,"note":"may have partially run"}`
 
 // ---- admission ----------------------------------------------------------------
 
@@ -127,32 +77,42 @@ func TestAdmission(t *testing.T) {
 	e := newEngine(t, newDB(t), "a", fastLimits())
 	ctx := context.Background()
 	must(t, e.CreateSession(ctx, "s"))
-	ids := make([]int64, 20)
+	inHook, release := make(chan struct{}), make(chan struct{})
+	e.beforeSubmitCommit = func() { close(inHook); <-release }
+	const callers = 8
+	ids := make([]int64, callers)
+	errs := make([]error, callers)
 	var wg sync.WaitGroup
-	for i := range ids {
+	call := func(i int) {
+		defer wg.Done()
+		ids[i], errs[i] = e.Submit(ctx, "s", "req-1", "approve", map[string]int{"x": 1})
+	}
+	wg.Add(1)
+	go call(0)
+	<-inHook // caller 0 has written its submission and task but not committed
+	for i := 1; i < callers; i++ {
 		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			id, err := e.Submit(ctx, "s", "req-1", "approve", map[string]int{"x": 1})
-			check(t, err)
-			ids[i] = id
-		}()
+		go call(i)
 	}
+	waitFor(t, "the other callers to block on the uncommitted submission", 5*time.Second, func() bool {
+		return pgWaitingN(t, e, "INSERT INTO arclet_core.submission") == callers-1
+	})
+	close(release)
 	wg.Wait()
-	for _, id := range ids {
-		if id != ids[0] {
-			t.Fatalf("callers got different tasks: %v", ids)
-		}
+	for i := range ids {
+		must(t, errs[i])
+		wantEq(t, fmt.Sprintf("task id returned to caller %d", i), ids[i], ids[0])
 	}
-	if n := q[int64](t, e, `SELECT count(*) FROM arclet_core.task`); n != 1 {
-		t.Fatalf("tasks = %d, want 1", n)
-	}
+	wantEq(t, "submission rows", q[int64](t, e, `SELECT count(*) FROM arclet_core.submission WHERE session_id='s' AND request_id='req-1'`), int64(1))
+	wantEq(t, "submission task", q[int64](t, e, `SELECT task_id FROM arclet_core.submission WHERE session_id='s' AND request_id='req-1'`), ids[0])
+	wantEq(t, "tasks", q[int64](t, e, `SELECT count(*) FROM arclet_core.task`), int64(1))
 	if _, err := e.Submit(ctx, "s", "req-1", "approve", map[string]int{"x": 2}); !errors.Is(err, ErrConflict) {
-		t.Fatalf("different payload: err = %v, want conflict", err)
+		t.Fatalf("same request_id, different payload: err = %v, want conflict", err)
 	}
 	if _, err := e.Submit(ctx, "s", "", "approve", nil); err == nil {
 		t.Fatal("empty request_id accepted")
 	}
+	wantEq(t, "tasks after rejected submissions", q[int64](t, e, `SELECT count(*) FROM arclet_core.task`), int64(1))
 }
 
 // ---- signals ------------------------------------------------------------------
@@ -164,71 +124,134 @@ func TestSignals(t *testing.T) {
 	must(t, e.CreateSession(ctx, "s"))
 	l, err := e.Acquire(ctx, "s")
 	must(t, err)
-	sig := func(id int64, wait int, v any, want SignalStatus) {
+	sig := func(t *testing.T, id int64, wait int, bind string, v any, want SignalStatus) {
 		t.Helper()
-		st, err := e.Signal(ctx, id, wait, "approve", v, "test")
+		st, err := e.Signal(ctx, id, wait, "approve", bind, v, "test")
 		must(t, err)
-		if st != want {
-			t.Fatalf("signal(task %d, wait %d, %v) = %s, want %s", id, wait, v, st, want)
-		}
+		wantEq(t, fmt.Sprintf("signal(wait %d, bind %q, %v)", wait, bind, v), st, want)
+	}
+	submit := func(t *testing.T, req string, in any) int64 {
+		t.Helper()
+		id, err := e.Submit(ctx, "s", req, "approve", in)
+		must(t, err)
+		return id
 	}
 
-	t.Run("early", func(t *testing.T) {
-		id, _ := e.Submit(ctx, "s", "early", "approve", nil)
-		sig(id, 1, "yes", Stored)
+	t.Run("early, duplicate, closed, late", func(t *testing.T) {
+		id := submit(t, "early", nil)
+		sig(t, id, 1, "", "yes", Stored)
 		must(t, l.Drive(ctx))
-		if r := result(t, e, id); r["by"] != "signal" || r["value"] != "yes" {
-			t.Fatalf("result %v", r)
-		}
-		sig(id, 1, "yes", Duplicate)
-		sig(id, 1, "no", Closed)
-		sig(id, 5, "late", Closed)
+		wantEq(t, "state", taskState(t, e, id), "done")
+		wantJSON(t, e, id, `{"by":"signal","value":"yes"}`)
+		sig(t, id, 1, "", "yes", Duplicate)
+		sig(t, id, 1, "", "no", Closed)
+		sig(t, id, 5, "", "late", Closed)
 	})
-	t.Run("old approval cannot satisfy a new wait", func(t *testing.T) {
-		id, _ := e.Submit(ctx, "s", "twice", "approve", map[string]bool{"twice": true})
+	t.Run("an old approval cannot satisfy a new wait", func(t *testing.T) {
+		id := submit(t, "twice", map[string]bool{"twice": true})
 		must(t, l.Drive(ctx))
-		sig(id, 1, "first", Delivered)
+		wantEq(t, "state", taskState(t, e, id), "sleeping")
+		sig(t, id, 1, "", "first", Delivered)
 		must(t, l.Drive(ctx))
-		if st := q[string](t, e, `SELECT state FROM arclet_core.task WHERE id=$1`, id); st != "sleeping" {
-			t.Fatalf("state %s, want sleeping on wait 2", st)
-		}
-		sig(id, 1, "first", Duplicate)
-		sig(id, 1, "again", Closed)
+		wantEq(t, "state on the second wait", taskState(t, e, id), "sleeping")
+		wantEq(t, "phase", q[int](t, e, `SELECT phase FROM arclet_core.task WHERE id=$1`, id), 2)
+		sig(t, id, 1, "", "first", Duplicate)
+		sig(t, id, 1, "", "again", Closed)
 		must(t, l.Drive(ctx))
-		if st := q[string](t, e, `SELECT state FROM arclet_core.task WHERE id=$1`, id); st != "sleeping" {
-			t.Fatalf("old signal woke the new wait: state %s", st)
-		}
-		sig(id, 2, "second", Delivered)
+		wantEq(t, "state after old signals", taskState(t, e, id), "sleeping")
+		sig(t, id, 2, "", "second", Delivered)
 		must(t, l.Drive(ctx))
-		if r := result(t, e, id); r["value"] != "second" {
-			t.Fatalf("result %v", r)
-		}
+		wantJSON(t, e, id, `{"by":"signal","value":"second"}`)
 	})
-	t.Run("not found", func(t *testing.T) { sig(987654, 1, "x", NotFound) })
-	t.Run("timeout races signal", func(t *testing.T) {
-		wins := map[string]int{}
-		for i := 0; i < 20; i++ {
-			until := time.Now().Add(50 * time.Millisecond).UnixMilli()
-			id, _ := e.Submit(ctx, "s", fmt.Sprintf("race-%d", i), "approve", map[string]int64{"until_ms": until})
-			must(t, l.Drive(ctx))
-			time.Sleep(80 * time.Millisecond)
-			var st SignalStatus
-			var wg sync.WaitGroup
-			wg.Add(2)
-			go func() { defer wg.Done(); st, _ = e.Signal(ctx, id, 1, "approve", "sig", "test") }()
-			go func() { defer wg.Done(); check(t, l.Drive(ctx)) }()
-			wg.Wait()
-			must(t, l.Drive(ctx))
-			r := result(t, e, id)
-			switch {
-			case r["by"] == "signal" && r["value"] == "sig" && st == Delivered:
-			case r["by"] == "timeout" && r["value"] == nil && st == Closed:
-			default:
-				t.Fatalf("inconsistent race: result %v, signal %s", r, st)
-			}
-			wins[r["by"].(string)]++
-		}
-		t.Logf("timeout race winners over 20 runs: %v", wins)
+	t.Run("not found", func(t *testing.T) { sig(t, 987654, 1, "", "x", NotFound) })
+	t.Run("approval bound to the argument hash", func(t *testing.T) {
+		id := submit(t, "bound", map[string]string{"bind": "h1"})
+		must(t, l.Drive(ctx))
+		wantEq(t, "state", taskState(t, e, id), "sleeping")
+		sig(t, id, 1, "h2", "yes", Rejected)
+		sig(t, id, 1, "", "yes", Rejected)
+		wantEq(t, "state after wrong hashes", taskState(t, e, id), "sleeping")
+		wantEq(t, "stored signals", q[int64](t, e, `SELECT count(*) FROM arclet_core.signal WHERE task_id=$1`, id), int64(0))
+		sig(t, id, 1, "h1", "yes", Delivered)
+		must(t, l.Drive(ctx))
+		wantJSON(t, e, id, `{"by":"signal","value":"yes"}`)
+	})
+	t.Run("an early approval with the wrong hash is not consumed", func(t *testing.T) {
+		id := submit(t, "early-bound", map[string]string{"bind": "h1"})
+		sig(t, id, 1, "h2", "wrong", Stored)
+		must(t, l.Drive(ctx))
+		wantEq(t, "state", taskState(t, e, id), "sleeping")
+		sig(t, id, 1, "h1", "right", Delivered)
+		must(t, l.Drive(ctx))
+		wantJSON(t, e, id, `{"by":"signal","value":"right"}`)
+	})
+	t.Run("an early approval with the right hash is consumed", func(t *testing.T) {
+		id := submit(t, "early-good", map[string]string{"bind": "h1"})
+		sig(t, id, 1, "h1", "ok", Stored)
+		must(t, l.Drive(ctx))
+		wantJSON(t, e, id, `{"by":"signal","value":"ok"}`)
+	})
+}
+
+func TestTimeoutRacesSignal(t *testing.T) {
+	dsn := newDB(t)
+	ctx := context.Background()
+	setup := func(t *testing.T, session string) (*Engine, *Lease, int64) {
+		t.Helper()
+		e := newEngine(t, dsn, "a", fastLimits())
+		e.Handlers["approve"] = approveHandler
+		must(t, e.CreateSession(ctx, session))
+		until := time.Now().Add(300 * time.Millisecond).UnixMilli()
+		id, err := e.Submit(ctx, session, "r", "approve", map[string]int64{"until_ms": until})
+		must(t, err)
+		l, err := e.Acquire(ctx, session)
+		must(t, err)
+		must(t, l.Drive(ctx))
+		wantEq(t, "state before the race", taskState(t, e, id), "sleeping")
+		waitFor(t, "the wake time to pass", 2*time.Second, func() bool {
+			return q[bool](t, e, `SELECT wake_at <= clock_timestamp() FROM arclet_core.task WHERE id=$1`, id)
+		})
+		return e, l, id
+	}
+	signal := func(t *testing.T, e *Engine, id int64) chan SignalStatus {
+		out := make(chan SignalStatus, 1)
+		go func() {
+			st, err := e.Signal(ctx, id, 1, "approve", "", "sig", "test")
+			check(t, err)
+			out <- st
+		}()
+		return out
+	}
+
+	t.Run("signal locks the task first", func(t *testing.T) {
+		e, l, id := setup(t, "signal-first")
+		inLock, release := make(chan struct{}), make(chan struct{})
+		var once sync.Once
+		e.afterSignalLock = func() { once.Do(func() { close(inLock); <-release }) }
+		st := signal(t, e, id)
+		<-inLock
+		drive := make(chan error, 1)
+		go func() { drive <- l.Drive(ctx) }()
+		waitFor(t, "pick to wait on the task row", 5*time.Second, func() bool { return pgWaitingN(t, e, "wake_at <= clock_timestamp()") > 0 })
+		close(release)
+		wantEq(t, "signal status", <-st, Delivered)
+		must(t, <-drive)
+		wantJSON(t, e, id, `{"by":"signal","value":"sig"}`)
+	})
+	t.Run("timeout locks the task first", func(t *testing.T) {
+		e, l, id := setup(t, "timeout-first")
+		inLock, release := make(chan struct{}), make(chan struct{})
+		var once sync.Once
+		e.afterPickLock = func() { once.Do(func() { close(inLock); <-release }) }
+		drive := make(chan error, 1)
+		go func() { drive <- l.Drive(ctx) }()
+		<-inLock
+		st := signal(t, e, id)
+		waitFor(t, "the signal to wait on the task row", 5*time.Second, func() bool { return pgWaitingN(t, e, "wait_signal, wait_bind FROM arclet_core.task") > 0 })
+		close(release)
+		must(t, <-drive)
+		wantEq(t, "signal status", <-st, Closed)
+		wantJSON(t, e, id, `{"by":"timeout","value":null}`)
 	})
 }
 
@@ -238,53 +261,114 @@ func TestLeaseFence(t *testing.T) {
 	dsn := newDB(t)
 	ctx := context.Background()
 	noop := func(pgx.Tx) error { return nil }
+	// queuedBeforeExpiry proves the scenario: a transaction is waiting on the
+	// lease row while the lease is still valid.
+	queuedBeforeExpiry := func(t *testing.T, e *Engine, session, sqlMarker string) {
+		t.Helper()
+		waitFor(t, "a transaction to wait on the lease row", 5*time.Second, func() bool { return pgWaitingN(t, e, sqlMarker) > 0 })
+		if expired(t, e, session)() {
+			t.Fatal("the lease had already expired when the wait was observed; the scenario did not happen")
+		}
+	}
 
 	t.Run("fence after expiry fails", func(t *testing.T) {
-		lim := fastLimits()
-		lim.LeaseTTL = 300 * time.Millisecond
-		a := newEngine(t, dsn, "a", lim)
+		a := newEngine(t, dsn, "a", short(300*time.Millisecond))
 		must(t, a.CreateSession(ctx, "exp"))
 		l, err := a.Acquire(ctx, "exp")
 		must(t, err)
 		must(t, l.Commit(ctx, noop))
-		time.Sleep(400 * time.Millisecond)
-		if err := l.Commit(ctx, noop); !errors.Is(err, ErrFenced) {
+		waitFor(t, "lease expiry", 2*time.Second, expired(t, a, "exp"))
+		if err := l.Commit(ctx, writeMarker("m-exp")); !errors.Is(err, ErrFenced) {
 			t.Fatalf("commit after expiry: %v", err)
 		}
+		if visible(t, a, "m-exp") {
+			t.Fatal("fenced commit is visible")
+		}
 	})
 
-	t.Run("commit waiting on the lease lock across expiry is rejected", func(t *testing.T) {
-		lim := fastLimits()
-		lim.LeaseTTL = 500 * time.Millisecond
-		a := newEngine(t, dsn, "a", lim)
-		must(t, a.CreateSession(ctx, "wait"))
-		l, err := a.Acquire(ctx, "wait")
+	t.Run("commit queued before expiry and granted after it is rejected", func(t *testing.T) {
+		a := newEngine(t, dsn, "a", short(time.Second))
+		must(t, a.CreateSession(ctx, "c-wait"))
+		l, err := a.Acquire(ctx, "c-wait")
 		must(t, err)
-		unblock := blocker(t, a, "wait")
-		start := time.Now()
-		done := make(chan error)
-		go func() { done <- l.Commit(ctx, noop) }()
-		time.Sleep(800 * time.Millisecond)
+		unblock := blocker(t, a, "c-wait", "UPDATE")
+		done := make(chan error, 1)
+		go func() { done <- l.Commit(ctx, writeMarker("m-wait")) }()
+		queuedBeforeExpiry(t, a, "c-wait", "FOR SHARE")
+		waitFor(t, "lease expiry", 3*time.Second, expired(t, a, "c-wait"))
 		unblock()
-		err = <-done
-		if !errors.Is(err, ErrFenced) {
+		if err := <-done; !errors.Is(err, ErrFenced) {
 			t.Fatalf("commit that waited across expiry: err = %v, want fenced", err)
 		}
-		t.Logf("commit waited %v on the lease lock, then failed the fence", time.Since(start).Round(time.Millisecond))
+		if visible(t, a, "m-wait") {
+			t.Fatal("fenced commit is visible")
+		}
 	})
 
-	t.Run("delayed release from an old owner changes nothing", func(t *testing.T) {
-		a, b := newEngine(t, dsn, "a", fastLimits()), newEngine(t, dsn, "b", fastLimits())
-		must(t, a.CreateSession(ctx, "rel"))
-		la, err := a.Acquire(ctx, "rel")
+	t.Run("renewal queued before expiry and granted after it is rejected", func(t *testing.T) {
+		a := newEngine(t, dsn, "a", short(time.Second))
+		must(t, a.CreateSession(ctx, "r-wait"))
+		l, err := a.Acquire(ctx, "r-wait")
 		must(t, err)
-		expire(t, a, "rel")
-		lb, err := b.Acquire(ctx, "rel")
+		unblock := blocker(t, a, "r-wait", "UPDATE")
+		done := make(chan error, 1)
+		go func() { done <- l.renew(ctx) }()
+		queuedBeforeExpiry(t, a, "r-wait", "FOR UPDATE")
+		waitFor(t, "lease expiry", 3*time.Second, expired(t, a, "r-wait"))
+		unblock()
+		if err := <-done; !errors.Is(err, ErrFenced) {
+			t.Fatalf("renewal that waited across expiry: err = %v, want fenced", err)
+		}
+		if !expired(t, a, "r-wait")() {
+			t.Fatal("rejected renewal extended the lease")
+		}
+	})
+
+	t.Run("acquire queued before expiry succeeds after it", func(t *testing.T) {
+		a, b := newEngine(t, dsn, "a", short(time.Second)), newEngine(t, dsn, "b", short(time.Second))
+		must(t, a.CreateSession(ctx, "a-wait"))
+		la, err := a.Acquire(ctx, "a-wait")
 		must(t, err)
-		must(t, la.Release(ctx))
-		must(t, lb.Commit(ctx, noop))
-		if owner := q[string](t, a, `SELECT runtime_id FROM arclet_core.lease WHERE session_id='rel'`); owner != "b" {
-			t.Fatalf("owner %s", owner)
+		unblock := blocker(t, a, "a-wait", "SHARE")
+		got := make(chan error, 1)
+		var lb *Lease
+		go func() {
+			var err error
+			lb, err = b.Acquire(ctx, "a-wait")
+			got <- err
+		}()
+		queuedBeforeExpiry(t, a, "a-wait", "FOR UPDATE")
+		waitFor(t, "lease expiry", 3*time.Second, expired(t, a, "a-wait"))
+		unblock()
+		must(t, <-got) // with a pre-lock expiry check this returns ErrLeaseHeld
+		wantEq(t, "generation", lb.Gen, la.Gen+1)
+		wantEq(t, "owner", q[string](t, a, `SELECT runtime_id FROM arclet_core.lease WHERE session_id='a-wait'`), "b")
+	})
+
+	t.Run("stale generation of the same runtime is fenced; its delayed release changes nothing", func(t *testing.T) {
+		a := newEngine(t, dsn, "a", fastLimits())
+		must(t, a.CreateSession(ctx, "gen"))
+		l1, err := a.Acquire(ctx, "gen")
+		must(t, err)
+		expire(t, a, "gen")
+		l2, err := a.Acquire(ctx, "gen") // same runtime id, fresh expiry: only the generation differs
+		must(t, err)
+		if err := l1.Commit(ctx, writeMarker("m-gen")); !errors.Is(err, ErrFenced) {
+			t.Fatalf("stale generation commit: %v", err)
+		}
+		if visible(t, a, "m-gen") {
+			t.Fatal("fenced commit is visible")
+		}
+		must(t, l1.Release(ctx))
+		wantEq(t, "owner", q[string](t, a, `SELECT runtime_id FROM arclet_core.lease WHERE session_id='gen'`), "a")
+		wantEq(t, "generation", q[int64](t, a, `SELECT generation FROM arclet_core.lease WHERE session_id='gen'`), l2.Gen)
+		must(t, l2.Commit(ctx, noop))
+	})
+
+	t.Run("acquire needs an existing lease row", func(t *testing.T) {
+		a := newEngine(t, dsn, "a", fastLimits())
+		if _, err := a.Acquire(ctx, "no-such-session"); !errors.Is(err, ErrNoSession) {
+			t.Fatalf("err = %v, want ErrNoSession", err)
 		}
 	})
 
@@ -297,9 +381,13 @@ func TestLeaseFence(t *testing.T) {
 		must(t, err)
 		start := time.Now()
 		err = l.Commit(ctx, func(tx pgx.Tx) error { _, err := tx.Exec(ctx, `SELECT pg_sleep(3)`); return err })
+		took := time.Since(start)
 		var pe *pgconn.PgError
 		if !(errors.As(err, &pe) && pe.Code == "25P04") && !strings.Contains(fmt.Sprint(err), "transaction timeout") {
-			t.Fatalf("err = %v, want transaction_timeout (25P04)", err)
+			t.Fatalf("err = %v, want transaction_timeout", err)
+		}
+		if took > 1500*time.Millisecond {
+			t.Fatalf("cut after %v, limit 500ms", took)
 		}
 		b := newEngine(t, dsn, "b", fastLimits())
 		tx, err := b.Pool.Begin(ctx)
@@ -307,113 +395,222 @@ func TestLeaseFence(t *testing.T) {
 		_, err = tx.Exec(ctx, `SELECT 1 FROM arclet_core.lease WHERE session_id='tt' FOR UPDATE NOWAIT`)
 		must(t, err)
 		tx.Rollback(ctx)
-		t.Logf("held transaction cut after %v; lease row free", time.Since(start).Round(time.Millisecond))
+		t.Logf("held transaction cut after %v (limit 500ms); lease row free", took.Round(time.Millisecond))
 	})
 }
 
 func TestLeaseLockOrders(t *testing.T) {
 	dsn := newDB(t)
 	ctx := context.Background()
-	lim := fastLimits()
-	lim.LeaseTTL = 300 * time.Millisecond
 
-	t.Run("commit first, then takeover", func(t *testing.T) {
-		a, b := newEngine(t, dsn, "a", lim), newEngine(t, dsn, "b", lim)
+	t.Run("a commit holding the fence makes the takeover wait for its COMMIT", func(t *testing.T) {
+		a, b := newEngine(t, dsn, "a", short(500*time.Millisecond)), newEngine(t, dsn, "b", short(500*time.Millisecond))
 		must(t, a.CreateSession(ctx, "c1"))
 		la, err := a.Acquire(ctx, "c1")
 		must(t, err)
-		inFn := make(chan struct{})
-		var fnDone, takeoverEnd time.Time
-		commitErr := make(chan error)
+		inFn, finish := make(chan struct{}), make(chan struct{})
+		commitErr := make(chan error, 1)
 		go func() {
-			commitErr <- la.Commit(ctx, func(pgx.Tx) error {
+			commitErr <- la.Commit(ctx, func(tx pgx.Tx) error {
+				if err := writeMarker("c1-old")(tx); err != nil {
+					return err
+				}
 				close(inFn)
-				time.Sleep(500 * time.Millisecond) // past expiry, holding FOR SHARE
-				fnDone = time.Now()                // before COMMIT is sent
+				<-finish
 				return nil
 			})
 		}()
 		<-inFn
-		time.Sleep(350 * time.Millisecond) // lease now expired
-		lb, err := b.Acquire(ctx, "c1")
-		takeoverEnd = time.Now()
-		must(t, err)
-		must(t, <-commitErr)
-		if !takeoverEnd.After(fnDone) {
-			t.Fatal("takeover committed while the old owner's commit held the fence")
+		waitFor(t, "lease expiry", 3*time.Second, expired(t, a, "c1"))
+		got := make(chan error, 1)
+		var lb *Lease
+		go func() {
+			var err error
+			lb, err = b.Acquire(ctx, "c1")
+			got <- err
+		}()
+		waitFor(t, "the takeover to wait on the old commit", 5*time.Second, func() bool { return pgWaitingN(t, a, "FOR UPDATE") > 0 })
+		select {
+		case err := <-got:
+			t.Fatalf("takeover finished while the old commit held the fence: %v", err)
+		default:
 		}
-		if err := la.Commit(ctx, func(pgx.Tx) error { return nil }); !errors.Is(err, ErrFenced) {
+		close(finish)
+		must(t, <-commitErr)
+		must(t, <-got)
+		if !visible(t, a, "c1-old") {
+			t.Fatal("the old owner's commit is not visible")
+		}
+		wantEq(t, "generation", lb.Gen, la.Gen+1)
+		if err := la.Commit(ctx, writeMarker("c1-late")); !errors.Is(err, ErrFenced) {
 			t.Fatalf("late commit after takeover: %v", err)
 		}
-		if lb.Gen != la.Gen+1 {
-			t.Fatalf("generations %d -> %d", la.Gen, lb.Gen)
+		if visible(t, a, "c1-late") {
+			t.Fatal("late commit is visible")
 		}
 	})
 
-	t.Run("takeover first, then commit", func(t *testing.T) {
-		a, b := newEngine(t, dsn, "a", lim), newEngine(t, dsn, "b", lim)
+	t.Run("a takeover holding the row fences the queued commit by generation", func(t *testing.T) {
+		a := newEngine(t, dsn, "a", short(500*time.Millisecond))
 		must(t, a.CreateSession(ctx, "c2"))
-		la, err := a.Acquire(ctx, "c2")
+		l1, err := a.Acquire(ctx, "c2")
 		must(t, err)
-		time.Sleep(350 * time.Millisecond)
-		locked, release := make(chan struct{}), make(chan struct{})
-		b.afterLock = func() { close(locked); <-release }
-		got := make(chan error)
-		go func() { _, err := b.Acquire(ctx, "c2"); got <- err }()
-		<-locked
-		commitErr := make(chan error)
-		go func() { commitErr <- la.Commit(ctx, func(pgx.Tx) error { return nil }) }()
-		time.Sleep(200 * time.Millisecond)
+		waitFor(t, "lease expiry", 3*time.Second, expired(t, a, "c2"))
+		inLock, release := make(chan struct{}), make(chan struct{})
+		var once sync.Once
+		a.afterLock = func() { once.Do(func() { close(inLock); <-release }) }
+		got := make(chan error, 1)
+		var l2 *Lease
+		go func() {
+			var err error
+			l2, err = a.Acquire(ctx, "c2") // same runtime: owner and fresh expiry will match l1
+			got <- err
+		}()
+		<-inLock
+		commitErr := make(chan error, 1)
+		go func() { commitErr <- l1.Commit(ctx, writeMarker("c2-old")) }()
+		waitFor(t, "the old commit to wait on the takeover", 5*time.Second, func() bool { return pgWaitingN(t, a, "FOR SHARE") > 0 })
 		close(release)
 		must(t, <-got)
 		if err := <-commitErr; !errors.Is(err, ErrFenced) {
 			t.Fatalf("commit queued behind a takeover: %v", err)
 		}
+		if visible(t, a, "c2-old") {
+			t.Fatal("fenced commit is visible")
+		}
+		wantEq(t, "new generation", l2.Gen, l1.Gen+1)
+		if expired(t, a, "c2")() {
+			t.Fatal("expected a fresh expiry, so that only the generation fenced the commit")
+		}
 	})
 }
 
-func TestSelfFenceKillsTools(t *testing.T) {
-	dsn := newDB(t)
+// ---- self-fencing -------------------------------------------------------------
+
+type fenceRig struct {
+	e        *Engine
+	rec      *recorder
+	l        *Lease
+	acquired time.Time
+	toolEnd  chan time.Time
+	drive    chan error
+}
+
+func startFenceRig(t *testing.T, dsn, session string, lim Limits) *fenceRig {
+	t.Helper()
 	ctx := context.Background()
-	lim := fastLimits()
-	lim.LeaseTTL = 600 * time.Millisecond
-	lim.LockTimeout = 150 * time.Millisecond
 	e := newEngine(t, dsn, "a", lim)
 	e.noRenew = false
-	started := make(chan int)
-	toolErr := make(chan error, 1)
+	r := &fenceRig{e: e, rec: &recorder{}, toolEnd: make(chan time.Time, 1), drive: make(chan error, 1)}
+	e.trace = r.rec.add
+	started := make(chan struct{})
 	e.Tools["sleeper"] = Tool{Version: 1, Run: func(ctx context.Context, _ json.RawMessage, _ string) (any, error) {
 		cmd := exec.CommandContext(ctx, "sleep", "30")
 		if err := cmd.Start(); err != nil {
 			return nil, err
 		}
-		started <- cmd.Process.Pid
+		close(started)
 		err := cmd.Wait()
-		toolErr <- err
+		r.toolEnd <- time.Now()
 		return nil, err
 	}}
-	must(t, e.CreateSession(ctx, "s"))
-	_, err := e.Submit(ctx, "s", "r", "tool", map[string]any{"tool": "sleeper"})
+	must(t, e.CreateSession(ctx, session))
+	_, err := e.Submit(ctx, session, "r", "tool", map[string]any{"tool": "sleeper"})
 	must(t, err)
-	l, err := e.Acquire(ctx, "s")
+	r.acquired = time.Now()
+	r.l, err = e.Acquire(ctx, session)
 	must(t, err)
-	driveErr := make(chan error)
-	go func() { driveErr <- l.Drive(ctx) }()
-	pid := <-started
-	blocker(t, e, "s") // renewals now time out
-	start := time.Now()
+	go func() { r.drive <- r.l.Drive(ctx) }()
+	<-started
+	return r
+}
+
+func (r *fenceRig) assertToolKilled(t *testing.T, fence time.Time) time.Duration {
+	t.Helper()
 	select {
-	case err := <-toolErr:
-		if err == nil || !strings.Contains(err.Error(), "killed") {
-			t.Fatalf("tool process %d ended with %v, want killed", pid, err)
+	case end := <-r.toolEnd:
+		return end.Sub(fence)
+	case <-time.After(2 * time.Second):
+		t.Fatal("tool process still running 2 s after self-fencing")
+		return 0
+	}
+}
+
+func TestSelfFence(t *testing.T) {
+	dsn := newDB(t)
+
+	t.Run("renewals keep the lease", func(t *testing.T) {
+		r := startFenceRig(t, dsn, "ok", short(600*time.Millisecond))
+		time.Sleep(1500 * time.Millisecond)
+		if n := len(r.rec.all("self-fence")); n != 0 {
+			t.Fatalf("self-fenced %d times with healthy renewals", n)
 		}
-	case <-time.After(5 * time.Second):
-		t.Fatalf("tool process %d still running 5s after renewals stopped", pid)
-	}
-	if err := <-driveErr; err == nil {
-		t.Fatal("Drive returned nil after losing the lease")
-	}
-	t.Logf("renewals blocked; tool process %d killed after %v (ttl %v)", pid, time.Since(start).Round(time.Millisecond), lim.LeaseTTL)
+		if n := len(r.rec.all("renewed")); n < 5 {
+			t.Fatalf("%d renewals in 1.5 s at ttl/3 = 200 ms", n)
+		}
+		select {
+		case <-r.toolEnd:
+			t.Fatal("tool stopped while the lease was healthy")
+		default:
+		}
+		must(t, r.l.Release(context.Background()))
+		r.assertToolKilled(t, time.Now())
+	})
+
+	t.Run("one failed renewal fences at once", func(t *testing.T) {
+		lim := short(6 * time.Second) // renew at 2 s, ttl/2 = 3 s
+		lim.LockTimeout = 150 * time.Millisecond
+		r := startFenceRig(t, dsn, "fail-once", lim)
+		time.Sleep(time.Until(r.acquired.Add(1500 * time.Millisecond)))
+		unblock := blocker(t, r.e, "fail-once", "UPDATE")
+		fence := r.rec.wait(t, "self-fence", r.acquired, 4*time.Second)
+		unblock() // storage recovers right away; the fence must stand
+		starts := r.rec.all("renew-start")
+		wantEq(t, "renewals started before the fence", len(starts), 1)
+		if d := fence.at.Sub(starts[0].at); d < 150*time.Millisecond || d > 700*time.Millisecond {
+			t.Fatalf("fenced %v after the renewal started, want lock_timeout (150 ms) + overhead", d)
+		}
+		if !fence.at.Before(r.acquired.Add(3 * time.Second)) {
+			t.Fatal("fenced only at ttl/2, not on the failed renewal")
+		}
+		kill := r.assertToolKilled(t, fence.at)
+		err := <-r.drive
+		if err == nil || !strings.Contains(err.Error(), "lease renewal failed") {
+			t.Fatalf("Drive returned %v", err)
+		}
+		if r.l.Ctx().Err() == nil {
+			t.Fatal("lease context not cancelled")
+		}
+		t.Logf("renewal failed at +%v; fenced %v after it started; tool killed %v after the fence",
+			starts[0].at.Sub(r.acquired).Round(time.Millisecond), fence.at.Sub(starts[0].at).Round(time.Millisecond), kill.Round(time.Millisecond))
+	})
+
+	t.Run("a renewal hanging past ttl/2 fences at ttl/2", func(t *testing.T) {
+		lim := short(3 * time.Second) // renew at 1 s, ttl/2 = 1.5 s
+		lim.LockTimeout = 5 * time.Second
+		r := startFenceRig(t, dsn, "hang", lim)
+		time.Sleep(time.Until(r.acquired.Add(500 * time.Millisecond)))
+		unblock := blocker(t, r.e, "hang", "UPDATE")
+		fence := r.rec.wait(t, "self-fence", r.acquired, 4*time.Second)
+		at := fence.at.Sub(r.acquired)
+		if at < 1500*time.Millisecond || at > 1800*time.Millisecond {
+			t.Fatalf("fenced at +%v, want ttl/2 = 1.5 s", at)
+		}
+		wantEq(t, "renewals started", len(r.rec.all("renew-start")), 1)
+		kill := r.assertToolKilled(t, fence.at)
+		unblock() // the hung renewal may now complete; it must not revive the lease
+		time.Sleep(300 * time.Millisecond)
+		for _, ev := range r.rec.all("renewed") {
+			if ev.at.After(fence.at) {
+				t.Fatal("renewed after self-fencing")
+			}
+		}
+		err := <-r.drive
+		if err == nil || !strings.Contains(err.Error(), "ttl/2") {
+			t.Fatalf("Drive returned %v", err)
+		}
+		t.Logf("renewal hung from +1 s; fenced at +%v; tool killed %v after the fence", at.Round(time.Millisecond), kill.Round(time.Millisecond))
+	})
 }
 
 // ---- attempts and the crash limit ------------------------------------------------
@@ -421,66 +618,66 @@ func TestSelfFenceKillsTools(t *testing.T) {
 func TestAttemptsReconcile(t *testing.T) {
 	dsn := newDB(t)
 	ctx := context.Background()
-	crashes := func(e *Engine, id int64) int { return q[int](t, e, `SELECT crash_count FROM arclet_core.task WHERE id=$1`, id) }
 
 	t.Run("live partitioned old owner", func(t *testing.T) {
 		a, b := newEngine(t, dsn, "a", fastLimits()), newEngine(t, dsn, "b", fastLimits())
 		started, unblock := make(chan struct{}), make(chan struct{})
 		a.Handlers["work"] = func(ctx context.Context, s Step) (Outcome, error) { close(started); <-unblock; return Done("a"), nil }
+		b.Handlers["work"] = func(ctx context.Context, s Step) (Outcome, error) { return Done("b"), nil }
 		must(t, a.CreateSession(ctx, "p"))
-		id, _ := a.Submit(ctx, "p", "r", "work", nil)
+		id, err := a.Submit(ctx, "p", "r", "work", nil)
+		must(t, err)
 		la, err := a.Acquire(ctx, "p")
 		must(t, err)
-		driveErr := make(chan error)
+		driveErr := make(chan error, 1)
 		go func() { driveErr <- la.Drive(ctx) }()
 		<-started
+		wantEq(t, "attempts while running", attempts(t, a, id), "running")
 		expire(t, a, "p")
-		_, err = b.Acquire(ctx, "p")
+		lb, err := b.Acquire(ctx, "p")
 		must(t, err)
-		if c := crashes(a, id); c != 1 {
-			t.Fatalf("crash_count %d after takeover, want 1", c)
-		}
-		close(unblock)
+		wantEq(t, "attempts after takeover", attempts(t, a, id), "interrupted")
+		wantEq(t, "crash count after takeover", crashes(t, a, id), 1)
+		close(unblock) // the old owner is still alive and tries to commit its result
 		if err := <-driveErr; !errors.Is(err, ErrFenced) {
 			t.Fatalf("old owner's result commit: %v, want fenced", err)
 		}
-		if c := crashes(a, id); c != 1 {
-			t.Fatalf("crash_count %d, want 1", c)
-		}
-		if st := q[string](t, a, `SELECT state FROM arclet_core.attempt WHERE task_id=$1 AND attempt_no=1`, id); st != "interrupted" {
-			t.Fatalf("old attempt %s", st)
-		}
+		wantEq(t, "attempts after the old owner's commit", attempts(t, a, id), "interrupted")
+		wantEq(t, "crash count", crashes(t, a, id), 1)
+		must(t, lb.Drive(ctx))
+		wantEq(t, "attempts", attempts(t, a, id), "interrupted,done")
+		wantJSON(t, a, id, `"b"`)
 	})
 
-	t.Run("same runtime reacquires a new generation", func(t *testing.T) {
+	t.Run("same runtime reacquiring closes its attempt once", func(t *testing.T) {
 		a := newEngine(t, dsn, "a", fastLimits())
 		started := make(chan struct{}, 1)
 		a.Handlers["work"] = func(ctx context.Context, s Step) (Outcome, error) { started <- struct{}{}; <-ctx.Done(); return Done(nil), nil }
 		must(t, a.CreateSession(ctx, "r"))
-		id, _ := a.Submit(ctx, "r", "r", "work", nil)
+		id, err := a.Submit(ctx, "r", "r", "work", nil)
+		must(t, err)
 		l1, err := a.Acquire(ctx, "r")
 		must(t, err)
 		dctx, cancel := context.WithCancel(ctx)
-		go l1.Drive(dctx)
+		done := make(chan error, 1)
+		go func() { done <- l1.Drive(dctx) }()
 		<-started
 		cancel()
-		time.Sleep(50 * time.Millisecond)
-		expire(t, a, "r")
-		_, err = a.Acquire(ctx, "r")
-		must(t, err)
-		expire(t, a, "r")
-		_, err = a.Acquire(ctx, "r")
-		must(t, err)
-		if c := crashes(a, id); c != 1 {
-			t.Fatalf("crash_count %d, want 1 (counted once)", c)
+		<-done
+		wantEq(t, "attempts", attempts(t, a, id), "running")
+		for i := 1; i <= 2; i++ {
+			expire(t, a, "r")
+			_, err = a.Acquire(ctx, "r")
+			must(t, err)
+			wantEq(t, fmt.Sprintf("attempts after reacquisition %d", i), attempts(t, a, id), "interrupted")
+			wantEq(t, fmt.Sprintf("crash count after reacquisition %d", i), crashes(t, a, id), 1)
 		}
 	})
 }
 
 func TestCrashLimit(t *testing.T) {
-	dsn := newDB(t)
 	ctx := context.Background()
-	e := newEngine(t, dsn, "a", fastLimits())
+	e := newEngine(t, newDB(t), "a", fastLimits())
 	var runs atomic.Int32
 	started := make(chan struct{}, 1)
 	e.Handlers["crashy"] = func(ctx context.Context, s Step) (Outcome, error) {
@@ -493,10 +690,11 @@ func TestCrashLimit(t *testing.T) {
 		if s.Phase == 0 {
 			return Spawn(nil, "crashy", nil), nil
 		}
-		return Done(map[string]any{"child": s.SignalValue}), nil
+		return Done(map[string]any{"by": s.WaitResult, "child": s.SignalValue}), nil
 	}
 	must(t, e.CreateSession(ctx, "s"))
-	pid, _ := e.Submit(ctx, "s", "r", "parent", nil)
+	pid, err := e.Submit(ctx, "s", "r", "parent", nil)
+	must(t, err)
 	for i := 0; i < 5; i++ {
 		l, err := e.Acquire(ctx, "s")
 		must(t, err)
@@ -511,103 +709,162 @@ func TestCrashLimit(t *testing.T) {
 	l, err := e.Acquire(ctx, "s")
 	must(t, err)
 	must(t, l.Drive(ctx))
-	if n := runs.Load(); n != 5 {
-		t.Fatalf("handler ran %d times, want 5", n)
-	}
-	if st := q[string](t, e, `SELECT state FROM arclet_core.task WHERE parent_id=$1`, pid); st != "faulted" {
-		t.Fatalf("child state %s", st)
-	}
-	r := result(t, e, pid)
-	if !strings.Contains(fmt.Sprint(r), "restart_limit") {
-		t.Fatalf("parent result %v", r)
-	}
+	wantEq(t, "handler runs", runs.Load(), int32(5))
+	cid := q[int64](t, e, `SELECT id FROM arclet_core.task WHERE parent_id=$1`, pid)
+	wantEq(t, "child state", taskState(t, e, cid), "faulted")
+	wantEq(t, "child attempts", attempts(t, e, cid), "interrupted,interrupted,interrupted,interrupted,interrupted")
+	wantJSON(t, e, cid, `{"error":"restart_limit"}`)
+	wantEq(t, "parent state", taskState(t, e, pid), "done")
+	wantJSON(t, e, pid, `{"by":"child","child":{"error":"restart_limit"}}`)
+}
 
-	t.Run("clean drain is not counted", func(t *testing.T) {
-		e := newEngine(t, dsn, "d", fastLimits())
-		var read atomic.Int64
-		e.Model = &fakeModel{open: func(int) io.ReadCloser { return &stream{chunk: 512, every: 20 * time.Millisecond, total: -1, read: &read} }}
-		must(t, e.CreateSession(ctx, "drain"))
-		id, _ := e.Submit(ctx, "drain", "r", "model", nil)
-		l, err := e.Acquire(ctx, "drain")
+// ---- drain --------------------------------------------------------------------
+
+func TestDrain(t *testing.T) {
+	dsn := newDB(t)
+	ctx := context.Background()
+
+	t.Run("a drain requested while pick waits on a row starts nothing", func(t *testing.T) {
+		e := newEngine(t, dsn, "a", fastLimits())
+		var ran atomic.Int32
+		e.Tools["t"] = Tool{Version: 1, Run: func(context.Context, json.RawMessage, string) (any, error) { ran.Add(1); return "ok", nil }}
+		must(t, e.CreateSession(ctx, "d1"))
+		id, err := e.Submit(ctx, "d1", "r", "tool", map[string]any{"tool": "t"})
 		must(t, err)
-		go func() {
-			for read.Load() < 8<<10 {
-				time.Sleep(10 * time.Millisecond)
+		l, err := e.Acquire(ctx, "d1")
+		must(t, err)
+		release := sqlBlocker(t, e, `SELECT 1 FROM arclet_core.task WHERE id=$1 FOR UPDATE`, id)
+		drive := make(chan error, 1)
+		go func() { drive <- l.Drive(ctx) }()
+		waitFor(t, "pick to wait on the task row", 5*time.Second, func() bool { return pgWaitingN(t, e, "wake_at <= clock_timestamp()") > 0 })
+		l.Drain()
+		release()
+		must(t, <-drive)
+		wantEq(t, "tool runs", ran.Load(), int32(0))
+		wantEq(t, "attempts", attempts(t, e, id), "")
+		wantEq(t, "state", taskState(t, e, id), "ready")
+	})
+
+	t.Run("drain mid-stream keeps the partial and the crash count, then resumes", func(t *testing.T) {
+		e := newEngine(t, dsn, "a", fastLimits())
+		rec := &recorder{}
+		e.trace = rec.add
+		e.Model = &fakeModel{open: func(n int) io.ReadCloser {
+			if n == 1 {
+				return &stream{chunk: 512, every: 20 * time.Millisecond, total: -1}
 			}
-			l.Drain()
-		}()
-		must(t, l.Drive(ctx))
-		must(t, l.Release(ctx))
-		_, err = e.Acquire(ctx, "drain")
+			return &stream{chunk: 1000, total: 3000}
+		}}
+		must(t, e.CreateSession(ctx, "d2"))
+		id, err := e.Submit(ctx, "d2", "r", "model", nil)
 		must(t, err)
-		if st := q[string](t, e, `SELECT state FROM arclet_core.attempt WHERE task_id=$1`, id); st != "drained" {
-			t.Fatalf("attempt %s", st)
+		_, err = e.Pool.Exec(ctx, `UPDATE arclet_core.task SET crash_count = 2 WHERE id=$1`, id)
+		must(t, err)
+		l, err := e.Acquire(ctx, "d2")
+		must(t, err)
+		drive := make(chan error, 1)
+		go func() { drive <- l.Drive(ctx) }()
+		rec.wait(t, "commit", time.Time{}, 5*time.Second)
+		time.Sleep(300 * time.Millisecond)
+		l.Drain()
+		must(t, <-drive)
+		persisted := 0
+		for _, ev := range append(rec.all("commit"), rec.all("drained")...) {
+			persisted += ev.n
 		}
-		if c := q[int](t, e, `SELECT crash_count FROM arclet_core.task WHERE id=$1`, id); c != 0 {
-			t.Fatalf("crash_count %d after a clean drain", c)
-		}
+		live := q[string](t, e, `SELECT text FROM arclet_core.live WHERE task_id=$1 AND attempt_no=1`, id)
+		wantEq(t, "persisted partial bytes", len(live), persisted)
+		wantEq(t, "attempts after drain", attempts(t, e, id), "drained")
+		wantEq(t, "crash count after drain", crashes(t, e, id), 2)
+		wantEq(t, "state after drain", taskState(t, e, id), "ready")
+		must(t, l.Release(ctx))
+		l2, err := e.Acquire(ctx, "d2")
+		must(t, err)
+		must(t, l2.Drive(ctx))
+		wantEq(t, "attempts", attempts(t, e, id), "drained,done")
+		wantEq(t, "crash count", crashes(t, e, id), 2)
+		wantEq(t, "entries", q[string](t, e, `SELECT string_agg(kind || ':' || attempt_no, ',' ORDER BY id) FROM arclet_core.entry WHERE task_id=$1`, id), "aborted:1,answer:2")
+		wantEq(t, "aborted text = drained partial", q[string](t, e, `SELECT body->>'text' FROM arclet_core.entry WHERE task_id=$1 AND kind='aborted'`, id), live)
+		t.Logf("drained with %d bytes persisted", persisted)
 	})
 }
 
 // ---- tool replay --------------------------------------------------------------
 
-func TestReplayChange(t *testing.T) {
+func TestReplay(t *testing.T) {
 	dsn := newDB(t)
 	ctx := context.Background()
+	compat1 := func(v int) bool { return v == 1 }
 	cases := []struct {
-		name          string
-		before, after Tool
-		wantRerun     bool
+		name      string
+		before    Tool
+		after     *Tool // nil: the tool no longer exists
+		wantRerun bool
 	}{
-		{"unsafe then safe", Tool{Version: 1}, Tool{Version: 1, Replay: "safe"}, false},
-		{"version change without declared compatibility", Tool{Version: 1, Replay: "safe"}, Tool{Version: 2, Replay: "safe"}, false},
-		{"declared compatible, safe both times", Tool{Version: 1, Replay: "safe"},
-			Tool{Version: 2, Replay: "safe", CompatibleWith: func(v int) bool { return v == 1 }}, true},
+		{"safe tool reruns", Tool{Version: 1, Replay: "safe"}, &Tool{Version: 1, Replay: "safe"}, true},
+		{"unsafe tool returns interrupted", Tool{Version: 1}, &Tool{Version: 1}, false},
+		{"unsafe then safe", Tool{Version: 1}, &Tool{Version: 1, Replay: "safe"}, false},
+		{"safe then unsafe", Tool{Version: 1, Replay: "safe"}, &Tool{Version: 1}, false},
+		{"version change without declared compatibility", Tool{Version: 1, Replay: "safe"}, &Tool{Version: 2, Replay: "safe"}, false},
+		{"declared compatible, safe both times", Tool{Version: 1, Replay: "safe"}, &Tool{Version: 2, Replay: "safe", CompatibleWith: compat1}, true},
+		{"tool removed", Tool{Version: 1, Replay: "safe"}, nil, false},
 	}
 	for i, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			session := fmt.Sprintf("rp%d", i)
-			var keys []string
 			var mu sync.Mutex
-			started := make(chan struct{}, 1)
-			run := func(block bool) func(context.Context, json.RawMessage, string) (any, error) {
-				return func(ctx context.Context, _ json.RawMessage, key string) (any, error) {
-					mu.Lock()
-					keys = append(keys, key)
-					mu.Unlock()
-					if block {
-						started <- struct{}{}
-						<-ctx.Done()
-						return nil, ctx.Err()
-					}
-					return "ran", nil
-				}
+			var calls []string
+			effects := map[string]bool{} // the tool's effect, keyed by operation key
+			run := func(_ context.Context, _ json.RawMessage, key string) (any, error) {
+				mu.Lock()
+				defer mu.Unlock()
+				calls = append(calls, key)
+				effects[key] = true
+				return "ran", nil
 			}
 			a, b := newEngine(t, dsn, "a", fastLimits()), newEngine(t, dsn, "b", fastLimits())
-			c.before.Run, c.after.Run = run(true), run(false)
-			a.Tools["t"], b.Tools["t"] = c.before, c.after
+			before := c.before
+			before.Run = run
+			a.Tools["t"] = before
+			if c.after != nil {
+				after := *c.after
+				after.Run = run
+				b.Tools["t"] = after
+			}
+			ran, proceed := make(chan struct{}), make(chan struct{})
+			a.afterTool = func() { close(ran); <-proceed }
 			must(t, a.CreateSession(ctx, session))
-			id, _ := a.Submit(ctx, session, "r", "tool", map[string]any{"tool": "t"})
+			id, err := a.Submit(ctx, session, "r", "tool", map[string]any{"tool": "t"})
+			must(t, err)
+			key := fmt.Sprintf("%s:%d", session, id)
 			la, err := a.Acquire(ctx, session)
 			must(t, err)
 			dctx, cancel := context.WithCancel(ctx)
-			done := make(chan struct{})
-			go func() { la.Drive(dctx); close(done) }()
-			<-started
-			cancel()
+			done := make(chan error, 1)
+			go func() { done <- la.Drive(dctx) }()
+			<-ran    // the effect happened
+			cancel() // and its result commit is lost
+			close(proceed)
 			<-done
+			wantEq(t, "attempts after the lost result", attempts(t, a, id), "running")
 			expire(t, a, session)
 			lb, err := b.Acquire(ctx, session)
 			must(t, err)
 			must(t, lb.Drive(ctx))
-			r := rawResult(t, b, id)
+			wantEq(t, "attempts", attempts(t, b, id), "interrupted,done")
+			wantEq(t, "crash count", crashes(t, b, id), 1)
+			mu.Lock()
+			defer mu.Unlock()
+			wantEq(t, "first operation key", calls[0], key)
 			if c.wantRerun {
-				if len(keys) != 2 || keys[0] != keys[1] || !strings.Contains(r, "ran") {
-					t.Fatalf("want rerun with the same key: keys %v result %s", keys, r)
-				}
-			} else if len(keys) != 1 || !strings.Contains(r, "interrupted") {
-				t.Fatalf("want interrupted without rerun: keys %v result %s", keys, r)
+				wantEq(t, "invocations", len(calls), 2)
+				wantEq(t, "rerun operation key", calls[1], key)
+				wantJSON(t, b, id, `"ran"`)
+			} else {
+				wantEq(t, "invocations", len(calls), 1)
+				wantJSON(t, b, id, interruptedJSON)
 			}
+			wantEq(t, "distinct keyed effects", len(effects), 1)
 		})
 	}
 }
@@ -615,25 +872,63 @@ func TestReplayChange(t *testing.T) {
 // ---- streaming ----------------------------------------------------------------
 
 type fakeModel struct {
-	opens atomic.Int32
-	open  func(n int) io.ReadCloser
+	opens    atomic.Int32
+	mu       sync.Mutex
+	openAt   []time.Time
+	cancelAt []time.Time
+	open     func(n int) io.ReadCloser
 }
 
 func (m *fakeModel) Open(ctx context.Context, _ json.RawMessage) (io.ReadCloser, error) {
-	return m.open(int(m.opens.Add(1))), nil
+	n := int(m.opens.Add(1))
+	m.mu.Lock()
+	m.openAt = append(m.openAt, time.Now())
+	m.mu.Unlock()
+	go func() {
+		<-ctx.Done()
+		m.mu.Lock()
+		m.cancelAt = append(m.cancelAt, time.Now())
+		m.mu.Unlock()
+	}()
+	rc := m.open(n)
+	if s, ok := rc.(*stream); ok {
+		s.ctx = ctx
+	}
+	return rc, nil
 }
 
-// stream yields chunk bytes every interval; total < 0 means endless.
+func (m *fakeModel) times() (open, cancel []time.Time) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return append([]time.Time(nil), m.openAt...), append([]time.Time(nil), m.cancelAt...)
+}
+
+// stream yields chunk bytes every interval. total < 0: endless. hang: after
+// total bytes, block until the call is cancelled instead of returning EOF.
 type stream struct {
-	chunk int
-	every time.Duration
-	total int
-	sent  int
-	read  *atomic.Int64
+	chunk  int
+	every  time.Duration
+	total  int
+	hang   bool
+	sent   int
+	ctx    context.Context
+	reqs   *atomic.Int64 // read requests
+	maxReq *atomic.Int64 // largest requested buffer
 }
 
 func (s *stream) Read(p []byte) (int, error) {
+	if s.reqs != nil {
+		s.reqs.Add(1)
+	}
+	if s.maxReq != nil {
+		for old := s.maxReq.Load(); int64(len(p)) > old && !s.maxReq.CompareAndSwap(old, int64(len(p))); old = s.maxReq.Load() {
+		}
+	}
 	if s.total >= 0 && s.sent >= s.total {
+		if s.hang {
+			<-s.ctx.Done()
+			return 0, s.ctx.Err()
+		}
 		return 0, io.EOF
 	}
 	time.Sleep(s.every)
@@ -645,195 +940,183 @@ func (s *stream) Read(p []byte) (int, error) {
 		p[i] = 'x'
 	}
 	s.sent += n
-	if s.read != nil {
-		s.read.Add(int64(n))
-	}
 	return n, nil
 }
+
 func (s *stream) Close() error { return nil }
 
-type event struct {
-	at   time.Time
-	name string
-	n    int
-}
-
-type recorder struct {
-	mu sync.Mutex
-	ev []event
-}
-
-func (r *recorder) add(name string, n int) {
-	r.mu.Lock()
-	r.ev = append(r.ev, event{time.Now(), name, n})
-	r.mu.Unlock()
-}
-
-func (r *recorder) wait(t *testing.T, name string, after time.Time, limit time.Duration) event {
-	t.Helper()
-	deadline := time.Now().Add(limit)
-	for time.Now().Before(deadline) {
-		r.mu.Lock()
-		for _, e := range r.ev {
-			if e.name == name && !e.at.Before(after) {
-				r.mu.Unlock()
-				return e
-			}
-		}
-		r.mu.Unlock()
-		time.Sleep(10 * time.Millisecond)
-	}
-	t.Fatalf("no %q event within %v", name, limit)
-	return event{}
-}
-
-func (r *recorder) maxN(name string) int {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	m := 0
-	for _, e := range r.ev {
-		if e.name == name && e.n > m {
-			m = e.n
-		}
-	}
-	return m
-}
-
-// blocker holds the session's lease row FOR UPDATE on its own connection
-// (no transaction_timeout), so every fenced commit and renewal waits.
-func blocker(t *testing.T, e *Engine, session string) func() {
-	t.Helper()
-	ctx := context.Background()
-	c, err := pgx.ConnectConfig(ctx, e.Pool.Config().ConnConfig.Copy())
-	must(t, err)
-	_, err = c.Exec(ctx, `SET transaction_timeout = 0`)
-	must(t, err)
-	_, err = c.Exec(ctx, `BEGIN`)
-	must(t, err)
-	_, err = c.Exec(ctx, `SELECT 1 FROM arclet_core.lease WHERE session_id=$1 FOR UPDATE`, session)
-	must(t, err)
-	var once sync.Once
-	release := func() { once.Do(func() { c.Close(ctx) }) }
-	t.Cleanup(release)
-	return release
-}
-
-func TestStreamBackpressure(t *testing.T) {
+func TestStreamThresholds(t *testing.T) {
 	dsn := newDB(t)
 	ctx := context.Background()
-	e := newEngine(t, dsn, "a", fastLimits()) // ADR defaults: 4 KiB/1 s, 64 KiB/5 s, 128 KiB, 10 s
+	// gatedRun starts a model call whose checkpoint commits wait on gate.
+	gatedRun := func(t *testing.T, session string, s *stream) (*Engine, *recorder, *Lease, chan struct{}, chan error) {
+		t.Helper()
+		e := newEngine(t, dsn, "a", fastLimits()) // ADR defaults
+		rec := &recorder{}
+		e.trace = rec.add
+		gate := make(chan struct{})
+		e.beforeCheckpoint = func() { <-gate }
+		e.Model = &fakeModel{open: func(int) io.ReadCloser { return s }}
+		must(t, e.CreateSession(ctx, session))
+		_, err := e.Submit(ctx, session, "r", "model", nil)
+		must(t, err)
+		l, err := e.Acquire(ctx, session)
+		must(t, err)
+		drive := make(chan error, 1)
+		go func() { drive <- l.Drive(ctx) }()
+		return e, rec, l, gate, drive
+	}
+	noReadsAfter := func(t *testing.T, rec *recorder, at time.Time) {
+		t.Helper()
+		for _, ev := range rec.all("read") {
+			if ev.at.After(at) {
+				t.Fatalf("read requested %v after reading stopped", ev.at.Sub(at))
+			}
+		}
+	}
+
+	t.Run("size: reads stop at exactly 64 KiB", func(t *testing.T) {
+		var reqs, maxReq atomic.Int64
+		_, rec, l, gate, drive := gatedRun(t, "size", &stream{chunk: 16 << 10, every: 2 * time.Millisecond, total: -1, reqs: &reqs, maxReq: &maxReq})
+		stop := rec.wait(t, "stop", time.Time{}, 5*time.Second)
+		wantEq(t, "uncommitted bytes at the stop", stop.n, 64<<10)
+		time.Sleep(500 * time.Millisecond)
+		noReadsAfter(t, rec, stop.at)
+		wantEq(t, "provider reads", reqs.Load(), int64(4))
+		wantEq(t, "largest read buffer", maxReq.Load(), int64(64<<10))
+		opened := time.Now()
+		close(gate)
+		rec.wait(t, "read", opened, 5*time.Second) // reading resumes once a checkpoint commits
+		l.Drain()
+		must(t, <-drive)
+	})
+
+	t.Run("ceiling: a chunk may overshoot, the buffer stays under 128 KiB", func(t *testing.T) {
+		var reqs, maxReq atomic.Int64
+		_, rec, l, gate, drive := gatedRun(t, "ceiling", &stream{chunk: 60 << 10, every: 2 * time.Millisecond, total: -1, reqs: &reqs, maxReq: &maxReq})
+		stop := rec.wait(t, "stop", time.Time{}, 5*time.Second)
+		wantEq(t, "uncommitted bytes at the stop", stop.n, 120<<10)
+		time.Sleep(500 * time.Millisecond)
+		noReadsAfter(t, rec, stop.at)
+		wantEq(t, "provider reads", reqs.Load(), int64(2))
+		wantEq(t, "largest read buffer", maxReq.Load(), int64(64<<10))
+		for _, ev := range rec.all("buf") {
+			if ev.n > 128<<10 {
+				t.Fatalf("uncommitted buffer reached %d bytes", ev.n)
+			}
+		}
+		close(gate)
+		l.Drain()
+		must(t, <-drive)
+	})
+
+	t.Run("age: reads stop 5 s after the oldest uncommitted byte", func(t *testing.T) {
+		e, rec, _, gate, drive := gatedRun(t, "age", &stream{chunk: 100, every: 100 * time.Millisecond, total: 6000})
+		stop := rec.wait(t, "stop", time.Time{}, 10*time.Second)
+		age := rec.all("stop-age-ms")[0].n
+		if age < 5000 || age > 5200 {
+			t.Fatalf("stopped when the oldest uncommitted byte was %d ms old, want 5000", age)
+		}
+		if stop.n >= 64<<10 {
+			t.Fatalf("stopped on size (%d bytes)", stop.n)
+		}
+		time.Sleep(time.Second)
+		noReadsAfter(t, rec, stop.at)
+		close(gate)
+		must(t, <-drive)
+		wantEq(t, "answer bytes", q[int](t, e, `SELECT length(body->>'text') FROM arclet_core.entry WHERE kind='answer'`), 6000)
+		t.Logf("stopped reading with %d bytes buffered, oldest %d ms old", stop.n, age)
+	})
+}
+
+func TestStreamCancelDeadline(t *testing.T) {
+	ctx := context.Background()
+	e := newEngine(t, newDB(t), "a", fastLimits()) // ADR defaults: cancel 10 s after reading stopped
 	rec := &recorder{}
 	e.trace = rec.add
-	var read atomic.Int64
+	gate := make(chan struct{})
+	e.beforeCheckpoint = func() { <-gate }
 	m := &fakeModel{open: func(n int) io.ReadCloser {
 		if n == 1 {
-			return &stream{chunk: 60 << 10, every: 5 * time.Millisecond, total: -1, read: &read}
+			return &stream{chunk: 16 << 10, every: 2 * time.Millisecond, total: -1}
 		}
 		return &stream{chunk: 1000, total: 3000}
 	}}
 	e.Model = m
 	must(t, e.CreateSession(ctx, "s"))
-	id, _ := e.Submit(ctx, "s", "r", "model", nil)
+	id, err := e.Submit(ctx, "s", "r", "model", nil)
+	must(t, err)
 	l, err := e.Acquire(ctx, "s")
 	must(t, err)
-	driveErr := make(chan error)
-	go func() { driveErr <- l.Drive(ctx) }()
+	drive := make(chan error, 1)
+	go func() { drive <- l.Drive(ctx) }()
 
-	rec.wait(t, "commit", time.Time{}, 5*time.Second)
-	unblock := blocker(t, e, "s")
-	blocked := time.Now()
-	stop := rec.wait(t, "stop", blocked, 15*time.Second)
-	if stop.n < 64<<10 {
-		t.Fatalf("read stopped at %d bytes (age threshold?), want the 64 KiB threshold", stop.n)
+	stop := rec.wait(t, "stop", time.Time{}, 5*time.Second) // 64 KiB; the 16 KiB checkpoint is held at the gate
+	time.Sleep(time.Until(stop.at.Add(9500 * time.Millisecond)))
+	unblock := blocker(t, e, "s", "UPDATE")
+	time.Sleep(time.Until(stop.at.Add(9900 * time.Millisecond)))
+	close(gate) // the checkpoint starts just before the deadline...
+	waitFor(t, "the checkpoint to wait on the lease row", 2*time.Second, func() bool { return pgWaitingN(t, e, "FOR SHARE") > 0 })
+	time.Sleep(time.Until(stop.at.Add(10300 * time.Millisecond)))
+	storageBack := time.Now()
+	unblock() // ...and commits after it
+	must(t, <-drive)
+
+	cancel := rec.all("cancel")
+	wantEq(t, "cancellations", len(cancel), 1)
+	if d := cancel[0].at.Sub(stop.at); d < 10*time.Second || d > 10*time.Second+150*time.Millisecond {
+		t.Fatalf("cancelled %v after reading stopped, want 10 s", d)
 	}
-	time.Sleep(200 * time.Millisecond)
-	r1 := read.Load()
-	time.Sleep(2 * time.Second)
-	if r2 := read.Load(); r2 != r1 {
-		t.Fatalf("runtime kept reading after stop: %d -> %d bytes", r1, r2)
+	opens, cancels := m.times()
+	if d := cancels[0].Sub(stop.at); d < 10*time.Second || d > 10*time.Second+150*time.Millisecond {
+		t.Fatalf("the provider saw the cancel %v after reading stopped, want 10 s", d)
 	}
-	cancel := rec.wait(t, "cancel", stop.at, 20*time.Second)
-	after := cancel.at.Sub(stop.at)
-	if after < 10*time.Second || after > 10*time.Second+2*e.Lim.LockTimeout+time.Second {
-		t.Fatalf("cancelled %v after reading stopped, want 10 s (+ one lock_timeout)", after)
+	wantEq(t, "opens", len(opens), 2)
+	interrupted := rec.wait(t, "interrupted", time.Time{}, time.Second)
+	if !opens[1].After(storageBack) || !opens[1].After(interrupted.at) {
+		t.Fatal("the retry opened before storage accepted a commit")
 	}
-	time.Sleep(2 * time.Second)
-	if n := m.opens.Load(); n != 1 {
-		t.Fatalf("retry started while storage was blocked (opens = %d)", n)
-	}
-	unblock()
-	must(t, <-driveErr)
-	if n := m.opens.Load(); n != 2 {
-		t.Fatalf("opens = %d, want 2", n)
-	}
-	if mx := rec.maxN("buf"); mx > 128<<10 {
-		t.Fatalf("uncommitted buffer reached %d bytes, ceiling 128 KiB", mx)
-	}
-	kinds := q[string](t, e, `SELECT string_agg(kind || ':' || attempt_no, ',' ORDER BY id) FROM arclet_core.entry WHERE task_id=$1`, id)
-	if kinds != "aborted:1,answer:2" {
-		t.Fatalf("entries %s", kinds)
-	}
-	if n := q[int64](t, e, `SELECT count(*) FROM arclet_core.outbox`); n != 2 {
-		t.Fatalf("outbox rows %d", n)
-	}
-	t.Logf("stopped reading at %d bytes; max buffer %d bytes; cancelled %v after stop; retry only after storage recovered",
-		stop.n, rec.maxN("buf"), after.Round(time.Millisecond))
+	wantEq(t, "attempts", attempts(t, e, id), "interrupted,done")
+	wantEq(t, "crash count", crashes(t, e, id), 1)
+	wantEq(t, "entries", q[string](t, e, `SELECT string_agg(kind || ':' || attempt_no, ',' ORDER BY id) FROM arclet_core.entry WHERE task_id=$1`, id), "aborted:1,answer:2")
+	wantEq(t, "aborted bytes (the late checkpoint)", q[int](t, e, `SELECT length(body->>'text') FROM arclet_core.entry WHERE task_id=$1 AND kind='aborted'`, id), 16<<10)
+	wantEq(t, "outbox rows", q[int64](t, e, `SELECT count(*) FROM arclet_core.outbox`), int64(2))
+	t.Logf("cancel %v and provider cancel %v after the stop; checkpoint committed %v after the stop; retry opened %v after storage came back",
+		cancel[0].at.Sub(stop.at).Round(time.Millisecond), cancels[0].Sub(stop.at).Round(time.Millisecond),
+		storageBack.Sub(stop.at).Round(time.Millisecond), opens[1].Sub(storageBack).Round(time.Millisecond))
 }
 
-func TestStreamAgeThreshold(t *testing.T) {
+func TestRecoveryRunsTwice(t *testing.T) {
 	dsn := newDB(t)
 	ctx := context.Background()
-	e := newEngine(t, dsn, "a", fastLimits())
+	a := newEngine(t, dsn, "a", fastLimits())
 	rec := &recorder{}
-	e.trace = rec.add
-	e.Model = &fakeModel{open: func(int) io.ReadCloser { return &stream{chunk: 100, every: 100 * time.Millisecond, total: 12000} }}
-	must(t, e.CreateSession(ctx, "s"))
-	_, _ = e.Submit(ctx, "s", "r", "model", nil)
-	l, err := e.Acquire(ctx, "s")
+	a.trace = rec.add
+	a.Model = &fakeModel{open: func(int) io.ReadCloser { return &stream{chunk: 5000, every: time.Millisecond, total: 5000, hang: true} }}
+	must(t, a.CreateSession(ctx, "rec"))
+	id, err := a.Submit(ctx, "rec", "r", "model", nil)
 	must(t, err)
-	driveErr := make(chan error)
-	go func() { driveErr <- l.Drive(ctx) }()
-	first := rec.wait(t, "commit", time.Time{}, 5*time.Second)
-	unblock := blocker(t, e, "s")
-	stop := rec.wait(t, "stop", first.at, 15*time.Second)
-	if stop.n >= 64<<10 {
-		t.Fatalf("stopped on size (%d bytes), want the 5 s age threshold", stop.n)
-	}
-	if age := stop.at.Sub(first.at); age < 5*time.Second {
-		t.Fatalf("stopped %v after the last commit, want >= 5 s", age)
-	}
-	unblock()
-	rec.wait(t, "commit", stop.at, 10*time.Second)
-	must(t, <-driveErr)
-	t.Logf("stopped reading on age with %d bytes buffered, %v after the last commit", stop.n, stop.at.Sub(first.at).Round(time.Millisecond))
-}
-
-func TestRecoveryIdempotent(t *testing.T) {
-	dsn := newDB(t)
-	ctx := context.Background()
-	e := newEngine(t, dsn, "a", fastLimits())
-	must(t, e.CreateSession(ctx, "s"))
-	id, _ := e.Submit(ctx, "s", "r", "model", nil)
-	_, err := e.Pool.Exec(ctx, `INSERT INTO arclet_core.attempt(task_id, attempt_no, runtime_id, lease_generation, state)
-		VALUES ($1, 1, 'gone', 0, 'running')`, id)
+	la, err := a.Acquire(ctx, "rec")
 	must(t, err)
-	_, err = e.Pool.Exec(ctx, `UPDATE arclet_core.task SET state='running' WHERE id=$1`, id)
-	must(t, err)
-	_, err = e.Pool.Exec(ctx, `INSERT INTO arclet_core.live VALUES ($1, 1, 'partial answer')`, id)
-	must(t, err)
-	for i := 0; i < 2; i++ {
-		must(t, pgx.BeginFunc(ctx, e.Pool, func(tx pgx.Tx) error { return closeInterrupted(ctx, tx, id, 1) }))
-		must(t, pgx.BeginFunc(ctx, e.Pool, func(tx pgx.Tx) error { return closeAborted(ctx, tx, id, 1) }))
+	dctx, cancel := context.WithCancel(ctx)
+	done := make(chan error, 1)
+	go func() { done <- la.Drive(dctx) }()
+	rec.wait(t, "commit", time.Time{}, 5*time.Second)
+	cancel() // the runtime stops; attempt 1 stays running with 5,000 bytes committed
+	<-done
+	wantEq(t, "attempts", attempts(t, a, id), "running")
+	for i, runtime := range []string{"b", "c"} {
+		expire(t, a, "rec")
+		_, err := newEngine(t, dsn, runtime, fastLimits()).Acquire(ctx, "rec")
+		must(t, err)
+		wantEq(t, fmt.Sprintf("aborted entries after recovery %d", i+1), q[int64](t, a, `SELECT count(*) FROM arclet_core.entry WHERE task_id=$1 AND kind='aborted'`, id), int64(1))
+		wantEq(t, fmt.Sprintf("outbox rows for it after recovery %d", i+1), q[int64](t, a,
+			`SELECT count(*) FROM arclet_core.outbox o JOIN arclet_core.entry en ON en.id = o.entry_id WHERE en.task_id=$1 AND en.kind='aborted'`, id), int64(1))
+		wantEq(t, "outbox rows", q[int64](t, a, `SELECT count(*) FROM arclet_core.outbox`), int64(1))
+		wantEq(t, "crash count", crashes(t, a, id), 1)
+		wantEq(t, "attempts", attempts(t, a, id), "interrupted")
 	}
-	if n := q[int64](t, e, `SELECT count(*) FROM arclet_core.entry WHERE kind='aborted'`); n != 1 {
-		t.Fatalf("aborted entries %d", n)
-	}
-	if n := q[int64](t, e, `SELECT count(*) FROM arclet_core.outbox`); n != 1 {
-		t.Fatalf("outbox rows %d", n)
-	}
-	if c := q[int](t, e, `SELECT crash_count FROM arclet_core.task WHERE id=$1`, id); c != 1 {
-		t.Fatalf("crash_count %d", c)
-	}
+	wantEq(t, "aborted bytes", q[int](t, a, `SELECT length(body->>'text') FROM arclet_core.entry WHERE task_id=$1`, id), 5000)
 }
 
 func TestNotifyLatency(t *testing.T) {
@@ -859,20 +1142,38 @@ func TestNotifyLatency(t *testing.T) {
 		lat = append(lat, time.Since(start))
 	}
 	sort.Slice(lat, func(i, j int) bool { return lat[i] < lat[j] })
-	t.Logf("commit+NOTIFY to LISTEN wake, 200 trials: p50 %v p99 %v max %v",
+	t.Logf("commit start -> LISTEN wake, 200 trials, same host: p50 %v p99 %v max %v",
 		lat[100].Round(time.Microsecond), lat[198].Round(time.Microsecond), lat[199].Round(time.Microsecond))
 }
 
 // ---- kill -9 recovery -----------------------------------------------------------
 
-func helperRegistry(dir string, block bool) (map[string]Handler, map[string]Tool) {
+func appendLine(path, line string) {
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+	if err != nil {
+		panic(err)
+	}
+	fmt.Fprintln(f, line)
+	f.Close()
+}
+
+func touch(dir, name string) { os.WriteFile(filepath.Join(dir, name), nil, 0o644) }
+
+func exists(dir, name string) bool { _, err := os.Stat(filepath.Join(dir, name)); return err == nil }
+
+func lines(dir, name string) []string {
+	b, _ := os.ReadFile(filepath.Join(dir, name))
+	return strings.Fields(string(b))
+}
+
+// helperRegistry: tools log their operation key; in mode "block" they then
+// wait to be killed, otherwise they succeed.
+func helperRegistry(dir, mode string) (map[string]Handler, map[string]Tool) {
 	tool := func(name, replay string) Tool {
 		return Tool{Version: 1, Replay: replay, Run: func(ctx context.Context, _ json.RawMessage, key string) (any, error) {
-			f, _ := os.OpenFile(filepath.Join(dir, name+".log"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
-			fmt.Fprintln(f, key)
-			f.Close()
-			os.WriteFile(filepath.Join(dir, "started"), nil, 0o644)
-			if block {
+			appendLine(filepath.Join(dir, name+".log"), key)
+			touch(dir, "started")
+			if mode == "block" {
 				<-ctx.Done()
 				return nil, ctx.Err()
 			}
@@ -888,67 +1189,77 @@ func TestHelperProcess(t *testing.T) {
 	if os.Getenv("ARCLET_HELPER") == "" {
 		t.Skip("helper only")
 	}
-	dir := os.Getenv("ARCLET_HELPER_DIR")
+	dir, mode := os.Getenv("ARCLET_HELPER_DIR"), os.Getenv("ARCLET_HELPER_MODE")
 	lim := DefaultLimits
 	lim.LeaseTTL = time.Second
 	e := newEngine(t, os.Getenv("ARCLET_HELPER_DSN"), "child", lim)
 	e.noRenew = false
-	e.Handlers, e.Tools = helperRegistry(dir, true)
+	e.Handlers, e.Tools = helperRegistry(dir, mode)
+	if mode == "succeed" { // the effect happened; die before the result commit
+		e.afterTool = func() { touch(dir, "succeeded"); select {} }
+	}
 	e.Model = &fakeModel{open: func(int) io.ReadCloser { return &stream{chunk: 1024, every: 50 * time.Millisecond, total: -1} }}
 	ctx := context.Background()
 	l, err := e.Acquire(ctx, os.Getenv("ARCLET_HELPER_SESSION"))
 	must(t, err)
 	_ = l.Drive(ctx)
-	os.WriteFile(filepath.Join(dir, "idle"), nil, 0o644)
+	touch(dir, "idle")
 	select {}
 }
 
 func TestKill9(t *testing.T) {
 	dsn := newDB(t)
 	ctx := context.Background()
-	cases := []struct {
-		name, kind string
-		input      any
-		ready      func(e *Engine, dir string, id int64) bool
-		check      func(t *testing.T, e *Engine, dir string, id int64, liveAtKill string)
-	}{
-		{"safe tool reruns with the same key", "tool", map[string]string{"tool": "safe_tool"},
-			func(_ *Engine, dir string, _ int64) bool { return exists(dir, "started") },
-			func(t *testing.T, e *Engine, dir string, id int64, _ string) {
-				keys := lines(dir, "safe_tool.log")
-				if len(keys) != 2 || keys[0] != keys[1] || !strings.Contains(rawResult(t, e, id), "ok") {
-					t.Fatalf("keys %v result %s", keys, rawResult(t, e, id))
+	type tc struct {
+		name, kind, mode, ready string
+		input                   any
+		check                   func(t *testing.T, e *Engine, l *Lease, dir, key string, id int64, liveAtKill string)
+	}
+	toolCase := func(name, tool, mode, ready string, rerun bool) tc {
+		return tc{name, "tool", mode, ready, map[string]string{"tool": tool},
+			func(t *testing.T, e *Engine, l *Lease, dir, key string, id int64, _ string) {
+				must(t, l.Drive(ctx))
+				keys := lines(dir, tool+".log")
+				if rerun {
+					wantEq(t, "invocations", len(keys), 2)
+					wantEq(t, "rerun key", keys[1], key)
+					wantJSON(t, e, id, `"ok"`)
+				} else {
+					wantEq(t, "invocations", len(keys), 1)
+					wantJSON(t, e, id, interruptedJSON)
 				}
+				wantEq(t, "first key", keys[0], key)
+				wantEq(t, "attempts", attempts(t, e, id), "interrupted,done")
+				wantEq(t, "crash count", crashes(t, e, id), 1)
+			}}
+	}
+	cases := []tc{
+		toolCase("safe tool killed mid-run reruns with the same key", "safe_tool", "block", "started", true),
+		toolCase("unsafe tool killed mid-run returns interrupted", "unsafe_tool", "block", "started", false),
+		toolCase("safe tool succeeded, result commit lost: reruns with the same key", "safe_tool", "succeed", "succeeded", true),
+		toolCase("unsafe tool succeeded, result commit lost: interrupted", "unsafe_tool", "succeed", "succeeded", false),
+		{"model stream retried, partial kept as aborted", "model", "block", "", nil,
+			func(t *testing.T, e *Engine, l *Lease, _, _ string, id int64, live string) {
+				must(t, l.Drive(ctx))
+				if len(live) < 8<<10 {
+					t.Fatalf("only %d bytes committed at the kill", len(live))
+				}
+				wantEq(t, "aborted text = committed text at kill", q[string](t, e, `SELECT body->>'text' FROM arclet_core.entry WHERE task_id=$1 AND kind='aborted'`, id), live)
+				wantEq(t, "answer bytes", q[int](t, e, `SELECT length(body->>'text') FROM arclet_core.entry WHERE task_id=$1 AND kind='answer'`, id), 2000)
+				wantEq(t, "attempts", attempts(t, e, id), "interrupted,done")
+				wantEq(t, "crash count", crashes(t, e, id), 1)
 			}},
-		{"unsafe tool returns interrupted", "tool", map[string]string{"tool": "unsafe_tool"},
-			func(_ *Engine, dir string, _ int64) bool { return exists(dir, "started") },
-			func(t *testing.T, e *Engine, dir string, id int64, _ string) {
-				if keys := lines(dir, "unsafe_tool.log"); len(keys) != 1 || !strings.Contains(rawResult(t, e, id), "interrupted") {
-					t.Fatalf("keys %v result %s", keys, rawResult(t, e, id))
-				}
-			}},
-		{"model stream retried, partial kept as aborted", "model", nil,
-			func(e *Engine, _ string, id int64) bool {
-				var n int
-				e.Pool.QueryRow(ctx, `SELECT coalesce(length(text),0) FROM arclet_core.live WHERE task_id=$1`, id).Scan(&n)
-				return n >= 8<<10
-			},
-			func(t *testing.T, e *Engine, _ string, id int64, live string) {
-				aborted := q[string](t, e, `SELECT body->>'text' FROM arclet_core.entry WHERE task_id=$1 AND kind='aborted'`, id)
-				answer := q[string](t, e, `SELECT body->>'text' FROM arclet_core.entry WHERE task_id=$1 AND kind='answer'`, id)
-				if len(live) < 8<<10 || aborted != live || len(answer) != 2000 {
-					t.Fatalf("aborted %d bytes (live at kill %d), answer %d bytes", len(aborted), len(live), len(answer))
-				}
-			}},
-		{"approval wait is still waiting", "approve", nil,
-			func(_ *Engine, dir string, _ int64) bool { return exists(dir, "idle") },
-			func(t *testing.T, e *Engine, _ string, id int64, _ string) {
-				if st := q[string](t, e, `SELECT state FROM arclet_core.task WHERE id=$1`, id); st != "sleeping" {
-					t.Fatalf("state %s", st)
-				}
-				if st, _ := e.Signal(ctx, id, 1, "approve", "yes", "test"); st != Delivered {
-					t.Fatalf("signal %s", st)
-				}
+		{"approval wait is still waiting", "approve", "block", "idle", nil,
+			func(t *testing.T, e *Engine, l *Lease, _, _ string, id int64, _ string) {
+				must(t, l.Drive(ctx))
+				wantEq(t, "state", taskState(t, e, id), "sleeping")
+				st, err := e.Signal(ctx, id, 1, "approve", "", "yes", "test")
+				must(t, err)
+				wantEq(t, "signal", st, Delivered)
+				must(t, l.Drive(ctx))
+				wantJSON(t, e, id, `{"by":"signal","value":"yes"}`)
+				wantEq(t, "attempts", attempts(t, e, id), "done,done")
+				wantEq(t, "crash count", crashes(t, e, id), 0)
 			}},
 	}
 	for i, c := range cases {
@@ -956,19 +1267,29 @@ func TestKill9(t *testing.T) {
 			dir := t.TempDir()
 			session := fmt.Sprintf("kill-%d", i)
 			e := newEngine(t, dsn, "parent", fastLimits())
-			e.Handlers, e.Tools = helperRegistry(dir, false)
+			e.Handlers, e.Tools = helperRegistry(dir, "succeed")
 			e.Model = &fakeModel{open: func(int) io.ReadCloser { return &stream{chunk: 1000, total: 2000} }}
 			must(t, e.CreateSession(ctx, session))
 			id, err := e.Submit(ctx, session, "r", c.kind, c.input)
 			must(t, err)
+			key := fmt.Sprintf("%s:%d", session, id)
+			ready := func() bool {
+				if c.ready != "" {
+					return exists(dir, c.ready)
+				}
+				var n int
+				e.Pool.QueryRow(ctx, `SELECT coalesce(length(text), 0) FROM arclet_core.live WHERE task_id=$1`, id).Scan(&n)
+				return n >= 8<<10
+			}
 
 			cmd := exec.Command(os.Args[0], "-test.run=^TestHelperProcess$")
-			cmd.Env = append(os.Environ(), "ARCLET_HELPER=1", "ARCLET_HELPER_DIR="+dir, "ARCLET_HELPER_DSN="+dsn, "ARCLET_HELPER_SESSION="+session)
+			cmd.Env = append(os.Environ(), "ARCLET_HELPER=1", "ARCLET_HELPER_DIR="+dir, "ARCLET_HELPER_MODE="+c.mode,
+				"ARCLET_HELPER_DSN="+dsn, "ARCLET_HELPER_SESSION="+session)
 			out, _ := os.Create(filepath.Join(dir, "child.log"))
 			cmd.Stdout, cmd.Stderr = out, out
 			must(t, cmd.Start())
 			deadline := time.Now().Add(20 * time.Second)
-			for !c.ready(e, dir, id) {
+			for !ready() {
 				if time.Now().After(deadline) {
 					cmd.Process.Kill()
 					b, _ := os.ReadFile(filepath.Join(dir, "child.log"))
@@ -990,27 +1311,7 @@ func TestKill9(t *testing.T) {
 				time.Sleep(100 * time.Millisecond)
 			}
 			must(t, err)
-			must(t, l.Drive(ctx))
-			c.check(t, e, dir, id, live)
-			if c.kind == "approve" {
-				must(t, l.Drive(ctx))
-				if r := result(t, e, id); r["value"] != "yes" {
-					t.Fatalf("result %v", r)
-				}
-			}
-			t.Logf("crash_count %d, attempts %s", q[int](t, e, `SELECT crash_count FROM arclet_core.task WHERE id=$1`, id),
-				q[string](t, e, `SELECT coalesce(string_agg(state, ',' ORDER BY attempt_no), '') FROM arclet_core.attempt WHERE task_id=$1`, id))
+			c.check(t, e, l, dir, key, id, live)
 		})
 	}
-}
-
-func rawResult(t testing.TB, e *Engine, id int64) string {
-	return q[string](t, e, `SELECT coalesce(result::text, '') FROM arclet_core.task WHERE id=$1`, id)
-}
-
-func exists(dir, name string) bool { _, err := os.Stat(filepath.Join(dir, name)); return err == nil }
-
-func lines(dir, name string) []string {
-	b, _ := os.ReadFile(filepath.Join(dir, name))
-	return strings.Fields(string(b))
 }

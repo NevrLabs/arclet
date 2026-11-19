@@ -18,20 +18,16 @@ import (
 
 // Spike S2 (ADR 0001): 1,000 idle sessions + 20 actively streaming from a fake
 // model; RSS at idle, all loaded, and after eviction. Runs only with ARCLET_S2=1.
+// Measures this Go process only (not PostgreSQL). "Loaded" = a held lease and
+// its renewal goroutine; no transcript is resident.
 
-func rssKiB(t *testing.T) int {
+func rssKiB(t testing.TB) int {
 	t.Helper()
 	out, err := exec.Command("ps", "-o", "rss=", "-p", strconv.Itoa(os.Getpid())).Output()
 	must(t, err)
 	n, err := strconv.Atoi(strings.TrimSpace(string(out)))
 	must(t, err)
 	return n
-}
-
-func settle() {
-	runtime.GC()
-	debug.FreeOSMemory()
-	time.Sleep(500 * time.Millisecond)
 }
 
 func TestS2Memory(t *testing.T) {
@@ -42,18 +38,21 @@ func TestS2Memory(t *testing.T) {
 	const streamBytes = 256 << 10
 	ctx := context.Background()
 	dsn := newDB(t)
-	lim := DefaultLimits
-	e := newEngine(t, dsn, "s2", lim)
+	e := newEngine(t, dsn, "s2", DefaultLimits)
 	e.noRenew = false // real renewal goroutines, ttl 30 s
 	e.Model = &fakeModel{open: func(int) io.ReadCloser { return &stream{chunk: 1024, every: 5 * time.Millisecond, total: streamBytes} }}
-	report := func(phase string) {
+
+	// settled: GC + return memory to the OS + 500 ms, then sample.
+	settled := func(phase string) {
+		runtime.GC()
+		debug.FreeOSMemory()
+		time.Sleep(500 * time.Millisecond)
 		var m runtime.MemStats
 		runtime.ReadMemStats(&m)
-		t.Logf("%-34s RSS %6.1f MiB  heap-inuse %6.1f MiB  goroutines %d",
-			phase, float64(rssKiB(t))/1024, float64(m.HeapInuse)/(1<<20), runtime.NumGoroutine())
+		t.Logf("settled  %-38s RSS %6.1f MiB  heap-inuse %6.1f MiB  heap-released %6.1f MiB  goroutines %d",
+			phase, float64(rssKiB(t))/1024, float64(m.HeapInuse)/(1<<20), float64(m.HeapReleased)/(1<<20), runtime.NumGoroutine())
 	}
-	settle()
-	report("baseline (pool open)")
+	settled("baseline (pool open)")
 
 	for i := 0; i < sessions; i++ {
 		id := fmt.Sprintf("s%04d", i)
@@ -63,8 +62,7 @@ func TestS2Memory(t *testing.T) {
 			must(t, err)
 		}
 	}
-	settle()
-	report("1,000 sessions idle (rows only)")
+	settled("1,000 sessions, rows only")
 
 	leases := make([]*Lease, sessions)
 	for i := range leases {
@@ -72,42 +70,41 @@ func TestS2Memory(t *testing.T) {
 		must(t, err)
 		leases[i] = l
 	}
-	settle()
-	report("1,000 sessions loaded (leases held)")
+	settled("1,000 leases held (renewal goroutines)")
 
-	var wg sync.WaitGroup
-	peak := 0
-	stopPeak := make(chan struct{})
+	var peak int
+	stopSampler := make(chan struct{})
+	var sampler sync.WaitGroup
+	sampler.Add(1)
 	go func() {
+		defer sampler.Done()
 		for {
 			select {
-			case <-stopPeak:
+			case <-stopSampler:
 				return
 			case <-time.After(100 * time.Millisecond):
-				if r := rssKiB(t); r > peak {
-					peak = r
-				}
+				peak = max(peak, rssKiB(t))
 			}
 		}
 	}()
+	var wg sync.WaitGroup
 	start := time.Now()
 	for i := 0; i < active; i++ {
 		wg.Add(1)
 		go func(l *Lease) { defer wg.Done(); check(t, l.Drive(ctx)) }(leases[i])
 	}
 	time.Sleep(time.Second)
-	report("+ 20 streaming (mid-stream)")
+	t.Logf("live     %-38s RSS %6.1f MiB  goroutines %d", "20 of them streaming (mid-stream)", float64(rssKiB(t))/1024, runtime.NumGoroutine())
 	wg.Wait()
-	close(stopPeak)
-	t.Logf("%-34s RSS %6.1f MiB  (20 x %d KiB in %v)", "peak while streaming", float64(peak)/1024, streamBytes>>10, time.Since(start).Round(time.Millisecond))
-	if n := q[int64](t, e, `SELECT count(*) FROM arclet_core.entry WHERE kind='answer'`); n != active {
-		t.Fatalf("answers %d, want %d", n, active)
-	}
+	close(stopSampler)
+	sampler.Wait()
+	t.Logf("live     %-38s RSS %6.1f MiB  (sampled every 100 ms; 20 x %d KiB in %v)", "peak while streaming", float64(peak)/1024, streamBytes>>10, time.Since(start).Round(time.Millisecond))
+	wantEq(t, "answers", q[int64](t, e, `SELECT count(*) FROM arclet_core.entry WHERE kind='answer'`), int64(active))
+	settled("after streaming, leases still held")
 
 	for _, l := range leases {
 		must(t, l.Release(ctx))
 	}
 	leases = nil
-	settle()
-	report("after eviction (all released)")
+	settled("all leases released (pool still open)")
 }

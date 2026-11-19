@@ -31,6 +31,7 @@ CREATE TABLE task (
   -- current or last wait; wait id = the phase that requested the sleep
   wait_signal  text,
   wake_at      timestamptz,
+  wait_bind    text, -- approval: hash of the resolved arguments approved
   wait_result  text CHECK (wait_result IN ('signal','timeout','child')),
   signal_value jsonb
 );
@@ -74,6 +75,7 @@ CREATE TABLE signal (
   wait_id int NOT NULL,
   name    text NOT NULL,
   value   jsonb NOT NULL,
+  bind    text,
   sender  text NOT NULL,
   PRIMARY KEY (task_id, wait_id, name)
 );
