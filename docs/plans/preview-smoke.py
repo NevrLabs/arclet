@@ -265,6 +265,11 @@ class Provider(http.server.BaseHTTPRequestHandler):
                 self.send_error(400)
                 return
             answer = 'three'
+        elif prompt == 'sched-ping':
+            if messages != [{'role': 'user', 'content': 'sched-ping'}]:
+                self.send_error(400)
+                return
+            answer = 'pong'
         else:
             self.send_error(400)
             return
@@ -451,6 +456,42 @@ def smoke(binary, home, provider):
                     assert time.monotonic() < until, 'turn did not complete after TUI quit before acknowledgment'
                     time.sleep(.05)
                 print('PASS: quit before POST acknowledgment; exit hint recovered one admitted turn')
+                # lane sched: durable schedule smoke.
+                at = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(time.time() + 2))
+                added = cli('schedule', 'add', '-session', 'sched-demo', '-name', 'ping',
+                            '-at', at, '-tz', 'UTC', 'sched-ping')
+                ids = [tok for tok in added.split() if tok.isdigit()]
+                assert len(ids) == 1, added
+                sid = ids[0]
+                duplicate = subprocess.run([binary, 'schedule', 'add', '-session', 'sched-demo', '-name', 'ping',
+                                            '-at', at, '-tz', 'UTC', 'sched-ping'], env=env, text=True,
+                                           capture_output=True, timeout=5)
+                assert duplicate.returncode != 0 and '409' in duplicate.stderr, 'duplicate schedule name admitted'
+                calls_before = provider.calls
+                until = time.monotonic() + 15
+                while 'Arclet: pong' not in cli('history', 'sched-demo'):
+                    assert time.monotonic() < until, 'one-shot schedule did not fire into history'
+                    time.sleep(0.2)
+                assert provider.calls == calls_before + 1, 'the model ran the scheduled prompt more than once'
+                assert query("SELECT count(*) FROM arclet_core.submission WHERE session_id='sched-demo'") == '1'
+                listing = cli('schedule', 'list', '-session', 'sched-demo')
+                assert listing.count('paused') == 1 and sid in listing, listing
+                later = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(time.time() + 3600))
+                added = cli('schedule', 'add', '-session', 'sched-demo', '-name', 'later',
+                            '-at', later, '-tz', 'UTC', 'sched-ping')
+                ids = [tok for tok in added.split() if tok.isdigit()]
+                assert len(ids) == 1, added
+                sid2 = ids[0]
+                listing = cli('schedule', 'list', '-session', 'sched-demo')
+                assert listing.count('enabled') == 1, listing
+                assert f'schedule {sid} paused' in cli('schedule', 'pause', sid)
+                assert f'schedule {sid} removed' in cli('schedule', 'rm', sid)
+                assert f'schedule {sid2} removed' in cli('schedule', 'rm', sid2)
+                assert cli('schedule', 'list', '-session', 'sched-demo') == ''
+                missing = subprocess.run([binary, 'schedule', 'pause', sid], env=env, text=True,
+                                         capture_output=True, timeout=5)
+                assert missing.returncode != 0 and '404' in missing.stderr
+                print('PASS: schedule fired once into history; add/list/pause/rm lifecycle held')
                 if output := os.environ.get('ARCLET_TEST_TUI_CAPTURE'):
                     Path(output).write_bytes(capture)
                 assert submit(path, '/remember blue')[0] == 202
