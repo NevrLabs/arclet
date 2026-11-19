@@ -479,6 +479,23 @@ def smoke(binary, home, provider):
     keys.rmdir()
     cli('init')
     rotate_token()
+    for opt_in in ('', 'true'):
+        with subprocess.Popen([binary, 'serve'], env=dict(env, ARCLET_ALLOW_PLAINTEXT_SECRET=opt_in),
+                              text=True, stderr=subprocess.PIPE) as blocked:
+            try:
+                _, diagnostic = blocked.communicate(timeout=3)
+                assert blocked.returncode == 1 and 'ARCLET_ALLOW_PLAINTEXT_SECRET=1' in diagnostic
+                assert not (Path(home) / 'gateway.sock').exists() and provider.calls == 0
+            except subprocess.TimeoutExpired:
+                blocked.terminate()
+                try:
+                    blocked.communicate(timeout=8)
+                except subprocess.TimeoutExpired:
+                    blocked.kill()
+                    blocked.communicate()
+                raise AssertionError('plaintext provider secret did not block gateway startup') from None
+    print('PASS: plaintext provider secret refused without the exact opt-in')
+    env['ARCLET_ALLOW_PLAINTEXT_SECRET'] = '1'
     fifo = Path(home) / 'public-token-input'
     os.mkfifo(fifo)
     fifo.chmod(0o666)
