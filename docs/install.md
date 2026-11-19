@@ -40,7 +40,9 @@ available separately.
    into `~/Library/LaunchAgents/`. Replace the executable placeholder with the
    absolute path to your installed binary (launchd does not expand `~`). Set
    the three environment values to match your setup; use a passwordless local
-   DSN, not credentials in the plist. Restrict the file to mode `0600`.
+   DSN, not credentials in the plist. Replace the log path placeholder with an
+   absolute path inside your Arclet home; gateway output goes there. Restrict
+   the file to mode `0600`.
 2. Run `plutil -lint ~/Library/LaunchAgents/dev.arclet.gateway.plist`, then
    `launchctl bootstrap "gui/$(id -u)" ~/Library/LaunchAgents/dev.arclet.gateway.plist`.
    Check it with `launchctl print "gui/$(id -u)/dev.arclet.gateway"`.
