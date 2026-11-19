@@ -217,6 +217,7 @@ func approveHandler(ctx context.Context, s Step) (Outcome, error) {
 		Twice bool   `json:"twice"`
 		Until int64  `json:"until_ms"`
 		Bind  string `json:"bind"`
+		Empty bool   `json:"bind_empty"` // Bound("")
 	}
 	json.Unmarshal(s.Input, &in)
 	var until time.Time
@@ -225,7 +226,7 @@ func approveHandler(ctx context.Context, s Step) (Outcome, error) {
 	}
 	if s.Phase == 0 || (s.Phase == 1 && in.Twice) {
 		o := Sleep(nil, "approve", until)
-		if in.Bind != "" {
+		if in.Bind != "" || in.Empty {
 			o = o.Bound(in.Bind)
 		}
 		return o, nil

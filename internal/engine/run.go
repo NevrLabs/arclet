@@ -170,10 +170,48 @@ func (l *Lease) runModel(ctx context.Context, t *task) error {
 		}()
 	}
 
+	// onCommit applies a finished checkpoint; exit means return err.
+	onCommit := func(res commitDone) (exit bool, err error) {
+		inflight = false
+		switch {
+		case res.err == nil:
+			all.Write(pending[:inN])
+			pending = append([]byte(nil), pending[inN:]...)
+			pieces = append([]piece(nil), pieces[inK:]...)
+			// Progress made in time ends the stop; if the remaining backlog is
+			// still over a threshold, the loop top starts a fresh deadline.
+			// A commit that returned after the deadline does not count.
+			if !stoppedAt.IsZero() && res.at.Before(stoppedAt.Add(lim.CancelAfter)) {
+				stoppedAt = time.Time{}
+			}
+			l.e.tr("commit", inN)
+		case errors.Is(res.err, ErrFenced) || ctx.Err() != nil:
+			return true, errOr(ctx, res.err)
+		default:
+			retryAfter = time.Now().Add(100 * time.Millisecond)
+			l.e.tr("commit-fail", inN)
+		}
+		return false, nil
+	}
+
 	for {
+		if l.e.streamTick != nil {
+			l.e.streamTick()
+		}
+		// A finished checkpoint is applied before any deadline is judged, so a
+		// success that returned in time is never lost to the timer.
+		if inflight {
+			select {
+			case res := <-commitRes:
+				if exit, err := onCommit(res); exit {
+					return err
+				}
+			default:
+			}
+		}
 		now := time.Now()
-		// Cancel deadline first: a checkpoint that commits after it does not
-		// count, and no commit in flight can postpone it.
+		// Cancel deadline: a checkpoint that commits after it does not count,
+		// and no commit in flight can postpone it.
 		if !stoppedAt.IsZero() && !now.Before(stoppedAt.Add(lim.CancelAfter)) {
 			cancelModel()
 			l.e.tr("cancel", len(pending))
@@ -283,26 +321,9 @@ func (l *Lease) runModel(ctx context.Context, t *task) error {
 				}
 			}
 		case res := <-commitRes:
-			inflight = false
-			err := res.err
-			switch {
-			case err == nil:
-				all.Write(pending[:inN])
-				pending = append([]byte(nil), pending[inN:]...)
-				pieces = append([]piece(nil), pieces[inK:]...)
-				// Progress made in time ends the stop; if the remaining backlog is
-				// still over a threshold, the loop top starts a fresh deadline.
-				// A commit that returned after the deadline does not count.
-				if !stoppedAt.IsZero() && res.at.Before(stoppedAt.Add(lim.CancelAfter)) {
-					stoppedAt = time.Time{}
-				}
-				l.e.tr("commit", inN)
-			case errors.Is(err, ErrFenced) || ctx.Err() != nil:
+			if exit, err := onCommit(res); exit {
 				timer.Stop()
-				return errOr(ctx, err)
-			default:
-				retryAfter = time.Now().Add(100 * time.Millisecond)
-				l.e.tr("commit-fail", inN)
+				return err
 			}
 		case <-timer.C:
 		case <-ctx.Done():

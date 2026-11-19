@@ -191,6 +191,8 @@ func TestSignals(t *testing.T) {
 		sig(t, id, 1, "h2", "wrong", Stored)
 		must(t, l.Drive(ctx))
 		wantEq(t, "state", taskState(t, e, id), "sleeping")
+		wantEq(t, "early wrong signal dropped by the wait", q[int64](t, e, `SELECT count(*) FROM arclet_core.signal WHERE task_id=$1`, id), int64(0))
+		sig(t, id, 1, "h2", "wrong", Rejected) // the same resend is rejected, not a duplicate
 		sig(t, id, 1, "h1", "right", Delivered)
 		must(t, l.Drive(ctx))
 		wantJSON(t, e, id, `{"by":"signal","value":"right"}`)
@@ -203,6 +205,13 @@ func TestSignals(t *testing.T) {
 		must(t, l.Drive(ctx))
 		wantEq(t, "state", taskState(t, e, id), "done")
 		wantJSON(t, e, id, `{"by":"signal","value":"right"}`)
+	})
+	t.Run("Bound with an empty hash faults instead of matching an unbound early signal", func(t *testing.T) {
+		id := submit(t, "bound-empty", map[string]bool{"bind_empty": true})
+		sig(t, id, 1, "", "unbound", Stored)
+		must(t, l.Drive(ctx))
+		wantEq(t, "state", taskState(t, e, id), "done")
+		wantJSON(t, e, id, `{"error":"bound wait with an empty hash"}`)
 	})
 	t.Run("an early approval with the right hash is consumed", func(t *testing.T) {
 		id := submit(t, "early-good", map[string]string{"bind": "h1"})
@@ -671,7 +680,11 @@ func TestAttemptsReconcile(t *testing.T) {
 	t.Run("same runtime reacquiring closes its attempt once", func(t *testing.T) {
 		a := newEngine(t, dsn, "a", fastLimits())
 		started := make(chan struct{}, 1)
-		a.Handlers["work"] = func(ctx context.Context, s Step) (Outcome, error) { started <- struct{}{}; <-ctx.Done(); return Done(nil), nil }
+		a.Handlers["work"] = func(ctx context.Context, s Step) (Outcome, error) {
+			started <- struct{}{}
+			<-ctx.Done()
+			return Done(nil), nil
+		}
 		must(t, a.CreateSession(ctx, "r"))
 		id, err := a.Submit(ctx, "r", "r", "work", nil)
 		must(t, err)
@@ -1132,7 +1145,7 @@ func TestStreamCancelDeadline(t *testing.T) {
 	wantEq(t, "entries", q[string](t, e, `SELECT string_agg(kind || ':' || attempt_no, ',' ORDER BY id) FROM arclet_core.entry WHERE task_id=$1`, id), "aborted:1,answer:2")
 	wantEq(t, "aborted bytes (the late checkpoint)", q[int](t, e, `SELECT length(body->>'text') FROM arclet_core.entry WHERE task_id=$1 AND kind='aborted'`, id), 16<<10)
 	wantEq(t, "outbox rows", q[int64](t, e, `SELECT count(*) FROM arclet_core.outbox`), int64(2))
-	t.Logf("cancel %v and provider cancel %v after the stop; checkpoint committed %v after the stop; retry opened %v after storage came back",
+	t.Logf("engine cancel %v and fake-model context cancelled %v after the stop; blocker released %v after the stop; retry opened %v after the blocker was released",
 		cancel[0].at.Sub(stop.at).Round(time.Millisecond), cancels[0].Sub(stop.at).Round(time.Millisecond),
 		storageBack.Sub(stop.at).Round(time.Millisecond), opens[1].Sub(storageBack).Round(time.Millisecond))
 }
@@ -1174,8 +1187,60 @@ func TestStreamProgressResetsDeadline(t *testing.T) {
 	wantEq(t, "opens", m.opens.Load(), int32(1))
 	wantEq(t, "attempts", attempts(t, e, id), "done")
 	wantEq(t, "answer bytes", q[int](t, e, `SELECT length(body->>'text') FROM arclet_core.entry WHERE task_id=$1 AND kind='answer'`, id), 96<<10)
-	t.Logf("first checkpoint %v after the stop; fresh stop %v after it; second checkpoint released 11 s after the first stop; no cancellation",
+	t.Logf("loop received the first checkpoint's success %v after the stop; fresh stop %v after that; second checkpoint released 11 s after the first stop; no cancellation",
 		c1.at.Sub(stop1.at).Round(time.Millisecond), stop2.at.Sub(c1.at).Round(time.Millisecond))
+}
+
+func TestStreamQueuedCommitBeatsDeadline(t *testing.T) {
+	ctx := context.Background()
+	e := newEngine(t, newDB(t), "a", fastLimits()) // ADR defaults: cancel 10 s after the stop
+	rec := &recorder{}
+	e.trace = rec.add
+	tokens := make(chan struct{})
+	e.beforeCheckpoint = func() { <-tokens }
+	hold, parked := make(chan chan struct{}, 1), make(chan struct{})
+	e.streamTick = func() {
+		select {
+		case r := <-hold:
+			close(parked)
+			<-r
+		default:
+		}
+	}
+	m := &fakeModel{open: func(int) io.ReadCloser { return &stream{chunk: 16 << 10, every: 2 * time.Millisecond, total: 96 << 10} }}
+	e.Model = m
+	must(t, e.CreateSession(ctx, "s"))
+	id, err := e.Submit(ctx, "s", "r", "model", nil)
+	must(t, err)
+	l, err := e.Acquire(ctx, "s")
+	must(t, err)
+	drive := make(chan error, 1)
+	go func() { drive <- l.Drive(ctx) }()
+
+	stop := rec.wait(t, "stop", time.Time{}, 5*time.Second)
+	time.Sleep(time.Until(stop.at.Add(9500 * time.Millisecond)))
+	resume := make(chan struct{})
+	hold <- resume
+	<-parked             // the stream loop is parked
+	tokens <- struct{}{} // the first checkpoint commits...
+	waitFor(t, "the checkpoint to commit", time.Second, func() bool {
+		return q[int](t, e, `SELECT coalesce(max(length(text)), 0) FROM arclet_core.live WHERE task_id=$1`, id) == 16<<10
+	})
+	committed := time.Now()
+	if !committed.Before(stop.at.Add(10 * time.Second)) {
+		t.Fatalf("checkpoint committed %v after the stop; the scenario needs it before 10 s", committed.Sub(stop.at))
+	}
+	time.Sleep(time.Until(stop.at.Add(10200 * time.Millisecond)))
+	resumed := time.Now()
+	close(resume) // ...and the loop wakes past the deadline with the success already queued
+	close(tokens)
+	must(t, <-drive)
+	wantEq(t, "cancellations", len(rec.all("cancel")), 0)
+	wantEq(t, "opens", m.opens.Load(), int32(1))
+	wantEq(t, "attempts", attempts(t, e, id), "done")
+	wantEq(t, "answer bytes", q[int](t, e, `SELECT length(body->>'text') FROM arclet_core.entry WHERE task_id=$1 AND kind='answer'`, id), 96<<10)
+	t.Logf("checkpoint committed (seen in the database) %v after the stop; stream loop resumed %v after the stop with that success queued; no cancellation",
+		committed.Sub(stop.at).Round(time.Millisecond), resumed.Sub(stop.at).Round(time.Millisecond))
 }
 
 func TestStreamCancelDoesNotHangOnCheckpoint(t *testing.T) {

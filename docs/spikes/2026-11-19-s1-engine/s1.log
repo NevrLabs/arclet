@@ -3,7 +3,7 @@ Darwin 25.6.0 arm64
 26.6.2
 cpus 11  memory_bytes 19327352832
 go version go1.26.0 darwin/arm64
-2026-11-19T07:45:28Z
+2026-11-19T07:56:03Z
 == postgres 18.7.0
 ASSERT PASS postgres archive sha256 86456c0ed99d2466524eaa074db6580cf7d748b91042e252c83eaca9a9d216e7
 postgres (PostgreSQL) 18.7
@@ -16,14 +16,14 @@ all modules verified
 fcc4ce57891365de2a804773d2aecfee57420eeee7946fdc8b9b96f505f42420  ./LICENSE.md
 56a0c7ed9e826ba19a443e68d6e15bd0a8c894bf86a12d97af1856e7194e1cfb  ./README.md
 e2431c2327f95566113f702e0cf4389ad44f963f17d0e901378e0209227381fc  ./docs/adr/0001-arclet-core.md
-c6ef30725e7dde3ab27483cadb24d41e0d216a9436f1d3d0eafdc108dce63046  ./docs/spikes/2026-11-19-s1-engine/README.md
+002326ac577decfa881f473e96301884a0d349d8220cf984034ed55ce18d044e  ./docs/spikes/2026-11-19-s1-engine/README.md
 7e8515c4e45131c8d12be4ce404d63835c7dc7484b7dd8d7e4f4a90584adaeaf  ./docs/spikes/2026-11-19-s1-engine/run.sh
 927fd6c78f019873508cac313ebeac1e6b6656f9b97f82f6cfa4ed4a1b028b14  ./go.mod
 a5e7a8db07eba28dbde48bf9a54c4e9084a5a95ded581c0ff44c08b74e3dfe69  ./go.sum
-c435e73101d834e72f04a64157fd41f140145354ad84f0b209f606ed2def8bb3  ./internal/engine/engine.go
-ddd72174382fb7e1c5b78bc07f57fcc4ece2a5c44ddf203f3a79e12a9d1b81a3  ./internal/engine/engine_test.go
-1dc0a7cb7b29a9ad2619598c7ecfe86d19ea0cc19eee471881854ee711c18427  ./internal/engine/helpers_test.go
-0db53a3dbf4a50d9bb101675ddf3dc3091a8c342adcfdfead90ced71eb0a53e8  ./internal/engine/run.go
+5bcd7f0b4880e1d022d9f0886c784b68c87104c93ca54c483a56df25fb86e683  ./internal/engine/engine.go
+0fee9351de6313533f36418da436807ac17535b011b54ffbd3a355510f75831f  ./internal/engine/engine_test.go
+9656e22f3bbb8ffbc5817cd5c07ad88d0e11efdb91e4d6655e074a0e27614d20  ./internal/engine/helpers_test.go
+3ec54320cba436eed42c18c023e014bef1246905c61b7d81923f9bff6e0b3468  ./internal/engine/run.go
 d96771ce5b92f8f337f38b07b68e185892cd07b2a0da4b67b4f791a6127d189b  ./internal/engine/s2_test.go
 c84dd34633c48470b3788a5e4ed5722f28ceb18be493e9dfbb206ef4f1a990e7  ./internal/engine/schema.sql
 github.com/NevrLabs/arclet
@@ -44,7 +44,7 @@ gopkg.in/check.v1 v1.0.0-20201130134442-10cb98267c6c
 gopkg.in/yaml.v3 v3.0.1
 == go test
 === RUN   TestAdmission
---- PASS: TestAdmission (0.09s)
+--- PASS: TestAdmission (0.10s)
 === RUN   TestSignals
 === RUN   TestSignals/early,_duplicate,_closed,_late
 === RUN   TestSignals/an_old_approval_cannot_satisfy_a_new_wait
@@ -52,19 +52,21 @@ gopkg.in/yaml.v3 v3.0.1
 === RUN   TestSignals/approval_bound_to_the_argument_hash
 === RUN   TestSignals/an_early_approval_with_the_wrong_hash_is_not_consumed
 === RUN   TestSignals/wrong_and_right_early_approvals_both_arrive_before_the_wait
+=== RUN   TestSignals/Bound_with_an_empty_hash_faults_instead_of_matching_an_unbound_early_signal
 === RUN   TestSignals/an_early_approval_with_the_right_hash_is_consumed
---- PASS: TestSignals (0.06s)
+--- PASS: TestSignals (0.07s)
     --- PASS: TestSignals/early,_duplicate,_closed,_late (0.00s)
     --- PASS: TestSignals/an_old_approval_cannot_satisfy_a_new_wait (0.00s)
     --- PASS: TestSignals/not_found (0.00s)
     --- PASS: TestSignals/approval_bound_to_the_argument_hash (0.00s)
     --- PASS: TestSignals/an_early_approval_with_the_wrong_hash_is_not_consumed (0.00s)
     --- PASS: TestSignals/wrong_and_right_early_approvals_both_arrive_before_the_wait (0.00s)
+    --- PASS: TestSignals/Bound_with_an_empty_hash_faults_instead_of_matching_an_unbound_early_signal (0.00s)
     --- PASS: TestSignals/an_early_approval_with_the_right_hash_is_consumed (0.00s)
 === RUN   TestTimeoutRacesSignal
 === RUN   TestTimeoutRacesSignal/signal_locks_the_task_first
 === RUN   TestTimeoutRacesSignal/timeout_locks_the_task_first
---- PASS: TestTimeoutRacesSignal (0.72s)
+--- PASS: TestTimeoutRacesSignal (0.73s)
     --- PASS: TestTimeoutRacesSignal/signal_locks_the_task_first (0.32s)
     --- PASS: TestTimeoutRacesSignal/timeout_locks_the_task_first (0.33s)
 === RUN   TestLeaseFence
@@ -75,27 +77,27 @@ gopkg.in/yaml.v3 v3.0.1
 === RUN   TestLeaseFence/stale_generation_of_the_same_runtime_is_fenced;_its_delayed_release_changes_nothing
 === RUN   TestLeaseFence/acquire_needs_an_existing_lease_row
 === RUN   TestLeaseFence/transaction_timeout_cuts_a_held_transaction
-    engine_test.go:417: held transaction cut after 501ms (limit 500ms); lease row free
---- PASS: TestLeaseFence (3.98s)
+    engine_test.go:426: held transaction cut after 501ms (limit 500ms); lease row free
+--- PASS: TestLeaseFence (4.01s)
     --- PASS: TestLeaseFence/fence_after_expiry_fails (0.31s)
     --- PASS: TestLeaseFence/commit_queued_before_expiry_and_granted_after_it_is_rejected (1.02s)
     --- PASS: TestLeaseFence/renewal_queued_before_expiry_and_granted_after_it_is_rejected (1.02s)
-    --- PASS: TestLeaseFence/acquire_queued_before_expiry_succeeds_after_it (1.02s)
-    --- PASS: TestLeaseFence/stale_generation_of_the_same_runtime_is_fenced;_its_delayed_release_changes_nothing (0.01s)
+    --- PASS: TestLeaseFence/acquire_queued_before_expiry_succeeds_after_it (1.03s)
+    --- PASS: TestLeaseFence/stale_generation_of_the_same_runtime_is_fenced;_its_delayed_release_changes_nothing (0.02s)
     --- PASS: TestLeaseFence/acquire_needs_an_existing_lease_row (0.00s)
-    --- PASS: TestLeaseFence/transaction_timeout_cuts_a_held_transaction (0.51s)
+    --- PASS: TestLeaseFence/transaction_timeout_cuts_a_held_transaction (0.52s)
 === RUN   TestLeaseLockOrders
 === RUN   TestLeaseLockOrders/a_commit_holding_the_fence_makes_the_takeover_wait_for_its_COMMIT
 === RUN   TestLeaseLockOrders/a_takeover_holding_the_row_fences_the_queued_commit_by_generation
---- PASS: TestLeaseLockOrders (1.13s)
+--- PASS: TestLeaseLockOrders (1.14s)
     --- PASS: TestLeaseLockOrders/a_commit_holding_the_fence_makes_the_takeover_wait_for_its_COMMIT (0.53s)
-    --- PASS: TestLeaseLockOrders/a_takeover_holding_the_row_fences_the_queued_commit_by_generation (0.52s)
+    --- PASS: TestLeaseLockOrders/a_takeover_holding_the_row_fences_the_queued_commit_by_generation (0.53s)
 === RUN   TestSelfFence
 === RUN   TestSelfFence/renewals_keep_the_lease
 === RUN   TestSelfFence/one_failed_renewal_fences_at_once
-    engine_test.go:603: renewal failed at +2.004s; fenced 154ms after it started; tool killed 1ms after the fence
+    engine_test.go:612: renewal failed at +2.004s; fenced 154ms after it started; tool killed 1ms after the fence
 === RUN   TestSelfFence/a_renewal_hanging_past_ttl/2_fences_at_ttl/2
-    engine_test.go:631: renewal hung from +1 s; fenced at +1.5s; tool killed 1ms after the fence
+    engine_test.go:640: renewal hung from +1 s; fenced at +1.5s; tool killed 1ms after the fence
 --- PASS: TestSelfFence (5.61s)
     --- PASS: TestSelfFence/renewals_keep_the_lease (1.51s)
     --- PASS: TestSelfFence/one_failed_renewal_fences_at_once (2.18s)
@@ -111,7 +113,7 @@ gopkg.in/yaml.v3 v3.0.1
 === RUN   TestDrain
 === RUN   TestDrain/a_drain_requested_while_pick_waits_on_a_row_starts_nothing
 === RUN   TestDrain/drain_mid-stream_flushes_the_tail,_keeps_the_crash_count,_then_resumes
---- PASS: TestDrain (0.19s)
+--- PASS: TestDrain (0.18s)
     --- PASS: TestDrain/a_drain_requested_while_pick_waits_on_a_row_starts_nothing (0.01s)
     --- PASS: TestDrain/drain_mid-stream_flushes_the_tail,_keeps_the_crash_count,_then_resumes (0.11s)
 === RUN   TestReplay
@@ -134,26 +136,29 @@ gopkg.in/yaml.v3 v3.0.1
 === RUN   TestStreamThresholds/size:_reads_stop_at_exactly_64_KiB
 === RUN   TestStreamThresholds/ceiling:_a_chunk_may_overshoot,_the_buffer_stays_under_128_KiB
 === RUN   TestStreamThresholds/age:_reads_stop_5_s_after_the_oldest_uncommitted_byte
-    engine_test.go:1079: stopped reading with 5000 bytes buffered, oldest 5000 ms old
---- PASS: TestStreamThresholds (8.20s)
+    engine_test.go:1092: stopped reading with 5000 bytes buffered, oldest 5000 ms old
+--- PASS: TestStreamThresholds (8.21s)
     --- PASS: TestStreamThresholds/size:_reads_stop_at_exactly_64_KiB (0.54s)
     --- PASS: TestStreamThresholds/ceiling:_a_chunk_may_overshoot,_the_buffer_stays_under_128_KiB (0.54s)
-    --- PASS: TestStreamThresholds/age:_reads_stop_5_s_after_the_oldest_uncommitted_byte (7.04s)
+    --- PASS: TestStreamThresholds/age:_reads_stop_5_s_after_the_oldest_uncommitted_byte (7.06s)
 === RUN   TestStreamCancelDeadline
-    engine_test.go:1135: cancel 10.002s and provider cancel 10.002s after the stop; checkpoint committed 10.3s after the stop; retry opened 9ms after storage came back
---- PASS: TestStreamCancelDeadline (10.41s)
+    engine_test.go:1148: engine cancel 10.002s and fake-model context cancelled 10.002s after the stop; blocker released 10.301s after the stop; retry opened 14ms after the blocker was released
+--- PASS: TestStreamCancelDeadline (10.40s)
 === RUN   TestStreamProgressResetsDeadline
-    engine_test.go:1177: first checkpoint 9.906s after the stop; fresh stop 0s after it; second checkpoint released 11 s after the first stop; no cancellation
+    engine_test.go:1190: loop received the first checkpoint's success 9.906s after the stop; fresh stop 0s after that; second checkpoint released 11 s after the first stop; no cancellation
 --- PASS: TestStreamProgressResetsDeadline (11.12s)
+=== RUN   TestStreamQueuedCommitBeatsDeadline
+    engine_test.go:1242: checkpoint committed (seen in the database) 9.596s after the stop; stream loop resumed 10.202s after the stop with that success queued; no cancellation
+--- PASS: TestStreamQueuedCommitBeatsDeadline (10.33s)
 === RUN   TestStreamCancelDoesNotHangOnCheckpoint
 --- PASS: TestStreamCancelDoesNotHangOnCheckpoint (1.10s)
 === RUN   TestRecoveryRunsTwice
 --- PASS: TestRecoveryRunsTwice (0.07s)
 === RUN   TestNotifyLatency
-    engine_test.go:1269: commit start -> LISTEN wake, 200 trials, same host: p50 65µs p99 300µs max 301µs
+    engine_test.go:1334: commit start -> LISTEN wake, 200 trials, same host: p50 64µs p99 102µs max 211µs
 --- PASS: TestNotifyLatency (0.08s)
 === RUN   TestHelperProcess
-    engine_test.go:1314: helper only
+    engine_test.go:1379: helper only
 --- SKIP: TestHelperProcess (0.00s)
 === RUN   TestKill9
 === RUN   TestKill9/safe_tool_killed_mid-run_reruns_with_the_same_key
@@ -162,35 +167,35 @@ gopkg.in/yaml.v3 v3.0.1
 === RUN   TestKill9/unsafe_tool_succeeded,_result_commit_lost:_interrupted
 === RUN   TestKill9/model_stream_retried,_partial_kept_as_aborted
 === RUN   TestKill9/approval_wait_is_still_waiting
---- PASS: TestKill9 (6.85s)
-    --- PASS: TestKill9/safe_tool_killed_mid-run_reruns_with_the_same_key (1.07s)
-    --- PASS: TestKill9/unsafe_tool_killed_mid-run_returns_interrupted (1.07s)
+--- PASS: TestKill9 (6.83s)
+    --- PASS: TestKill9/safe_tool_killed_mid-run_reruns_with_the_same_key (1.08s)
+    --- PASS: TestKill9/unsafe_tool_killed_mid-run_returns_interrupted (1.09s)
     --- PASS: TestKill9/safe_tool_succeeded,_result_commit_lost:_reruns_with_the_same_key (1.07s)
-    --- PASS: TestKill9/unsafe_tool_succeeded,_result_commit_lost:_interrupted (1.10s)
+    --- PASS: TestKill9/unsafe_tool_succeeded,_result_commit_lost:_interrupted (1.07s)
     --- PASS: TestKill9/model_stream_retried,_partial_kept_as_aborted (1.38s)
-    --- PASS: TestKill9/approval_wait_is_still_waiting (1.08s)
+    --- PASS: TestKill9/approval_wait_is_still_waiting (1.07s)
 === RUN   TestS2Memory
     s2_test.go:35: set ARCLET_S2=1
 --- SKIP: TestS2Memory (0.00s)
 PASS
-ok  	github.com/NevrLabs/arclet/internal/engine	50.381s
+ok  	github.com/NevrLabs/arclet/internal/engine	60.694s
 == S2 memory (separate process, ARCLET_S2=1)
 === RUN   TestS2Memory
-    s2_test.go:52: settled  baseline (pool open)                   RSS   14.9 MiB  heap-inuse    1.1 MiB  heap-released    6.4 MiB  goroutines 3
-    s2_test.go:52: settled  1,000 sessions, rows only              RSS   15.5 MiB  heap-inuse    1.2 MiB  heap-released    6.2 MiB  goroutines 3
-    s2_test.go:52: settled  1,000 leases held (renewal goroutines) RSS   21.8 MiB  heap-inuse    3.4 MiB  heap-released    4.8 MiB  goroutines 1003
-    s2_test.go:97: live     20 of them streaming (mid-stream)      RSS   38.1 MiB  goroutines 1064
-    s2_test.go:101: live     peak while streaming                   RSS   49.0 MiB  (sampled every 100 ms; 20 x 256 KiB in 1.434s)
-    s2_test.go:52: settled  after streaming, leases still held     RSS   59.9 MiB  heap-inuse    8.2 MiB  heap-released   34.6 MiB  goroutines 1003
-    s2_test.go:52: settled  all leases released (pool still open)  RSS   59.9 MiB  heap-inuse    6.9 MiB  heap-released   37.0 MiB  goroutines 3
---- PASS: TestS2Memory (5.16s)
+    s2_test.go:52: settled  baseline (pool open)                   RSS   15.1 MiB  heap-inuse    1.1 MiB  heap-released    6.4 MiB  goroutines 3
+    s2_test.go:52: settled  1,000 sessions, rows only              RSS   15.8 MiB  heap-inuse    1.2 MiB  heap-released    6.2 MiB  goroutines 3
+    s2_test.go:52: settled  1,000 leases held (renewal goroutines) RSS   21.9 MiB  heap-inuse    3.4 MiB  heap-released    4.6 MiB  goroutines 1003
+    s2_test.go:97: live     20 of them streaming (mid-stream)      RSS   38.3 MiB  goroutines 1067
+    s2_test.go:101: live     peak while streaming                   RSS   42.3 MiB  (sampled every 100 ms; 20 x 256 KiB in 1.438s)
+    s2_test.go:52: settled  after streaming, leases still held     RSS   51.4 MiB  heap-inuse    8.2 MiB  heap-released   27.2 MiB  goroutines 1003
+    s2_test.go:52: settled  all leases released (pool still open)  RSS   51.4 MiB  heap-inuse    7.0 MiB  heap-released   29.3 MiB  goroutines 3
+--- PASS: TestS2Memory (4.41s)
 PASS
-ok  	github.com/NevrLabs/arclet/internal/engine	5.397s
+ok  	github.com/NevrLabs/arclet/internal/engine	4.681s
 == postgres log tail
-2026-11-19 14:46:16.775 WIB [93626] LOG:  checkpoint complete: wrote 3 buffers (0.0%), wrote 1 SLRU buffers; 0 WAL file(s) added, 0 removed, 1 recycled; write=0.001 s, sync=0.001 s, total=0.001 s; sync files=0, longest=0.000 s, average=0.000 s; distance=4824 kB, estimate=4824 kB; lsn=0/62DABF8, redo lsn=0/62DABA0
-2026-11-19 14:46:23.611 WIB [93626] LOG:  checkpoint starting: immediate force wait
-2026-11-19 14:46:23.613 WIB [93626] LOG:  checkpoint complete: wrote 3 buffers (0.0%), wrote 1 SLRU buffers; 0 WAL file(s) added, 0 removed, 0 recycled; write=0.001 s, sync=0.001 s, total=0.002 s; sync files=0, longest=0.000 s, average=0.000 s; distance=4838 kB, estimate=4838 kB; lsn=0/67945D0, redo lsn=0/6794578
-2026-11-19 14:46:29.749 WIB [93626] LOG:  checkpoint starting: immediate force wait
-2026-11-19 14:46:29.751 WIB [93626] LOG:  checkpoint complete: wrote 3 buffers (0.0%), wrote 3 SLRU buffers; 0 WAL file(s) added, 0 removed, 0 recycled; write=0.002 s, sync=0.001 s, total=0.003 s; sync files=0, longest=0.000 s, average=0.000 s; distance=8442 kB, estimate=8442 kB; lsn=0/6FD2FA0, redo lsn=0/6FD2F48
+2026-11-19 14:57:06.091 WIB [98508] LOG:  checkpoint complete: wrote 3 buffers (0.0%), wrote 1 SLRU buffers; 0 WAL file(s) added, 0 removed, 0 recycled; write=0.001 s, sync=0.001 s, total=0.001 s; sync files=0, longest=0.000 s, average=0.000 s; distance=4825 kB, estimate=4825 kB; lsn=0/678F070, redo lsn=0/678F018
+2026-11-19 14:57:12.907 WIB [98508] LOG:  checkpoint starting: immediate force wait
+2026-11-19 14:57:12.909 WIB [98508] LOG:  checkpoint complete: wrote 3 buffers (0.0%), wrote 1 SLRU buffers; 0 WAL file(s) added, 0 removed, 0 recycled; write=0.001 s, sync=0.001 s, total=0.002 s; sync files=0, longest=0.000 s, average=0.000 s; distance=4838 kB, estimate=4838 kB; lsn=0/6C48AE0, redo lsn=0/6C48A88
+2026-11-19 14:57:17.851 WIB [98508] LOG:  checkpoint starting: immediate force wait
+2026-11-19 14:57:17.853 WIB [98508] LOG:  checkpoint complete: wrote 3 buffers (0.0%), wrote 3 SLRU buffers; 0 WAL file(s) added, 0 removed, 1 recycled; write=0.002 s, sync=0.001 s, total=0.003 s; sync files=0, longest=0.000 s, average=0.000 s; distance=8409 kB, estimate=8409 kB; lsn=0/747F2C0, redo lsn=0/747F268
 run.sh exit=0
 exit=0

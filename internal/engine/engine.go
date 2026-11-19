@@ -88,6 +88,7 @@ type Engine struct {
 	afterSignalLock    func()            // pause inside Signal after the task row lock
 	afterPickLock      func()            // pause inside pick after the task row lock
 	beforeCheckpoint   func()            // pause before a stream checkpoint commit
+	streamTick         func()            // top of each stream-loop iteration
 }
 
 func (e *Engine) tr(ev string, n int) {
@@ -592,6 +593,10 @@ func (l *Lease) run(ctx context.Context, t *task) error {
 }
 
 func (l *Lease) finish(ctx context.Context, t *task, out Outcome, extra func(pgx.Tx) error) error {
+	if out.kind == outSleep && out.bind != nil && *out.bind == "" {
+		// '' is the unbound marker in signal rows; a bound wait needs a real hash.
+		out = Done(map[string]string{"error": "bound wait with an empty hash"})
+	}
 	return l.Commit(ctx, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, `UPDATE arclet_core.attempt SET state='done' WHERE task_id=$1 AND attempt_no=$2`, t.id, t.attempt); err != nil {
 			return err
@@ -623,8 +628,13 @@ func (l *Lease) finish(ctx context.Context, t *task, out Outcome, extra func(pgx
 				t.id, wait, out.checkpoint, out.signal, out.until, out.bind); err != nil {
 				break
 			}
-			// Early signals are stored per binding; only the one bound to the
-			// arguments this wait approves is consumed.
+			// Early signals are stored per binding. Under this task-row lock,
+			// drop the ones bound to other arguments (a resend is then
+			// rejected, as at a sleeping wait) and consume the matching one.
+			if _, err = tx.Exec(ctx, `DELETE FROM arclet_core.signal WHERE task_id=$1 AND wait_id=$2 AND name=$3
+				AND bind <> coalesce($4, '')`, t.id, wait, out.signal, out.bind); err != nil {
+				break
+			}
 			_, err = tx.Exec(ctx, `UPDATE arclet_core.task t SET state='ready', wait_result='signal', signal_value=s.value
 				FROM arclet_core.signal s WHERE t.id=$1 AND s.task_id=$1 AND s.wait_id=$2 AND s.name=$3
 				AND s.bind = coalesce($4, '')`, t.id, wait, out.signal, out.bind)
