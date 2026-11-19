@@ -107,3 +107,18 @@ CREATE TABLE live (
   text       text NOT NULL,
   PRIMARY KEY (task_id, attempt_no)
 );
+
+-- lane: sched (B7 durable schedules; docs/plans/schedules.md). cron '' = one-shot.
+CREATE TABLE schedule (
+  id          bigserial PRIMARY KEY,
+  session_id  text NOT NULL REFERENCES session,
+  name        text NOT NULL CHECK (length(name) BETWEEN 1 AND 64),
+  prompt      text NOT NULL CHECK (prompt <> '' AND length(prompt) <= 16384),
+  cron        text NOT NULL DEFAULT '',
+  tz          text NOT NULL DEFAULT 'UTC',
+  next_run_at timestamptz NOT NULL,
+  enabled     boolean NOT NULL DEFAULT true,
+  created_at  timestamptz NOT NULL DEFAULT clock_timestamp(),
+  UNIQUE (session_id, name)
+);
+CREATE INDEX schedule_due ON schedule (next_run_at) WHERE enabled;

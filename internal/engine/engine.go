@@ -186,9 +186,24 @@ func (e *Engine) submit(ctx context.Context, session, requestID, kind string, ra
 	if requestID == "" {
 		return 0, errors.New("request_id is required")
 	}
-	h := sha256.Sum256(append([]byte(kind+"\x00"), request...))
 	var id int64
 	err := pgx.BeginFunc(ctx, e.Pool, func(tx pgx.Tx) error {
+		var err error
+		id, err = e.submitTx(ctx, tx, session, requestID, kind, raw, request)
+		return err
+	})
+	return id, err
+}
+
+// submitTx is admission inside an existing transaction; FireDueSchedules uses
+// it so the occurrence claim and its admission commit together.
+func (e *Engine) submitTx(ctx context.Context, tx pgx.Tx, session, requestID, kind string, raw, request json.RawMessage) (int64, error) {
+	if requestID == "" {
+		return 0, errors.New("request_id is required")
+	}
+	h := sha256.Sum256(append([]byte(kind+"\x00"), request...))
+	var id int64
+	admit := func() error {
 		if kind == TurnKind || kind == MemoryKind {
 			// Allocate in commit order within a conversation. A higher turn ID
 			// must not become runnable while a lower turn ID is still invisible.
@@ -228,8 +243,11 @@ func (e *Engine) submit(ctx context.Context, session, requestID, kind string, ra
 			return ErrConflict
 		}
 		return nil
-	})
-	return id, err
+	}
+	if err := admit(); err != nil {
+		return 0, err
+	}
+	return id, nil
 }
 
 // ---- leases (P3) -------------------------------------------------------------

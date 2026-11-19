@@ -221,7 +221,9 @@ func TestScheduleFire(t *testing.T) {
 		id, err := e.AddSchedule(ctx, "sr", "tick", "hello", "* * * * *", "UTC", nil)
 		must(t, err)
 		// Six years of missed ticks left behind by downtime.
-		must(t, e.Pool.Exec(ctx, `UPDATE arclet_core.schedule SET next_run_at='2020-01-01T00:00:00+00' WHERE id=$1`, id).Err())
+		if _, err := e.Pool.Exec(ctx, `UPDATE arclet_core.schedule SET next_run_at='2020-01-01T00:00:00+00' WHERE id=$1`, id); err != nil {
+			t.Fatal(err)
+		}
 		n, err := e.FireDueSchedules(ctx)
 		must(t, err)
 		wantEq(t, "fired", n, 1)
