@@ -16,10 +16,12 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/NevrLabs/arclet/internal/engine"
 	"github.com/NevrLabs/arclet/internal/openai"
@@ -51,7 +53,7 @@ func main() {
 }
 
 func run(ctx context.Context, args []string, in io.Reader, out io.Writer) error {
-	usage := errors.New("usage: arclet init | serve | secrets set NAME | sessions [after] | chat [session] | history [session [request]] | tui [session] | acp")
+	usage := errors.New("usage: arclet init | serve | secrets set NAME | sessions [after] | chat [session] | history [session [request]] | tui [session] | cancel SESSION REQUEST | acp")
 	if len(args) == 1 && args[0] == "acp" {
 		client, err := gatewayClient()
 		if err != nil {
@@ -79,8 +81,8 @@ func run(ctx context.Context, args []string, in io.Reader, out io.Writer) error 
 	if len(args) == 1 && (args[0] == "init" || args[0] == "serve") {
 		return databaseCommand(ctx, args[0], "", nil)
 	}
-	if len(args) == 0 || (args[0] != "chat" && args[0] != "history" && args[0] != "tui") ||
-		len(args) > 3 || (len(args) == 3 && args[0] != "history") {
+	if len(args) == 0 || (args[0] != "chat" && args[0] != "history" && args[0] != "tui" && args[0] != "cancel") ||
+		len(args) > 3 || (len(args) == 3 && args[0] != "history" && args[0] != "cancel") || (args[0] == "cancel" && len(args) != 3) {
 		return usage
 	}
 	session := "default"
@@ -104,7 +106,13 @@ func run(ctx context.Context, args []string, in io.Reader, out io.Writer) error 
 	}
 	if len(args) == 3 {
 		var tr turn
-		if err := exchange(ctx, client, http.MethodGet, base+"/"+args[2], nil, &tr); err != nil {
+		var err error
+		if args[0] == "cancel" {
+			tr, err = cancelTurn(ctx, client, base, args[2])
+		} else {
+			err = exchange(ctx, client, http.MethodGet, base+"/"+args[2], nil, &tr)
+		}
+		if err != nil {
 			return err
 		}
 		if tr.Request != args[2] {
@@ -120,7 +128,7 @@ func run(ctx context.Context, args []string, in io.Reader, out io.Writer) error 
 	}
 	for _, tr := range history {
 		fmt.Fprintf(out, "You: %s\n", display(tr.Prompt))
-		if args[0] == "chat" && tr.State != "done" && tr.State != "faulted" {
+		if args[0] == "chat" && !tr.terminal() {
 			tr, err = waitTurn(ctx, client, base, tr.Request)
 			if err != nil {
 				return err
@@ -207,6 +215,10 @@ func display(s string) string {
 		}
 		return r
 	}, s)
+}
+
+func (t turn) terminal() bool {
+	return t.State == "done" || t.State == "faulted" || t.State == "cancelled"
 }
 
 func show(out io.Writer, t turn) {
@@ -438,6 +450,21 @@ func serve(ctx context.Context, e *engine.Engine) error {
 	mux.HandleFunc("GET /session/{session}/{request}", func(w http.ResponseWriter, r *http.Request) {
 		readTurns(w, r, e, true)
 	})
+	mux.HandleFunc("POST /session/{session}/{request}/cancel", func(w http.ResponseWriter, r *http.Request) {
+		session, request := r.PathValue("session"), r.PathValue("request")
+		if !validID(session) || !validID(request) {
+			http.Error(w, "invalid identifier", http.StatusBadRequest)
+			return
+		}
+		if err := e.Cancel(r.Context(), session, request); err != nil {
+			turnReadError(w, r, err)
+			return
+		}
+		readTurns(w, r, e, true)
+	})
+	mux.HandleFunc("GET /session/{session}/{request}/live", func(w http.ResponseWriter, r *http.Request) {
+		readLive(w, r, e)
+	})
 	server := &http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 10 * time.Second, IdleTimeout: 30 * time.Second, BaseContext: func(net.Listener) context.Context { return ctx }}
 	worker, cancelWorker := context.WithCancel(ctx)
 	done := make(chan struct{})
@@ -521,14 +548,19 @@ func readSessions(w http.ResponseWriter, r *http.Request, e *engine.Engine) {
 	_ = json.NewEncoder(w).Encode(ids)
 }
 
+const (
+	turnPromptSQL = `left(coalesce(t.input->>'prompt', t.input #>> '{}'), 16384)`
+	turnStateSQL  = `CASE WHEN t.result @> '{"cancelled":true}' THEN 'cancelled' ELSE t.state END`
+	turnTextSQL   = `coalesce(left(t.result->>'text', 65536), '')`
+)
+
 func readTurns(w http.ResponseWriter, r *http.Request, e *engine.Engine, one bool) {
 	session, request := r.PathValue("session"), r.PathValue("request")
 	if !validID(session) || (one && !validID(request)) {
 		http.Error(w, "invalid identifier", http.StatusBadRequest)
 		return
 	}
-	rows, err := e.Pool.Query(r.Context(), `SELECT s.request_id, left(coalesce(t.input->>'prompt', t.input #>> '{}'), 16384), t.state,
-		coalesce(left(t.result->>'text', 65536), ''), coalesce(t.result->>'error', '')
+	rows, err := e.Pool.Query(r.Context(), `SELECT s.request_id, `+turnPromptSQL+`, `+turnStateSQL+`, `+turnTextSQL+`, coalesce(t.result->>'error', '')
 		FROM arclet_core.submission s JOIN arclet_core.task t ON t.id=s.task_id
 		WHERE s.session_id=$1 AND t.kind IN ($2, $3) AND ($4='' OR s.request_id=$4)
 		ORDER BY t.id DESC LIMIT 16`, session, engine.TurnKind, engine.MemoryKind, request)
@@ -559,6 +591,139 @@ func readTurns(w http.ResponseWriter, r *http.Request, e *engine.Engine, one boo
 	_ = json.NewEncoder(w).Encode(turns)
 }
 
+const livePoll = 250 * time.Millisecond
+
+// liveCursor keeps only the first attempt shown. On a retry, wait for the
+// canonical result rather than treating the new stream as a continuation.
+type liveCursor struct {
+	attempt int
+	text    string
+	changed bool
+	seen    bool
+}
+
+func (c *liveCursor) update(t liveTurn) (delta string, reset bool) {
+	c.seen = true
+	if c.changed {
+		return "", false
+	}
+	if c.text != "" && c.attempt != t.Attempt {
+		c.changed = true
+		return "", true
+	}
+	c.attempt = t.Attempt
+	if !t.terminal() && t.Text != "" {
+		c.text += t.Text
+		return t.Text, false
+	}
+	return "", false
+}
+
+func pollLive(ctx context.Context, client *http.Client, base, request string, c liveCursor) (liveTurn, error) {
+	endpoint := fmt.Sprintf("%s/%s/live?attempt=%d&offset=%d", base, request, c.attempt, utf8.RuneCountInString(c.text))
+	if c.seen {
+		// ponytail: keep the cursor through a brief socket outage and lease
+		// takeover; a longer outage needs explicit exact-ID recovery.
+		var stop context.CancelFunc
+		ctx, stop = context.WithTimeout(ctx, engine.DefaultLimits.LeaseTTL+5*time.Second)
+		defer stop()
+	}
+	for {
+		var t liveTurn
+		err := exchange(ctx, client, http.MethodGet, endpoint, nil, &t)
+		if err == nil {
+			if t.Request != request {
+				return liveTurn{}, errors.New("gateway returned a different request")
+			}
+			return t, nil
+		}
+		var network *url.Error
+		if !c.seen || (!errors.As(err, &network) && !errors.Is(err, io.EOF) &&
+			!errors.Is(err, io.ErrUnexpectedEOF) && !errors.Is(err, gatewayStatus(http.StatusServiceUnavailable))) {
+			return liveTurn{}, err
+		}
+		if err := waitLivePoll(ctx); err != nil {
+			return liveTurn{}, err
+		}
+	}
+}
+
+func waitLivePoll(ctx context.Context) error {
+	timer := time.NewTimer(livePoll)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
+	}
+}
+
+type liveTurn struct {
+	turn
+	Attempt int `json:"attempt"`
+}
+
+func turnReadError(w http.ResponseWriter, r *http.Request, err error) {
+	if errors.Is(err, pgx.ErrNoRows) {
+		http.NotFound(w, r)
+	} else {
+		http.Error(w, "cannot read or settle turn", http.StatusServiceUnavailable)
+	}
+}
+
+func readLive(w http.ResponseWriter, r *http.Request, e *engine.Engine) {
+	session, request := r.PathValue("session"), r.PathValue("request")
+	q, err := url.ParseQuery(r.URL.RawQuery)
+	cursor := func(key string) int {
+		if !q.Has(key) {
+			return 0
+		}
+		n, parseErr := strconv.ParseUint(q.Get(key), 10, 31)
+		if parseErr != nil || len(q[key]) != 1 {
+			err = errors.New("invalid live cursor")
+		}
+		return int(n)
+	}
+	attempt, offset := cursor("attempt"), cursor("offset")
+	if err != nil || offset > 65536 || (offset != 0 && attempt == 0) || !validID(session) || !validID(request) {
+		http.Error(w, "invalid live cursor or identifier", http.StatusBadRequest)
+		return
+	}
+	// One MVCC snapshot: don't read an old live row with a new task state.
+	// Cursor offsets count Unicode code points, just like PostgreSQL text.
+	var live liveTurn
+	err = e.Pool.QueryRow(r.Context(), `SELECT s.request_id, `+turnPromptSQL+`, `+turnStateSQL+`,
+		coalesce(a.attempt_no, 0), CASE WHEN t.state IN ('done','faulted') THEN `+turnTextSQL+`
+		WHEN t.state='running' AND a.state='running' AND ($5=0 OR a.attempt_no=$5) THEN
+			coalesce(substr(l.text, $6::int+1, least(4096, 65536-$6::int)), '')
+		ELSE '' END, coalesce(t.result->>'error', '')
+		FROM arclet_core.submission s JOIN arclet_core.task t ON t.id=s.task_id
+		LEFT JOIN LATERAL (SELECT attempt_no, state FROM arclet_core.attempt
+			WHERE task_id=t.id ORDER BY attempt_no DESC LIMIT 1) a ON true
+		LEFT JOIN arclet_core.live l ON l.task_id=t.id AND l.attempt_no=a.attempt_no
+		WHERE s.session_id=$1 AND s.request_id=$2 AND t.kind IN ($3,$4)`,
+		session, request, engine.TurnKind, engine.MemoryKind, attempt, offset).
+		Scan(&live.Request, &live.Prompt, &live.State, &live.Attempt, &live.Text, &live.Error)
+	if err != nil {
+		turnReadError(w, r, err)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(live)
+}
+
+func cancelTurn(ctx context.Context, client *http.Client, base, request string) (turn, error) {
+	var t turn
+	if err := exchange(ctx, client, http.MethodPost, base+"/"+request+"/cancel", nil, &t); err != nil {
+		return turn{}, err
+	}
+	if t.Request != request || !t.terminal() {
+		return turn{}, errors.New("gateway did not confirm the stopped turn")
+	}
+	return t, nil
+}
+
 func exchange(ctx context.Context, c *http.Client, method, endpoint string, in *turn, out any) error {
 	var body io.Reader
 	if in != nil {
@@ -578,20 +743,24 @@ func exchange(ctx context.Context, c *http.Client, method, endpoint string, in *
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusAccepted {
-		return fmt.Errorf("gateway returned HTTP %d", resp.StatusCode)
+		return gatewayStatus(resp.StatusCode)
 	}
 	return json.NewDecoder(io.LimitReader(resp.Body, 8<<20)).Decode(out)
 }
 
+type gatewayStatus int
+
+func (s gatewayStatus) Error() string { return fmt.Sprintf("gateway returned HTTP %d", s) }
+
 func waitTurn(ctx context.Context, client *http.Client, base, request string) (turn, error) {
-	ticker := time.NewTicker(250 * time.Millisecond)
+	ticker := time.NewTicker(livePoll)
 	defer ticker.Stop()
 	for {
 		var t turn
 		if err := exchange(ctx, client, http.MethodGet, base+"/"+request, nil, &t); err != nil {
 			return turn{}, err
 		}
-		if t.State == "done" || t.State == "faulted" {
+		if t.terminal() {
 			return t, nil
 		}
 		select {

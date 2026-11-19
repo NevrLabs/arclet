@@ -62,7 +62,7 @@ func TestTUISubmissionUncertainty(t *testing.T) {
 					status, tr = http.StatusAccepted, turn{Request: tr.Request, State: "accepted"}
 				case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, path+"/"):
 					gets++
-					tr = admitted[strings.TrimPrefix(r.URL.Path, path+"/")]
+					tr = admitted[strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, path+"/"), "/live")]
 					if tr.Request == "" {
 						t.Fatalf("lookup for a different request: %s", r.URL.Path)
 					}

@@ -102,7 +102,7 @@ def acp_client(binary, home):
             child.stdin.write(json.dumps(dict(jsonrpc='2.0', method=method, params=params, **fields)).encode() + b'\n')
             child.stdin.flush()
 
-        def call(request, method, params):
+        def call(request, method, params, on_update=None):
             send(method, params, id=request)
             deadline = time.monotonic() + 8
             updates = []
@@ -124,7 +124,9 @@ def acp_client(binary, home):
                     return message, updates
                 assert message['method'] == 'session/update'
                 updates.append(message['params'])
-                assert len(updates) <= 8
+                if on_update:
+                    on_update(message['params'])
+                assert len(updates) <= 2048
 
         try:
             hello, updates = call(1, 'initialize', {'protocolVersion': 1})
@@ -152,15 +154,82 @@ def acp_smoke(binary, env, turns=(('first', 'one'), ('acp-second', 'acp-two'))):
         for request, (text, expected) in enumerate(turns, start=4):
             done, updates = call(request, 'session/prompt', text_prompt(session, text))
             assert done['result']['stopReason'] == 'end_turn'
-            assert len(updates) == 1 and updates[0]['sessionId'] == session
-            update = updates[0]['update']
-            assert update['sessionUpdate'] == 'agent_message_chunk'
-            assert update['content']['type'] == 'text'
-            assert re.fullmatch(expected, update['content']['text']), 'unexpected ACP reply'
+            assert re.fullmatch(expected, acp_text(session, updates)), 'unexpected ACP reply'
         child.stdin.close()
         assert child.wait(timeout=5) == 0
         assert not child.stderr.read(), 'settled ACP turns should not print recovery hints'
         return session
+
+
+def acp_text(session, updates):
+    for params in updates:
+        assert params['sessionId'] == session
+        assert params['update']['sessionUpdate'] == 'agent_message_chunk'
+        assert params['update']['content']['type'] == 'text'
+    return ''.join(params['update']['content']['text'] for params in updates)
+
+
+def acp_stream_stop(binary, home, path, query, provider, cli):
+    with acp_client(binary, home) as (child, send, call, session):
+        def operation(method, target):
+            with closing(UnixHTTP(path)) as conn:
+                conn.request(method, target)
+                resp = conn.getresponse()
+                assert resp.status == 200, (method, target, resp.status)
+                return json.loads(resp.read())
+
+        def check_live(params):
+            assert acp_text(session, [params]) == 'partial 🌈', 'first chunk must arrive before provider EOF'
+            request = query(f"SELECT request_id FROM arclet_core.submission WHERE session_id='{session}' ORDER BY task_id DESC LIMIT 1")
+            assert re.fullmatch(r'[a-f0-9]{32}', request)
+            base = f'/session/{session}/{request}'
+            assert operation('GET', base)['state'] == 'running'
+            live = operation('GET', base + '/live')
+            assert live['attempt'] == 1 and live['text'] == 'partial 🌈'
+            assert operation('GET', base + '/live?attempt=1&offset=8')['text'] == '🌈'
+            assert not operation('GET', base + '/live?attempt=1&offset=9').get('text')
+
+        def release(params):
+            if not provider.live_release.is_set():
+                check_live(params)
+                provider.live_release.set()
+
+        provider.live_release.clear()
+        try:
+            done, chunks = call(3, 'session/prompt', text_prompt(session, 'stream fixture'), release)
+            assert acp_text(session, chunks) == 'partial 🌈 then final'
+            assert len(chunks) == 2 and done['result']['stopReason'] == 'end_turn'
+            request = done['result']['_meta']['arclet.dev/turn']['requestId']
+            finished = f'/session/{session}/{request}'
+            assert operation('POST', finished + '/cancel') == operation('GET', finished)
+            assert cli('cancel', session, request) == 'You: stream fixture\nArclet: partial 🌈 then final\n'
+            print('PASS: ACP streamed ordered Unicode deltas before end_turn; cancel after commit was a no-op')
+            provider.live_release.clear()
+            sent = False
+
+            def stop(params):
+                nonlocal sent
+                assert not sent, 'cancelled prompt emitted additional reply text'
+                check_live(params)
+                send('session/cancel', {'sessionId': session})
+                sent = True
+
+            stopped, chunks = call(4, 'session/prompt', text_prompt(session, 'stream fixture'), stop)
+            assert acp_text(session, chunks) == 'partial 🌈' and stopped['result']['stopReason'] == 'cancelled'
+            reference = stopped['result']['_meta']['arclet.dev/turn']
+            endpoint = f"/session/{session}/{reference['requestId']}"
+            result = operation('GET', endpoint)
+            assert result['state'] == 'cancelled' and not result.get('text')
+            assert operation('GET', endpoint + '/live')['state'] == 'cancelled'
+            assert cli('cancel', session, reference['requestId']).startswith('You: stream fixture\nArclet: cancelled')
+            assert query(f"SELECT count(*) FROM arclet_core.entry WHERE session_id='{session}' AND kind='answer'") == '1'
+            next_turn, chunks = call(5, 'session/prompt', text_prompt(session, 'after stream'))
+            assert acp_text(session, chunks) == 'continued' and next_turn['result']['stopReason'] == 'end_turn'
+            child.stdin.close()
+            assert child.wait(timeout=5) == 0 and not child.stderr.read()
+            print('PASS: ACP session/cancel stopped the exact admission with no committed reply; the session continued')
+        finally:
+            provider.live_release.set()
 
 
 def acp_boundaries(binary, home, query):
@@ -238,6 +307,22 @@ class Provider(http.server.BaseHTTPRequestHandler):
                 self.send_error(400)
                 return
             answer = 'two'
+        elif prompt == 'stream fixture':
+            self.send_response(200)
+            self.send_header('Content-Type', 'text/event-stream')
+            self.end_headers()
+            chunk = json.dumps({'choices': [{'delta': {'content': 'partial 🌈'}}]})
+            self.wfile.write(f'data: {chunk}\n\n'.encode())
+            self.wfile.flush()
+            if self.server.live_release.wait(12):
+                try:
+                    self.wfile.write(b'data: {"choices":[{"delta":{"content":" then final"}}]}\n\ndata: [DONE]\n\n')
+                except OSError:
+                    pass  # The cancelled request has closed its provider connection.
+            return
+        elif prompt == 'after stream':
+            assert [m['content'] for m in messages] == ['stream fixture', 'partial 🌈 then final', 'after stream']
+            answer = 'continued'
         elif prompt == 'stalled':
             if messages[0] != {'role': 'system', 'content': SKILL}:
                 self.send_error(400)
@@ -438,10 +523,18 @@ def smoke(binary, home, provider):
                 assert b'ACP output write failed' in diagnostic
                 assert cli('history', session, request) == 'You: first\nArclet: one\n'
                 print('PASS: ACP handled a real broken stdout pipe and recovered one committed turn')
+                acp_stream_stop(binary, home, path, query, provider, cli)
                 result = cli('chat', 'smoke', prompt='first\n')
                 assert 'Arclet: one' in result, result
                 rotate_token()
                 run_tui = run_path(str(Path(__file__).with_name('tui-smoke.py')))['run_tui']
+                provider.live_release.clear()
+                try:
+                    run_tui(binary, env, 'tui-stop', 'stream fixture', 'Cancelled', stop_after='partial 🌈')
+                    assert 'Arclet: cancelled' in cli('history', 'tui-stop')
+                    print('PASS: TUI displayed a provisional chunk and Ctrl-X cancelled its request')
+                finally:
+                    provider.live_release.set()
                 capture = run_tui(binary, env, 'rotation', 'first', 'one')
                 assert 'Arclet: one' in cli('history', 'rotation')
                 request = quit_before_ack(binary, env, path, run_tui)
@@ -524,6 +617,7 @@ if __name__ == '__main__':
         provider.calls = 0
         provider.stalled = threading.Event()
         provider.release = threading.Event()
+        provider.live_release = threading.Event()
         worker = threading.Thread(target=provider.serve_forever, daemon=True)
         worker.start()
         try:

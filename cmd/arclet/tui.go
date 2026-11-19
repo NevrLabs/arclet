@@ -41,6 +41,10 @@ type tuiModel struct {
 	busy          bool // Also blocks submission while gateway state is unknown.
 	pending       string
 	status        string
+	live          liveCursor
+	stopping      bool
+	watching      int
+	canStop       bool
 }
 
 type tuiHistory struct {
@@ -54,9 +58,16 @@ type tuiSubmission struct {
 }
 
 type tuiResult struct {
-	index int
-	turn  turn
-	err   error
+	index   int
+	request string
+	live    liveTurn
+	err     error
+}
+
+type tuiStop struct {
+	request string
+	turn    turn
+	err     error
 }
 
 func (m *tuiModel) Init() tea.Cmd {
@@ -88,18 +99,46 @@ func (m *tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, m.watchPending()
 	case tuiResult:
-		if msg.err != nil || msg.turn.Request != m.history[msg.index].Request {
-			// ponytail: stop on lookup failure; add same-ID retry if needed.
+		if !m.busy || msg.index != m.watching || m.pending != msg.request {
+			break // An independent Stop may already have settled this turn.
+		}
+		if msg.err != nil || msg.live.Request != m.history[msg.index].Request {
 			m.status = "Turn unresolved; do not resend. Reopen: arclet tui " + m.session
 			break
 		}
-		m.history[msg.index].State, m.history[msg.index].Text, m.history[msg.index].Error = msg.turn.State, msg.turn.Text, msg.turn.Error
+		m.live.update(msg.live)
+		if !msg.live.terminal() {
+			m.history[msg.index].State = msg.live.State
+			if m.live.changed && !m.stopping {
+				m.status = "Arclet retried; waiting for the committed reply (Ctrl-X to stop)"
+			}
+			return m, m.poll(msg.index, msg.live.Request, true)
+		}
+		m.history[msg.index].State, m.history[msg.index].Text, m.history[msg.index].Error = msg.live.State, msg.live.Text, msg.live.Error
+		m.live, m.stopping = liveCursor{}, false
 		return m, m.watchPending()
+	case tuiStop:
+		if msg.request != m.pending {
+			break
+		}
+		if msg.err == nil {
+			return m.Update(tuiResult{index: m.watching, request: msg.request, live: liveTurn{turn: msg.turn}})
+		}
+		m.stopping = false
+		m.status = "Stop unconfirmed; Ctrl-X to retry or check: arclet history " + m.session + " " + msg.request
 	case tea.KeyMsg:
 		if msg.Type == tea.KeyCtrlC || msg.Type == tea.KeyEsc {
 			return m, tea.Quit
 		}
 		if m.busy {
+			if msg.Type == tea.KeyCtrlX && m.canStop && !m.stopping {
+				request := m.pending
+				m.stopping, m.status = true, "Stopping..."
+				return m, func() tea.Msg {
+					result, err := cancelTurn(m.ctx, m.client, m.base, request)
+					return tuiStop{request, result, err}
+				}
+			}
 			break
 		}
 		switch msg.Type {
@@ -153,19 +192,29 @@ func (m *tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 func (m *tuiModel) watchPending() tea.Cmd {
 	for i, t := range m.history {
-		if t.State == "done" || t.State == "faulted" || !validID(t.Request) {
+		if t.terminal() || !validID(t.Request) {
 			continue
 		}
-		m.pending = t.Request
-		m.busy, m.status = true, "Pending; waiting for Arclet..."
-		return func() tea.Msg {
-			result, err := waitTurn(m.ctx, m.client, m.base, t.Request)
-			return tuiResult{index: i, turn: result, err: err}
-		}
+		m.pending, m.watching, m.canStop = t.Request, i, true
+		m.busy, m.status = true, "Pending; waiting for Arclet (Ctrl-X to stop)"
+		return m.poll(i, t.Request, false)
 	}
-	m.pending = ""
+	m.pending, m.canStop = "", false
 	m.busy, m.status = false, "Ready (Enter to send)"
 	return nil
+}
+
+func (m *tuiModel) poll(index int, request string, delay bool) tea.Cmd {
+	cursor := m.live // command must not read state mutated by Update
+	return func() tea.Msg {
+		if delay {
+			if err := waitLivePoll(m.ctx); err != nil {
+				return tuiResult{index: index, request: request, err: err}
+			}
+		}
+		result, err := pollLive(m.ctx, m.client, m.base, request, cursor)
+		return tuiResult{index: index, request: request, live: result, err: err}
+	}
 }
 
 func (m *tuiModel) View() string {
@@ -183,6 +232,10 @@ func (m *tuiModel) View() string {
 			reply = "Error: " + t.Error
 		case t.State == "faulted":
 			reply = "Error: turn faulted"
+		case t.State == "cancelled":
+			reply = "Cancelled"
+		case !t.terminal() && t.Request == m.pending && m.live.text != "" && !m.live.changed:
+			reply = m.live.text
 		case t.State == "unconfirmed":
 			reply = "Submission unconfirmed (" + t.Request + ")"
 		case t.State != "done":
