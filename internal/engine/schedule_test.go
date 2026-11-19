@@ -49,12 +49,12 @@ func TestCronParse(t *testing.T) {
 		if !c.dom.has(1) || !c.dom.has(15) || c.dom.has(2) || c.domAll {
 			t.Fatal("day-of-month mask wrong")
 		}
-		for m := uint64(2); m <= 12; m += 2 {
+		for m := uint64(1); m <= 12; m += 2 { // */2 steps from the range minimum
 			if !c.mon.has(m) {
 				t.Fatalf("month mask lacks %d", m)
 			}
 		}
-		if c.mon.has(1) || c.mon.has(3) {
+		if c.mon.has(2) || c.mon.has(4) {
 			t.Fatal("month mask has stray bits")
 		}
 		if c.dow != 1 || c.dowAll { // 0 and 7 fold to Sunday alone
