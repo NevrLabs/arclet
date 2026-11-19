@@ -5,17 +5,21 @@ package engine
 import (
 	"context"
 	"crypto/sha256"
+	"crypto/tls"
 	_ "embed"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/netip"
 	"net/url"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -49,16 +53,38 @@ var (
 	ErrNoSession = errors.New("no such session")
 )
 
-// Connect opens a pool whose every transaction runs under lock_timeout and
-// transaction_timeout (PostgreSQL 17+).
+// Connect requires verified TLS for remote TCP and uses a catalog-only search
+// path, lock_timeout and transaction_timeout (PostgreSQL 17+).
 func Connect(ctx context.Context, dsn string, lim Limits) (*pgxpool.Pool, error) {
 	cfg, err := pgxpool.ParseConfig(dsn)
 	if err != nil {
 		return nil, err
 	}
-	cfg.ConnConfig.RuntimeParams["lock_timeout"] = strconv.FormatInt(lim.LockTimeout.Milliseconds(), 10)
-	cfg.ConnConfig.RuntimeParams["transaction_timeout"] = strconv.FormatInt(lim.TxTimeout.Milliseconds(), 10)
+	c := cfg.ConnConfig
+	tlsRequired := errors.New("non-loopback PostgreSQL TCP requires sslmode=verify-full or verify-ca")
+	if !safePostgresTransport(c.Host, c.Port, c.TLSConfig) {
+		return nil, tlsRequired
+	}
+	for _, fallback := range c.Fallbacks {
+		if !safePostgresTransport(fallback.Host, fallback.Port, fallback.TLSConfig) {
+			return nil, tlsRequired
+		}
+	}
+	c.RuntimeParams["search_path"] = "pg_catalog"
+	c.RuntimeParams["lock_timeout"] = strconv.FormatInt(lim.LockTimeout.Milliseconds(), 10)
+	c.RuntimeParams["transaction_timeout"] = strconv.FormatInt(lim.TxTimeout.Milliseconds(), 10)
 	return pgxpool.NewWithConfig(ctx, cfg)
+}
+
+func safePostgresTransport(host string, port uint16, conf *tls.Config) bool {
+	network, _ := pgconn.NetworkAddress(host, port)
+	ip, _ := netip.ParseAddr(host)
+	if network == "unix" || strings.EqualFold(host, "localhost") || ip.Unmap().IsLoopback() {
+		return true
+	}
+	// pgx consumes sslmode while parsing. Inspect the effective policy:
+	// verify-full uses built-in verification, verify-ca a chain callback.
+	return conf != nil && (!conf.InsecureSkipVerify || conf.VerifyPeerCertificate != nil)
 }
 
 // WithDatabase returns dsn (URL form) pointing at database name.

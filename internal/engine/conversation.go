@@ -78,7 +78,7 @@ func (e *Engine) ReadySessions(ctx context.Context) ([]string, error) {
 		JOIN arclet_core.lease l ON l.session_id=t.session_id
 		WHERE (l.runtime_id IS NULL OR l.expires_at < clock_timestamp())
 		AND (t.state IN ('ready','running') OR (t.state='sleeping' AND t.wake_at <= clock_timestamp()))
-		ORDER BY t.session_id`)
+		ORDER BY t.session_id LIMIT 256`)
 	if err != nil {
 		return nil, err
 	}

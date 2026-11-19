@@ -10,7 +10,7 @@ Status key: **open** · **W1** (in flight) · **blocked:** reason.
 |---|---|---|---|
 | A1 | Model tool-call loop: provider wire for `tool_calls`, multi-step turn (model → tools → model), intent/replay per ADR P2 | Fixture: one read tool round trip, interrupted unsafe tool surfaces `interrupted`, safe tool reruns with same op key, no duplicate effect | W1 tools |
 | A2 | Built-in tools: bounded `read_file`, `list_dir`, `search` under an operator-set root; `write_file`/`shell` only behind approval | Path escape, symlink, size and timeout refusals tested | W1 tools (read-only); approvals = A3 |
-| A3 | Approval waits: engine `Sleep`/`Signal` + bind hash wired to CLI/TUI/ACP `session/request_permission` | Stale/foreign approval rejected; approval survives gateway restart | open (after A1) |
+| A3 | Approval waits: engine `Sleep`/`Signal` + bind hash wired to CLI/TUI/ACP `session/request_permission` | Stale/foreign approval rejected; approval survives gateway restart | open (after A1; SR-09 is a precondition to exposing approval delivery) |
 | A4 | Live streaming to clients (deltas from `live` table) | TUI and ACP show text as it arrives; replay after reconnect has no duplicate text | W1 stream |
 | A5 | Durable Stop/cancel of the exact admission | ACP `session/cancel` → `cancelled`; CLI/TUI cancel; a cancelled turn never commits a reply; cancel of finished turn is a no-op | W1 stream |
 | A6 | Context management beyond 16 pairs / 64 KiB: token-aware budget, compaction/summary task, configurable window | Long session keeps answering; compaction is itself a durable task; no silent truncation | open |
@@ -67,6 +67,10 @@ Status key: **open** · **W1** (in flight) · **blocked:** reason.
 | E3 | Independent review of every lane before merge (different model family from builder) | GO per lane | per lane |
 | E4 | Race-detector run of the full suite on the MacBook | `go test -race` green or findings filed | open |
 | E5 | Crash/kill-9 soak: random kills during turns, tools, streaming over N iterations | No duplicate admission, no lost committed reply | open |
+| SR-06 | Hardened-tier provider secret lifetime and dump protection (E2 review `2c1bd3e`) | Document trusted-tier limitation; before hardened custody, minimize plaintext copies and disable Linux core dumps | open (P9 hardened layout) |
+| SR-07 | Bind stored secrets to a provider origin (E2 review `2c1bd3e`) | Refuse resolution for a different scheme, host or port; authenticate the origin with the stored secret | open (P9 resolution scope) |
+| SR-09 | Scope `Signal` to the authenticated session and derive sender server-side (E2 review `2c1bd3e`) | Foreign-session signals rejected with no state change; preserve attempt and bind checks | open (precondition on A3) |
+| SR-03 | Bound work per session per scan; add notified workers (E2 review `2c1bd3e`) | A slow or continuously busy session cannot starve other ready sessions | open |
 
 ## Integration rules
 

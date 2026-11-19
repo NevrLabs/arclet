@@ -13,6 +13,17 @@ preferred) and run `~/.local/bin/arclet init` once. Leave `ARCLET_HOME` unset to
 use `~/.arclet`; if you override it, use the same absolute path for init,
 the service, and clients. Keep that directory mode `0700`.
 
+For PostgreSQL over non-loopback TCP, set `sslmode=verify-full` (preferred)
+or `sslmode=verify-ca` with a trusted database CA. Unix sockets and loopback
+TCP do not require TLS.
+
+If `ARCLET_PROVIDER_SECRET` names a stored credential, use HTTPS. The gateway
+refuses to start with that credential on a loopback HTTP endpoint unless the
+service environment explicitly sets `ARCLET_ALLOW_PLAINTEXT_SECRET=1`.
+Loopback TCP does not authenticate the listening OS user; only opt in on a
+trusted host where you accept sending the bearer, prompts, and history in
+plaintext. A credential-free loopback endpoint needs no opt-in.
+
 ## Linux (systemd)
 
 1. Create `~/.config/arclet/gateway.env` with mode `0600`. Put `ARCLET_DSN`,

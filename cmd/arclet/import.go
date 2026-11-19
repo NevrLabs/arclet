@@ -76,26 +76,30 @@ func validHistoryRequest(request string) bool {
 }
 
 func historyRows(ctx context.Context, e *engine.Engine, session, request string) (pgx.Rows, error) {
-	// ponytail: keep the existing bounded history view. Exact archived row
-	// lookups need no cursor; add pagination when general history gets it.
-	archivedID := hermesMessageID(request)
-	if request == "" {
-		archivedID = 0
+	const nativeColumns = `s.request_id, ` + turnPromptSQL + ` AS prompt,
+		` + turnStateSQL + ` AS state, ` + turnTextSQL + ` AS text, coalesce(t.result->>'error', '') AS error
+		FROM arclet_core.submission s JOIN arclet_core.task t ON t.id=s.task_id`
+	const archiveColumns = `'hermes:' || source_id, '', 'done', 'Hermes ' || role || ': ' || body, ''
+		FROM arclet_core.hermes_message`
+	if id := hermesMessageID(request); id > 0 {
+		return e.Pool.Query(ctx, `SELECT `+archiveColumns+` WHERE session_id=$1 AND source_id=$2`, session, id)
 	}
+	if request != "" {
+		return e.Pool.Query(ctx, `SELECT `+nativeColumns+`
+			WHERE s.session_id=$1 AND s.request_id=$2 AND t.kind IN ($3, $4)`, session, request, engine.TurnKind, engine.MemoryKind)
+	}
+	// ponytail: keep the bounded history view; add pagination when needed.
 	return e.Pool.Query(ctx, `WITH native_turns AS (
-		SELECT true AS native, t.id, s.request_id, `+turnPromptSQL+` AS prompt,
-			`+turnStateSQL+` AS state, `+turnTextSQL+` AS text, coalesce(t.result->>'error', '') AS error
-		FROM arclet_core.submission s JOIN arclet_core.task t ON t.id=s.task_id
-		WHERE s.session_id=$1 AND t.kind IN ($2, $3) AND ($4='' OR s.request_id=$4)
+		SELECT true AS native, t.id, `+nativeColumns+`
+		WHERE s.session_id=$1 AND t.kind IN ($2, $3)
 		ORDER BY t.id DESC LIMIT 16
 	), archive AS (
-		SELECT false, source_id, 'hermes:' || source_id, '', 'done', 'Hermes ' || role || ': ' || body, ''
-		FROM arclet_core.hermes_message WHERE session_id=$1 AND ($5::bigint=0 OR source_id=$5)
+		SELECT false, source_id, `+archiveColumns+` WHERE session_id=$1
 		ORDER BY source_id DESC LIMIT 16
 	)
 	SELECT request_id, prompt, state, text, error FROM (
 		SELECT * FROM native_turns UNION ALL SELECT * FROM archive
-	) AS turns ORDER BY native DESC, id DESC LIMIT 16`, session, engine.TurnKind, engine.MemoryKind, request, archivedID)
+	) AS turns ORDER BY native DESC, id DESC LIMIT 16`, session, engine.TurnKind, engine.MemoryKind)
 }
 
 func showHermes(out io.Writer, t turn) bool {

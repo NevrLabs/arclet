@@ -6,7 +6,7 @@ Arclet is a Go agent runtime with PostgreSQL-backed sessions. The local preview 
 
 ## Run the local chat preview
 
-1. Use Go 1.25+ on macOS or Linux. Create a dedicated, empty PostgreSQL 18 database. Supply `ARCLET_DSN` through your local secret manager or service environment; never commit it. The database role needs schema creation rights for initialization. Do not use a production database or a PostgreSQL superuser.
+1. Use Go 1.26+ on macOS or Linux. Create a dedicated, empty PostgreSQL 18 database. Supply `ARCLET_DSN` through your local secret manager or service environment; never commit it. Non-loopback PostgreSQL TCP requires `sslmode=verify-full` or `sslmode=verify-ca`. The database role needs schema creation rights for initialization. Do not use a production database or a PostgreSQL superuser.
 2. Set `ARCLET_ENDPOINT` to the full chat-completions URL and `ARCLET_MODEL` to the provider's model ID. Use HTTPS except for a trusted loopback server. The gateway sends prompts and selected history to that endpoint.
 
    ```sh
@@ -14,7 +14,7 @@ Arclet is a Go agent runtime with PostgreSQL-backed sessions. The local preview 
    ./arclet init
    ```
 
-   For a hosted provider, have your secret manager pipe the key to `./arclet secrets set provider`, then set `ARCLET_PROVIDER_SECRET=provider`. Do not pass the key as an argument or type it into chat. A loopback model can run without a credential name. Back up `keys/secret.key` from `ARCLET_HOME` separately from the database; restore both to use stored credentials. This preview does not migrate older schemas.
+   For a hosted provider, have your secret manager pipe the key to `./arclet secrets set provider`, then set `ARCLET_PROVIDER_SECRET=provider`. Do not pass the key as an argument or type it into chat. A loopback model can run without a credential name. With a stored credential, loopback HTTP requires the explicit `ARCLET_ALLOW_PLAINTEXT_SECRET=1` opt-in; loopback does not authenticate the listening OS user. Back up `keys/secret.key` from `ARCLET_HOME` separately from the database; restore both to use stored credentials. This preview does not migrate older schemas.
 
    ```sh
    ./arclet serve

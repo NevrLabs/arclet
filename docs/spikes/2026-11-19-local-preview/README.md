@@ -36,4 +36,6 @@ Independent ACP review held the initial candidate for request-only admission, re
 
 The [reviewed-candidate model run](local-model-acp-reviewed.log) repeated the loopback Qwen check on the frozen correction. Qwen recalled `violet` on the second ACP turn, and both exchanges remained readable through `arclet history` after a gateway restart. The T3 Code client was not involved.
 
+Local-preview gateway environment: `ARCLET_DSN` (dedicated PostgreSQL), `ARCLET_HOME` (optional private directory), `ARCLET_ENDPOINT` (chat-completions URL), `ARCLET_MODEL` (model ID), `ARCLET_SKILL` (optional local skill), `ARCLET_PROVIDER_SECRET` (optional stored credential name), and `ARCLET_ALLOW_PLAINTEXT_SECRET=1` (explicit opt-in for a stored provider secret over loopback HTTP). Without that opt-in the gateway refuses to start; loopback TCP does not authenticate the listening OS user. Prefer HTTPS or a credential-free loopback provider.
+
 Not verified by these runs: Linux runtime behavior, hosted provider authentication, hardened key custody, model tool calls, or a DB/host crash. See the [first-use plan](../../plans/first-usable-agent.md) for remaining gates.

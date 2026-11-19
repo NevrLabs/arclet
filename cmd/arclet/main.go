@@ -139,7 +139,7 @@ func run(ctx context.Context, args []string, in io.Reader, out io.Writer) error 
 			continue
 		}
 		fmt.Fprintf(out, "You: %s\n", display(tr.Prompt))
-		if args[0] == "chat" && !tr.terminal() {
+		if args[0] == "chat" && !tr.terminal() && validID(tr.Request) {
 			tr, err = waitTurn(ctx, client, base, tr.Request)
 			if err != nil {
 				return err
@@ -239,7 +239,7 @@ func show(out io.Writer, t turn) {
 	case t.State == "done":
 		fmt.Fprintf(out, "Arclet: %s\n", display(t.Text))
 	default:
-		fmt.Fprintf(out, "Arclet: %s (%s)\n", t.State, t.Request)
+		fmt.Fprintf(out, "Arclet: %s (%s)\n", display(t.State), display(t.Request))
 	}
 }
 
@@ -346,6 +346,10 @@ func databaseCommand(ctx context.Context, cmd, name string, in io.Reader) error 
 	name = os.Getenv("ARCLET_PROVIDER_SECRET")
 	var model engine.Model = client
 	if name != "" {
+		scheme, _, _ := strings.Cut(client.Endpoint, ":")
+		if strings.EqualFold(scheme, "http") && os.Getenv("ARCLET_ALLOW_PLAINTEXT_SECRET") != "1" {
+			return errors.New("provider secret over loopback HTTP requires ARCLET_ALLOW_PLAINTEXT_SECRET=1; prefer HTTPS")
+		}
 		if !validID(name) {
 			return errors.New("invalid ARCLET_PROVIDER_SECRET name")
 		}
@@ -417,7 +421,10 @@ func serve(ctx context.Context, e *engine.Engine) error {
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
+	// umask is process-wide; bind before starting gateway workers.
+	mask := syscall.Umask(0077)
 	ln, err := net.Listen("unix", path)
+	syscall.Umask(mask)
 	if err != nil {
 		return err
 	}

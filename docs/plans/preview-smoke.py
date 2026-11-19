@@ -567,6 +567,7 @@ def smoke(binary, home, provider):
                                        capture_output=True, timeout=5)
             assert duplicate.returncode != 0 and 'gateway lock' in duplicate.stderr
             if phase == 'first':
+                print('PASS: gateway socket mode is 0600 after startup')
                 assert cli('sessions') == '', 'new database must have no listed sessions'
                 query("INSERT INTO arclet_core.session(id) SELECT 'page-' || lpad(i::text, 2, '0') "
                       "FROM generate_series(0, 50) AS n(i) ORDER BY i % 2, i DESC")
