@@ -1,6 +1,6 @@
 # ADR 0001: arclet core — a durable, self-modifying Go agent runtime on Postgres
 
-- **Status:** proposed (2026-11-18), **revision r8** (applies design review rounds 1–7 and operator decisions D12–D16, see *Review*)
+- **Status:** **accepted** (2026-11-19) — proposed 2026-11-18; revision r8 approved by design review round 8 (see *Review*). Design-level acceptance only; the spikes S1–S7 still have to prove it.
 - **Deciders:** NevrLabs owner
 - **Relation:** arclet is the native harness named in Stellarc ADR 0015 (`NevrLabs/stellarc`, `docs/adrs/0015-apps-clients-and-arclet.md`, branch `effect/v4`). It is a separate product; Stellarc is one place it runs.
 - **Evidence:** none measured yet. Every number below is an unmeasured default unless it cites a spike.
@@ -502,3 +502,7 @@ LICENSE.md confirmed identical to the upstream FSL-1.1-ALv2 template apart from 
 | R7-02 approval did not bind the executable bytes | MAJOR | *Terms* (release = executable digest; git sha is provenance); P6 step 3 (keeper copies and hashes before approval, immutable candidate identity); step 3a (approval binds digest + manifest digest, single use); step 4 (re-hash before draining); `arclet rollback [digest]`; S4 changed-bytes case |
 | R7-03 recovery exemption omitted | MINOR | P6 approval summary (new-candidate activation vs recovery; no unattended approval); macOS wording; build order |
 | R7-04 rejection outcome unconditional | MINOR | P6 step 3a (`aborted`, or `failed` under step 8 precedence); S4 |
+
+### Round 8 — APPROVE (confirmation, gpt; input r8 sha256 `5b4720f9…7839cb3`, commit `8bfca20`)
+
+R7-01..R7-04 closed; no new findings; no stale git-sha release identity in active text. ADR accepted.
