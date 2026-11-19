@@ -51,7 +51,7 @@ func main() {
 }
 
 func run(ctx context.Context, args []string, in io.Reader, out io.Writer) error {
-	usage := errors.New("usage: arclet init | serve | secrets set NAME | sessions [after] | chat [session] | history [session [request]] | tui [session] | acp")
+	usage := errors.New("usage: arclet init | serve | secrets set NAME | sessions [after] | chat [session] | history [session [request]] | tui [session] | schedule add|list|pause|resume|rm | acp")
 	if len(args) == 1 && args[0] == "acp" {
 		client, err := gatewayClient()
 		if err != nil {
@@ -59,6 +59,9 @@ func run(ctx context.Context, args []string, in io.Reader, out io.Writer) error 
 		}
 		defer client.CloseIdleConnections()
 		return runACP(ctx, client, in, out, os.Stderr)
+	}
+	if len(args) > 0 && args[0] == "schedule" {
+		return runSchedule(ctx, args[1:], out)
 	}
 	if len(args) > 0 && args[0] == "sessions" {
 		if len(args) > 2 {
@@ -438,6 +441,7 @@ func serve(ctx context.Context, e *engine.Engine) error {
 	mux.HandleFunc("GET /session/{session}/{request}", func(w http.ResponseWriter, r *http.Request) {
 		readTurns(w, r, e, true)
 	})
+	addScheduleRoutes(mux, e)
 	server := &http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 10 * time.Second, IdleTimeout: 30 * time.Second, BaseContext: func(net.Listener) context.Context { return ctx }}
 	worker, cancelWorker := context.WithCancel(ctx)
 	done := make(chan struct{})
@@ -462,6 +466,9 @@ func drive(ctx context.Context, e *engine.Engine) {
 	t := time.NewTicker(250 * time.Millisecond)
 	defer t.Stop()
 	for ctx.Err() == nil {
+		if _, err := e.FireDueSchedules(ctx); err != nil {
+			log.Print("schedule dispatch failed; retrying next tick")
+		}
 		ids, err := e.ReadySessions(ctx)
 		if err == nil {
 			for _, id := range ids {
