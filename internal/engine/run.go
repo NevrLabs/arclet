@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -152,6 +153,9 @@ func (l *Lease) runModel(ctx context.Context, t *task) error {
 		inK, inN   int
 		retryAfter time.Time
 		commitRes  = make(chan commitDone, 1)
+		// pubMu orders a checkpoint's completion time against the loop's clock
+		// sample: a result timed before that sample is already in commitRes.
+		pubMu sync.Mutex
 	)
 	startCommit := func() {
 		inflight, inK, inN = true, len(pieces), len(pending)
@@ -166,7 +170,12 @@ func (l *Lease) runModel(ctx context.Context, t *task) error {
 					ON CONFLICT (task_id, attempt_no) DO UPDATE SET text = live.text || EXCLUDED.text`, t.id, t.attempt, data)
 				return err
 			})
-			commitRes <- commitDone{err, time.Now()}
+			pubMu.Lock()
+			commitRes <- commitDone{err, time.Now()} // buffered; one checkpoint in flight
+			pubMu.Unlock()
+			if l.e.afterCommitPublish != nil {
+				l.e.afterCommitPublish()
+			}
 		}()
 	}
 
@@ -198,19 +207,26 @@ func (l *Lease) runModel(ctx context.Context, t *task) error {
 		if l.e.streamTick != nil {
 			l.e.streamTick()
 		}
-		// A finished checkpoint is applied before any deadline is judged, so a
-		// success that returned in time is never lost to the timer.
-		if inflight {
+		pubMu.Lock()
+		now := time.Now()
+		var queued *commitDone
+		if inflight && !stoppedAt.IsZero() && !now.Before(stoppedAt.Add(lim.CancelAfter)) {
 			select {
 			case res := <-commitRes:
-				if exit, err := onCommit(res); exit {
-					return err
-				}
+				queued = &res
 			default:
 			}
 		}
-		now := time.Now()
-		// Cancel deadline: a checkpoint that commits after it does not count,
+		pubMu.Unlock()
+		if queued != nil {
+			// A checkpoint finished at or before this sample; onCommit ends the
+			// stop only if it finished before the deadline.
+			if exit, err := onCommit(*queued); exit {
+				return err
+			}
+			continue
+		}
+		// Cancel deadline: a checkpoint that finishes after it does not count,
 		// and no commit in flight can postpone it.
 		if !stoppedAt.IsZero() && !now.Before(stoppedAt.Add(lim.CancelAfter)) {
 			cancelModel()

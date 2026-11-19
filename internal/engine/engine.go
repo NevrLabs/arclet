@@ -88,7 +88,8 @@ type Engine struct {
 	afterSignalLock    func()            // pause inside Signal after the task row lock
 	afterPickLock      func()            // pause inside pick after the task row lock
 	beforeCheckpoint   func()            // pause before a stream checkpoint commit
-	streamTick         func()            // top of each stream-loop iteration
+	streamTick         func()            // top of each stream-loop iteration, before its clock sample
+	afterCommitPublish func()            // a checkpoint result was handed to the stream loop
 }
 
 func (e *Engine) tr(ev string, n int) {

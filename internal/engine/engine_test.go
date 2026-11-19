@@ -1198,6 +1198,8 @@ func TestStreamQueuedCommitBeatsDeadline(t *testing.T) {
 	e.trace = rec.add
 	tokens := make(chan struct{})
 	e.beforeCheckpoint = func() { <-tokens }
+	published := make(chan time.Time, 8)
+	e.afterCommitPublish = func() { published <- time.Now() }
 	hold, parked := make(chan chan struct{}, 1), make(chan struct{})
 	e.streamTick = func() {
 		select {
@@ -1221,26 +1223,29 @@ func TestStreamQueuedCommitBeatsDeadline(t *testing.T) {
 	time.Sleep(time.Until(stop.at.Add(9500 * time.Millisecond)))
 	resume := make(chan struct{})
 	hold <- resume
-	<-parked             // the stream loop is parked
-	tokens <- struct{}{} // the first checkpoint commits...
-	waitFor(t, "the checkpoint to commit", time.Second, func() bool {
-		return q[int](t, e, `SELECT coalesce(max(length(text)), 0) FROM arclet_core.live WHERE task_id=$1`, id) == 16<<10
-	})
-	committed := time.Now()
-	if !committed.Before(stop.at.Add(10 * time.Second)) {
-		t.Fatalf("checkpoint committed %v after the stop; the scenario needs it before 10 s", committed.Sub(stop.at))
+	<-parked             // the stream loop is parked before its clock sample
+	tokens <- struct{}{} // the first checkpoint commits and its result is handed to the loop...
+	var handed time.Time
+	select {
+	case handed = <-published:
+	case <-time.After(time.Second):
+		t.Fatal("checkpoint result not published within 1 s")
 	}
+	if !handed.Before(stop.at.Add(10 * time.Second)) {
+		t.Fatalf("checkpoint result published %v after the stop; the scenario needs it before 10 s", handed.Sub(stop.at))
+	}
+	wantEq(t, "committed bytes", q[int](t, e, `SELECT length(text) FROM arclet_core.live WHERE task_id=$1`, id), 16<<10)
 	time.Sleep(time.Until(stop.at.Add(10200 * time.Millisecond)))
 	resumed := time.Now()
-	close(resume) // ...and the loop wakes past the deadline with the success already queued
+	close(resume) // ...and the loop samples the clock past the deadline with that success queued
 	close(tokens)
 	must(t, <-drive)
 	wantEq(t, "cancellations", len(rec.all("cancel")), 0)
 	wantEq(t, "opens", m.opens.Load(), int32(1))
 	wantEq(t, "attempts", attempts(t, e, id), "done")
 	wantEq(t, "answer bytes", q[int](t, e, `SELECT length(body->>'text') FROM arclet_core.entry WHERE task_id=$1 AND kind='answer'`, id), 96<<10)
-	t.Logf("checkpoint committed (seen in the database) %v after the stop; stream loop resumed %v after the stop with that success queued; no cancellation",
-		committed.Sub(stop.at).Round(time.Millisecond), resumed.Sub(stop.at).Round(time.Millisecond))
+	t.Logf("checkpoint result published to the loop %v after the stop; loop resumed %v after the stop with it queued; no cancellation",
+		handed.Sub(stop.at).Round(time.Millisecond), resumed.Sub(stop.at).Round(time.Millisecond))
 }
 
 func TestStreamCancelDoesNotHangOnCheckpoint(t *testing.T) {
