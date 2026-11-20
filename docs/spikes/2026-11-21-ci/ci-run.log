@@ -1,0 +1,884 @@
+gate	Set up job	﻿2026-11-20T13:34:27.8576749Z Current runner version: '2.338.2'
+gate	Set up job	2026-11-20T13:34:27.8597990Z ##[group]Runner Image Provisioner
+gate	Set up job	2026-11-20T13:34:27.8598583Z Hosted Compute Agent
+gate	Set up job	2026-11-20T13:34:27.8599089Z Version: 20261111.635
+gate	Set up job	2026-11-20T13:34:27.8599491Z Commit: b8a594ea514ff44cadb5342986c68b1eac6e22ed
+gate	Set up job	2026-11-20T13:34:27.8600014Z Build Date: 2026-11-11T01:49:01Z
+gate	Set up job	2026-11-20T13:34:27.8600446Z Worker ID: {ee0558b3-2a1f-4123-bc86-e42442f4fc89}
+gate	Set up job	2026-11-20T13:34:27.8600912Z Region: centralus
+gate	Set up job	2026-11-20T13:34:27.8601319Z Cloud: Azure
+gate	Set up job	2026-11-20T13:34:27.8601674Z ##[endgroup]
+gate	Set up job	2026-11-20T13:34:27.8603033Z ##[group]Operating System
+gate	Set up job	2026-11-20T13:34:27.8603446Z Ubuntu
+gate	Set up job	2026-11-20T13:34:27.8603817Z 26.04.1
+gate	Set up job	2026-11-20T13:34:27.8604188Z LTS
+gate	Set up job	2026-11-20T13:34:27.8604526Z ##[endgroup]
+gate	Set up job	2026-11-20T13:34:27.8604944Z ##[group]Runner Image
+gate	Set up job	2026-11-20T13:34:27.8605333Z Image: ubuntu-26.04
+gate	Set up job	2026-11-20T13:34:27.8605730Z Version: 20261116.202.1
+gate	Set up job	2026-11-20T13:34:27.8606413Z Included Software: https://github.com/actions/runner-images/blob/ubuntu26/20261116.202/images/ubuntu/Ubuntu2604-Readme.md
+gate	Set up job	2026-11-20T13:34:27.8607529Z Image Release: https://github.com/actions/runner-images/releases/tag/ubuntu26%2F20261116.202
+gate	Set up job	2026-11-20T13:34:27.8608142Z ##[endgroup]
+gate	Set up job	2026-11-20T13:34:27.8608867Z ##[group]GITHUB_TOKEN Permissions
+gate	Set up job	2026-11-20T13:34:27.8610270Z Contents: read
+gate	Set up job	2026-11-20T13:34:27.8610639Z Metadata: read
+gate	Set up job	2026-11-20T13:34:27.8611052Z ##[endgroup]
+gate	Set up job	2026-11-20T13:34:27.8612521Z Secret source: Actions
+gate	Set up job	2026-11-20T13:34:27.8613307Z Cache mode: write
+gate	Set up job	2026-11-20T13:34:27.8613759Z Prepare workflow directory
+gate	Set up job	2026-11-20T13:34:27.8887890Z Prepare all required actions
+gate	Set up job	2026-11-20T13:34:27.8921698Z Getting action download info
+gate	Set up job	2026-11-20T13:34:28.1281440Z Download action repository 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1' (SHA:3d3c42e5aac5ba805825da76410c181273ba90b1)
+gate	Set up job	2026-11-20T13:34:28.2370880Z Download action repository 'actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5' (SHA:d8cbb8045d7f43706b9177cceb36c1f91a6644d5)
+gate	Set up job	2026-11-20T13:34:28.7240724Z Download action repository 'actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9' (SHA:cf430e030ddbb5b0abf93d22962f4752f3646cd9)
+gate	Set up job	2026-11-20T13:34:28.9236921Z Complete job name: gate
+gate	Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1	﻿2026-11-20T13:34:28.9775911Z ##[group]Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+gate	Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1	2026-11-20T13:34:28.9776837Z with:
+gate	Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1	2026-11-20T13:34:28.9777134Z   repository: NevrLabs/arclet
+gate	Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1	2026-11-20T13:34:28.9779359Z   token: ***
+gate	Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1	2026-11-20T13:34:28.9779650Z   ssh-strict: true
+gate	Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1	2026-11-20T13:34:28.9779942Z   ssh-user: git
+gate	Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1	2026-11-20T13:34:28.9780245Z   persist-credentials: true
+gate	Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1	2026-11-20T13:34:28.9780572Z   clean: true
+gate	Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1	2026-11-20T13:34:28.9780868Z   sparse-checkout-cone-mode: true
+gate	Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1	2026-11-20T13:34:28.9781215Z   fetch-depth: 1
+gate	Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1	2026-11-20T13:34:28.9781507Z   fetch-tags: false
+gate	Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1	2026-11-20T13:34:28.9781802Z   show-progress: true
+gate	Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1	2026-11-20T13:34:28.9782101Z   lfs: false
+gate	Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1	2026-11-20T13:34:28.9782377Z   submodules: false
+gate	Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1	2026-11-20T13:34:28.9782792Z   set-safe-directory: true
+gate	Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1	2026-11-20T13:34:28.9783127Z   allow-unsafe-pr-checkout: false
+gate	Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1	2026-11-20T13:34:28.9783581Z ##[endgroup]
+gate	Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1	2026-11-20T13:34:29.2744828Z Syncing repository: NevrLabs/arclet
+gate	Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1	2026-11-20T13:34:29.2746487Z ##[group]Getting Git version info
+gate	Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1	2026-11-20T13:34:29.2747012Z Working directory is '/home/runner/work/arclet/arclet'
+gate	Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1	2026-11-20T13:34:29.2750312Z [command]/usr/bin/git version
+gate	Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1	2026-11-20T13:34:29.2798969Z git version 2.56.1
+gate	Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1	2026-11-20T13:34:29.2831951Z ##[endgroup]
+gate	Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1	2026-11-20T13:34:29.2847755Z Temporarily overriding HOME='/home/runner/work/_temp/eeb7b732-11e7-47de-a99b-f79728386e86' before making global git config changes
+gate	Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1	2026-11-20T13:34:29.2865193Z Adding repository directory to the temporary git global config as a safe directory
+gate	Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1	2026-11-20T13:34:29.2866466Z [command]/usr/bin/git config --global --add safe.directory /home/runner/work/arclet/arclet
+gate	Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1	2026-11-20T13:34:29.2963799Z Deleting the contents of '/home/runner/work/arclet/arclet'
+gate	Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1	2026-11-20T13:34:29.2966090Z ##[group]Determining repository object format
+gate	Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1	2026-11-20T13:34:29.2967620Z ##[endgroup]
+gate	Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1	2026-11-20T13:34:29.2968950Z ##[group]Initializing the repository
+gate	Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1	2026-11-20T13:34:29.2971652Z [command]/usr/bin/git init /home/runner/work/arclet/arclet
+gate	Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1	2026-11-20T13:34:29.3093738Z hint: Using 'master' as the name for the initial branch. This default branch name
+gate	Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1	2026-11-20T13:34:29.3113539Z hint: will change to "main" in Git 3.0. To configure the initial branch name
+gate	Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1	2026-11-20T13:34:29.3123549Z hint: to use in all of your new repositories, which will suppress this warning,
+gate	Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1	2026-11-20T13:34:29.3124506Z hint: call:
+gate	Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1	2026-11-20T13:34:29.3125056Z hint:
+gate	Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1	2026-11-20T13:34:29.3125739Z hint: 	git config --global init.defaultBranch <name>
+gate	Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1	2026-11-20T13:34:29.3126495Z hint:
+gate	Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1	2026-11-20T13:34:29.3127171Z hint: Names commonly chosen instead of 'master' are 'main', 'trunk' and
+gate	Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1	2026-11-20T13:34:29.3128229Z hint: 'development'. The just-created branch can be renamed via this command:
+gate	Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1	2026-11-20T13:34:29.3129151Z hint:
+gate	Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1	2026-11-20T13:34:29.3129691Z hint: 	git branch -m <name>
+gate	Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1	2026-11-20T13:34:29.3130306Z hint:
+gate	Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1	2026-11-20T13:34:29.3131066Z hint: Disable this message with "git config set advice.defaultBranchName false"
+gate	Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1	2026-11-20T13:34:29.3132270Z Initialized empty Git repository in /home/runner/work/arclet/arclet/.git/
+gate	Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1	2026-11-20T13:34:29.3135443Z [command]/usr/bin/git remote add origin https://github.com/NevrLabs/arclet
+gate	Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1	2026-11-20T13:34:29.3276022Z ##[endgroup]
+gate	Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1	2026-11-20T13:34:29.3277058Z ##[group]Disabling automatic garbage collection
+gate	Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1	2026-11-20T13:34:29.3278045Z [command]/usr/bin/git config --local gc.auto 0
+gate	Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1	2026-11-20T13:34:29.3320913Z ##[endgroup]
+gate	Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1	2026-11-20T13:34:29.3322363Z ##[group]Setting up auth
+gate	Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1	2026-11-20T13:34:29.3323315Z Removing SSH command configuration
+gate	Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1	2026-11-20T13:34:29.3324217Z [command]/usr/bin/git config --local --name-only --get-regexp core\.sshCommand
+gate	Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1	2026-11-20T13:34:29.3368083Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'core\.sshCommand' && git config --local --unset-all 'core.sshCommand' || :"
+gate	Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1	2026-11-20T13:34:29.3889538Z Removing HTTP extra header
+gate	Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1	2026-11-20T13:34:29.3890825Z [command]/usr/bin/git config --local --name-only --get-regexp http\.https\:\/\/github\.com\/\.extraheader
+gate	Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1	2026-11-20T13:34:29.3920780Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'http\.https\:\/\/github\.com\/\.extraheader' && git config --local --unset-all 'http.https://github.com/.extraheader' || :"
+gate	Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1	2026-11-20T13:34:29.4166310Z Removing includeIf entries pointing to credentials config files
+gate	Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1	2026-11-20T13:34:29.4169621Z [command]/usr/bin/git config --local --name-only --get-regexp ^includeIf\.gitdir:
+gate	Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1	2026-11-20T13:34:29.4203499Z [command]/usr/bin/git submodule foreach --recursive git config --local --show-origin --name-only --get-regexp remote.origin.url
+gate	Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1	2026-11-20T13:34:29.4443076Z [command]/usr/bin/git config --file /home/runner/work/_temp/git-credentials-808d00a3-ce5a-4fa9-b7c0-907faaad5ea1.config http.https://github.com/.extraheader AUTHORIZATION: basic ***
+gate	Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1	2026-11-20T13:34:29.4477075Z [command]/usr/bin/git config --local includeIf.gitdir:/home/runner/work/arclet/arclet/.git.path /home/runner/work/_temp/git-credentials-808d00a3-ce5a-4fa9-b7c0-907faaad5ea1.config
+gate	Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1	2026-11-20T13:34:29.4507720Z [command]/usr/bin/git config --local includeIf.gitdir:/home/runner/work/arclet/arclet/.git/worktrees/*.path /home/runner/work/_temp/git-credentials-808d00a3-ce5a-4fa9-b7c0-907faaad5ea1.config
+gate	Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1	2026-11-20T13:34:29.4541186Z [command]/usr/bin/git config --local includeIf.gitdir:/github/workspace/.git.path /github/runner_temp/git-credentials-808d00a3-ce5a-4fa9-b7c0-907faaad5ea1.config
+gate	Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1	2026-11-20T13:34:29.4570850Z [command]/usr/bin/git config --local includeIf.gitdir:/github/workspace/.git/worktrees/*.path /github/runner_temp/git-credentials-808d00a3-ce5a-4fa9-b7c0-907faaad5ea1.config
+gate	Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1	2026-11-20T13:34:29.4598665Z ##[endgroup]
+gate	Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1	2026-11-20T13:34:29.4599526Z ##[group]Fetching the repository
+gate	Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1	2026-11-20T13:34:29.4624082Z [command]/usr/bin/git -c protocol.version=2 fetch --no-tags --prune --no-recurse-submodules --depth=1 origin +717848478a17640dfe9f3e638b21719b8f74baa8:refs/remotes/pull/12/merge
+gate	Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1	2026-11-20T13:34:29.9734552Z From https://github.com/NevrLabs/arclet
+gate	Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1	2026-11-20T13:34:29.9735421Z  * [new ref]         717848478a17640dfe9f3e638b21719b8f74baa8 -> pull/12/merge
+gate	Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1	2026-11-20T13:34:29.9737227Z ##[endgroup]
+gate	Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1	2026-11-20T13:34:29.9737869Z ##[group]Determining the checkout info
+gate	Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1	2026-11-20T13:34:29.9738565Z ##[endgroup]
+gate	Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1	2026-11-20T13:34:29.9740434Z [command]/usr/bin/git sparse-checkout disable
+gate	Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1	2026-11-20T13:34:29.9834833Z [command]/usr/bin/git config --local --unset-all extensions.worktreeConfig
+gate	Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1	2026-11-20T13:34:29.9880048Z ##[group]Checking out the ref
+gate	Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1	2026-11-20T13:34:29.9881201Z [command]/usr/bin/git checkout --progress --force refs/remotes/pull/12/merge
+gate	Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1	2026-11-20T13:34:30.0006380Z Note: switching to 'refs/remotes/pull/12/merge'.
+gate	Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1	2026-11-20T13:34:30.0007157Z 
+gate	Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1	2026-11-20T13:34:30.0011022Z You are in 'detached HEAD' state. You can look around, make experimental
+gate	Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1	2026-11-20T13:34:30.0012305Z changes and commit them, and you can discard any commits you make in this
+gate	Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1	2026-11-20T13:34:30.0020432Z state without impacting any branches by switching back to a branch.
+gate	Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1	2026-11-20T13:34:30.0021472Z 
+gate	Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1	2026-11-20T13:34:30.0030454Z If you want to create a new branch to retain commits you create, you may
+gate	Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1	2026-11-20T13:34:30.0031880Z do so (now or later) by using -c with the switch command. Example:
+gate	Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1	2026-11-20T13:34:30.0032872Z 
+gate	Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1	2026-11-20T13:34:30.0033310Z   git switch -c <new-branch-name>
+gate	Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1	2026-11-20T13:34:30.0033838Z 
+gate	Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1	2026-11-20T13:34:30.0034208Z Or undo this operation with:
+gate	Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1	2026-11-20T13:34:30.0034744Z 
+gate	Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1	2026-11-20T13:34:30.0035097Z   git switch -
+gate	Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1	2026-11-20T13:34:30.0035509Z 
+gate	Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1	2026-11-20T13:34:30.0036084Z Turn off this advice by setting config variable advice.detachedHead to false
+gate	Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1	2026-11-20T13:34:30.0036829Z 
+gate	Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1	2026-11-20T13:34:30.0037657Z HEAD is now at 7178484 Merge a800fcd3d91875fb29e966081f3ab5d1f61c08fc into 66b5bd142c6fe1801d6bd37d586fb27efbd9a2b7
+gate	Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1	2026-11-20T13:34:30.0040618Z ##[endgroup]
+gate	Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1	2026-11-20T13:34:30.0085057Z [command]/usr/bin/git log -1 --format=%H
+gate	Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1	2026-11-20T13:34:30.0104239Z 717848478a17640dfe9f3e638b21719b8f74baa8
+gate	Run actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5	﻿2026-11-20T13:34:30.0447915Z ##[group]Run actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+gate	Run actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5	2026-11-20T13:34:30.0448594Z with:
+gate	Run actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5	2026-11-20T13:34:30.0449022Z   go-version: 1.26.11
+gate	Run actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5	2026-11-20T13:34:30.0449472Z   check-latest: false
+gate	Run actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5	2026-11-20T13:34:30.0451871Z   token: ***
+gate	Run actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5	2026-11-20T13:34:30.0452296Z   cache: true
+gate	Run actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5	2026-11-20T13:34:30.0452916Z ##[endgroup]
+gate	Run actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5	2026-11-20T13:34:30.1358101Z ##[group]Installed version
+gate	Run actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5	2026-11-20T13:34:30.1359064Z Setup go version spec 1.26.11
+gate	Run actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5	2026-11-20T13:34:30.1362185Z Found in cache @ /opt/hostedtoolcache/go/1.26.11/x64
+gate	Run actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5	2026-11-20T13:34:30.1364660Z Added go to the path
+gate	Run actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5	2026-11-20T13:34:30.1365590Z Successfully set up Go version 1.26.11
+gate	Run actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5	2026-11-20T13:34:30.1366984Z ##[endgroup]
+gate	Run actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5	2026-11-20T13:34:30.3517644Z [command]/opt/hostedtoolcache/go/1.26.11/x64/bin/go env GOMODCACHE
+gate	Run actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5	2026-11-20T13:34:30.3563785Z [command]/opt/hostedtoolcache/go/1.26.11/x64/bin/go env GOCACHE
+gate	Run actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5	2026-11-20T13:34:30.3580552Z /home/runner/go/pkg/mod
+gate	Run actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5	2026-11-20T13:34:30.3613985Z /home/runner/.cache/go-build
+gate	Run actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5	2026-11-20T13:34:30.4994585Z Cache is not found
+gate	Run actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5	2026-11-20T13:34:30.5015237Z go version go1.26.11 linux/amd64
+gate	Run actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5	2026-11-20T13:34:30.5016380Z 
+gate	Run actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5	2026-11-20T13:34:30.5017827Z ##[group]go env
+gate	Run actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5	2026-11-20T13:34:30.5079123Z AR='ar'
+gate	Run actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5	2026-11-20T13:34:30.5080159Z CC='gcc'
+gate	Run actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5	2026-11-20T13:34:30.5080999Z CGO_CFLAGS='-O2 -g'
+gate	Run actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5	2026-11-20T13:34:30.5081987Z CGO_CPPFLAGS=''
+gate	Run actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5	2026-11-20T13:34:30.5085612Z CGO_CXXFLAGS='-O2 -g'
+gate	Run actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5	2026-11-20T13:34:30.5086650Z CGO_ENABLED='1'
+gate	Run actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5	2026-11-20T13:34:30.5087518Z CGO_FFLAGS='-O2 -g'
+gate	Run actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5	2026-11-20T13:34:30.5088314Z CGO_LDFLAGS='-O2 -g'
+gate	Run actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5	2026-11-20T13:34:30.5089123Z CXX='g++'
+gate	Run actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5	2026-11-20T13:34:30.5089878Z GCCGO='gccgo'
+gate	Run actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5	2026-11-20T13:34:30.5090676Z GO111MODULE=''
+gate	Run actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5	2026-11-20T13:34:30.5091480Z GOAMD64='v1'
+gate	Run actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5	2026-11-20T13:34:30.5092284Z GOARCH='amd64'
+gate	Run actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5	2026-11-20T13:34:30.5093325Z GOAUTH='netrc'
+gate	Run actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5	2026-11-20T13:34:30.5094123Z GOBIN=''
+gate	Run actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5	2026-11-20T13:34:30.5094933Z GOCACHE='/home/runner/.cache/go-build'
+gate	Run actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5	2026-11-20T13:34:30.5095884Z GOCACHEPROG=''
+gate	Run actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5	2026-11-20T13:34:30.5097183Z GODEBUG=''
+gate	Run actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5	2026-11-20T13:34:30.5098034Z GOENV='/home/runner/.config/go/env'
+gate	Run actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5	2026-11-20T13:34:30.5099048Z GOEXE=''
+gate	Run actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5	2026-11-20T13:34:30.5099850Z GOEXPERIMENT=''
+gate	Run actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5	2026-11-20T13:34:30.5100752Z GOFIPS140='off'
+gate	Run actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5	2026-11-20T13:34:30.5101651Z GOFLAGS=''
+gate	Run actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5	2026-11-20T13:34:30.5103658Z GOGCCFLAGS='-fPIC -m64 -pthread -Wl,--no-gc-sections -fmessage-length=0 -ffile-prefix-map=/tmp/go-build2444087747=/tmp/go-build -gno-record-gcc-switches'
+gate	Run actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5	2026-11-20T13:34:30.5105542Z GOHOSTARCH='amd64'
+gate	Run actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5	2026-11-20T13:34:30.5106512Z GOHOSTOS='linux'
+gate	Run actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5	2026-11-20T13:34:30.5107406Z GOINSECURE=''
+gate	Run actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5	2026-11-20T13:34:30.5108559Z GOMOD='/home/runner/work/arclet/arclet/go.mod'
+gate	Run actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5	2026-11-20T13:34:30.5109712Z GOMODCACHE='/home/runner/go/pkg/mod'
+gate	Run actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5	2026-11-20T13:34:30.5110712Z GONOPROXY=''
+gate	Run actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5	2026-11-20T13:34:30.5112348Z GONOSUMDB=''
+gate	Run actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5	2026-11-20T13:34:30.5113411Z GOOS='linux'
+gate	Run actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5	2026-11-20T13:34:30.5114321Z GOPATH='/home/runner/go'
+gate	Run actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5	2026-11-20T13:34:30.5115281Z GOPRIVATE=''
+gate	Run actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5	2026-11-20T13:34:30.5116248Z GOPROXY='https://proxy.golang.org,direct'
+gate	Run actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5	2026-11-20T13:34:30.5117391Z GOROOT='/opt/hostedtoolcache/go/1.26.11/x64'
+gate	Run actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5	2026-11-20T13:34:30.5118512Z GOSUMDB='sum.golang.org'
+gate	Run actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5	2026-11-20T13:34:30.5119502Z GOTELEMETRY='local'
+gate	Run actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5	2026-11-20T13:34:30.5120485Z GOTELEMETRYDIR='/home/runner/.config/go/telemetry'
+gate	Run actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5	2026-11-20T13:34:30.5121451Z GOTMPDIR=''
+gate	Run actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5	2026-11-20T13:34:30.5122296Z GOTOOLCHAIN='local'
+gate	Run actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5	2026-11-20T13:34:30.5123799Z GOTOOLDIR='/opt/hostedtoolcache/go/1.26.11/x64/pkg/tool/linux_amd64'
+gate	Run actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5	2026-11-20T13:34:30.5125138Z GOVCS=''
+gate	Run actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5	2026-11-20T13:34:30.5126893Z GOVERSION='go1.26.11'
+gate	Run actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5	2026-11-20T13:34:30.5127965Z GOWORK=''
+gate	Run actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5	2026-11-20T13:34:30.5128781Z PKG_CONFIG='pkg-config'
+gate	Run actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5	2026-11-20T13:34:30.5129307Z 
+gate	Run actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5	2026-11-20T13:34:30.5130283Z ##[endgroup]
+gate	Install PostgreSQL 18 (PGDG apt repo)	﻿2026-11-20T13:34:30.5235958Z ##[group]Run sudo install -d /usr/share/postgresql-common/pgdg
+gate	Install PostgreSQL 18 (PGDG apt repo)	2026-11-20T13:34:30.5236741Z ^[[36;1msudo install -d /usr/share/postgresql-common/pgdg^[[0m
+gate	Install PostgreSQL 18 (PGDG apt repo)	2026-11-20T13:34:30.5237484Z ^[[36;1msudo curl -fsSL https://www.postgresql.org/media/keys/ACCC4CF8.asc \^[[0m
+gate	Install PostgreSQL 18 (PGDG apt repo)	2026-11-20T13:34:30.5238255Z ^[[36;1m  -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc^[[0m
+gate	Install PostgreSQL 18 (PGDG apt repo)	2026-11-20T13:34:30.5238898Z ^[[36;1m. /etc/os-release^[[0m
+gate	Install PostgreSQL 18 (PGDG apt repo)	2026-11-20T13:34:30.5239817Z ^[[36;1mecho "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt $VERSION_CODENAME-pgdg main" |^[[0m
+gate	Install PostgreSQL 18 (PGDG apt repo)	2026-11-20T13:34:30.5240840Z ^[[36;1m  sudo tee /etc/apt/sources.list.d/pgdg.list >/dev/null^[[0m
+gate	Install PostgreSQL 18 (PGDG apt repo)	2026-11-20T13:34:30.5241438Z ^[[36;1msudo apt-get update^[[0m
+gate	Install PostgreSQL 18 (PGDG apt repo)	2026-11-20T13:34:30.5241959Z ^[[36;1msudo apt-get install -y postgresql-18^[[0m
+gate	Install PostgreSQL 18 (PGDG apt repo)	2026-11-20T13:34:30.5275471Z shell: /usr/bin/bash -e {0}
+gate	Install PostgreSQL 18 (PGDG apt repo)	2026-11-20T13:34:30.5275983Z env:
+gate	Install PostgreSQL 18 (PGDG apt repo)	2026-11-20T13:34:30.5276464Z   GOTOOLCHAIN: local
+gate	Install PostgreSQL 18 (PGDG apt repo)	2026-11-20T13:34:30.5276912Z ##[endgroup]
+gate	Install PostgreSQL 18 (PGDG apt repo)	2026-11-20T13:34:31.1404486Z Get:1 file:/etc/apt/apt-mirrors.txt Mirrorlist [144 B]
+gate	Install PostgreSQL 18 (PGDG apt repo)	2026-11-20T13:34:31.1818414Z Hit:2 http://azure.archive.ubuntu.com/ubuntu resolute InRelease
+gate	Install PostgreSQL 18 (PGDG apt repo)	2026-11-20T13:34:31.1874063Z Get:3 http://azure.archive.ubuntu.com/ubuntu resolute-updates InRelease [137 kB]
+gate	Install PostgreSQL 18 (PGDG apt repo)	2026-11-20T13:34:31.1876127Z Get:4 http://azure.archive.ubuntu.com/ubuntu resolute-backports InRelease [137 kB]
+gate	Install PostgreSQL 18 (PGDG apt repo)	2026-11-20T13:34:31.1878029Z Get:5 http://azure.archive.ubuntu.com/ubuntu resolute-security InRelease [137 kB]
+gate	Install PostgreSQL 18 (PGDG apt repo)	2026-11-20T13:34:31.2431702Z Get:6 http://azure.archive.ubuntu.com/ubuntu resolute-updates/main amd64v3 Packages [902 kB]
+gate	Install PostgreSQL 18 (PGDG apt repo)	2026-11-20T13:34:31.2764313Z Get:12 https://apt.postgresql.org/pub/repos/apt resolute-pgdg InRelease [189 kB]
+gate	Install PostgreSQL 18 (PGDG apt repo)	2026-11-20T13:34:31.2769984Z Get:7 http://azure.archive.ubuntu.com/ubuntu resolute-updates/main Translation-en [200 kB]
+gate	Install PostgreSQL 18 (PGDG apt repo)	2026-11-20T13:34:31.2779951Z Get:8 http://azure.archive.ubuntu.com/ubuntu resolute-updates/universe amd64v3 Packages [394 kB]
+gate	Install PostgreSQL 18 (PGDG apt repo)	2026-11-20T13:34:31.2791505Z Get:9 http://azure.archive.ubuntu.com/ubuntu resolute-updates/universe Translation-en [124 kB]
+gate	Install PostgreSQL 18 (PGDG apt repo)	2026-11-20T13:34:31.2795902Z Get:10 http://azure.archive.ubuntu.com/ubuntu resolute-updates/restricted amd64v3 Packages [629 kB]
+gate	Install PostgreSQL 18 (PGDG apt repo)	2026-11-20T13:34:31.2811003Z Get:11 http://azure.archive.ubuntu.com/ubuntu resolute-updates/restricted Translation-en [130 kB]
+gate	Install PostgreSQL 18 (PGDG apt repo)	2026-11-20T13:34:31.2813956Z Get:13 http://azure.archive.ubuntu.com/ubuntu resolute-security/main amd64v3 Packages [722 kB]
+gate	Install PostgreSQL 18 (PGDG apt repo)	2026-11-20T13:34:31.2816454Z Get:14 http://azure.archive.ubuntu.com/ubuntu resolute-security/main Translation-en [158 kB]
+gate	Install PostgreSQL 18 (PGDG apt repo)	2026-11-20T13:34:31.2818980Z Get:15 http://azure.archive.ubuntu.com/ubuntu resolute-security/universe amd64v3 Packages [222 kB]
+gate	Install PostgreSQL 18 (PGDG apt repo)	2026-11-20T13:34:31.2924427Z Get:16 http://azure.archive.ubuntu.com/ubuntu resolute-security/universe Translation-en [72.7 kB]
+gate	Install PostgreSQL 18 (PGDG apt repo)	2026-11-20T13:34:31.3049660Z Get:17 https://apt.postgresql.org/pub/repos/apt resolute-pgdg/main amd64 Packages [1185 kB]
+gate	Install PostgreSQL 18 (PGDG apt repo)	2026-11-20T13:34:31.3618478Z Get:18 https://packages.microsoft.com/ubuntu/26.04/prod resolute InRelease [3964 B]
+gate	Install PostgreSQL 18 (PGDG apt repo)	2026-11-20T13:34:31.3770842Z Get:19 https://packages.microsoft.com/ubuntu/26.04/prod resolute/main arm64 Packages [159 kB]
+gate	Install PostgreSQL 18 (PGDG apt repo)	2026-11-20T13:34:31.3841197Z Get:20 https://packages.microsoft.com/ubuntu/26.04/prod resolute/main amd64 Packages [173 kB]
+gate	Install PostgreSQL 18 (PGDG apt repo)	2026-11-20T13:34:33.8979929Z Fetched 5673 kB in 1s (10.8 MB/s)
+gate	Install PostgreSQL 18 (PGDG apt repo)	2026-11-20T13:34:34.3353553Z Reading package lists...
+gate	Install PostgreSQL 18 (PGDG apt repo)	2026-11-20T13:34:34.3652525Z Reading package lists...
+gate	Install PostgreSQL 18 (PGDG apt repo)	2026-11-20T13:34:34.4846117Z Building dependency tree...
+gate	Install PostgreSQL 18 (PGDG apt repo)	2026-11-20T13:34:34.4848580Z Reading state information...
+gate	Install PostgreSQL 18 (PGDG apt repo)	2026-11-20T13:34:34.5495188Z Solving dependencies...
+gate	Install PostgreSQL 18 (PGDG apt repo)	2026-11-20T13:34:34.6197864Z The following additional packages will be installed:
+gate	Install PostgreSQL 18 (PGDG apt repo)	2026-11-20T13:34:34.6199145Z   postgresql-18-jit postgresql-client-18
+gate	Install PostgreSQL 18 (PGDG apt repo)	2026-11-20T13:34:34.6379545Z The following packages will be upgraded:
+gate	Install PostgreSQL 18 (PGDG apt repo)	2026-11-20T13:34:34.6380621Z   postgresql-18 postgresql-18-jit postgresql-client-18
+gate	Install PostgreSQL 18 (PGDG apt repo)	2026-11-20T13:34:34.8469973Z 3 upgraded, 0 newly installed, 0 to remove and 54 not upgraded.
+gate	Install PostgreSQL 18 (PGDG apt repo)	2026-11-20T13:34:34.8471016Z Need to get 19.9 MB of archives.
+gate	Install PostgreSQL 18 (PGDG apt repo)	2026-11-20T13:34:34.8471532Z After this operation, 0 B of additional disk space will be used.
+gate	Install PostgreSQL 18 (PGDG apt repo)	2026-11-20T13:34:34.8472332Z Get:1 https://apt.postgresql.org/pub/repos/apt resolute-pgdg/main amd64 postgresql-18-jit amd64 18.7-1.pgdg26.04+5 [9956 kB]
+gate	Install PostgreSQL 18 (PGDG apt repo)	2026-11-20T13:34:35.0581818Z Get:2 https://apt.postgresql.org/pub/repos/apt resolute-pgdg/main amd64 postgresql-18 amd64 18.7-1.pgdg26.04+5 [7781 kB]
+gate	Install PostgreSQL 18 (PGDG apt repo)	2026-11-20T13:34:35.1068159Z Get:3 https://apt.postgresql.org/pub/repos/apt resolute-pgdg/main amd64 postgresql-client-18 amd64 18.7-1.pgdg26.04+5 [2126 kB]
+gate	Install PostgreSQL 18 (PGDG apt repo)	2026-11-20T13:34:35.3380542Z Preconfiguring packages ...
+gate	Install PostgreSQL 18 (PGDG apt repo)	2026-11-20T13:34:35.3959426Z Fetched 19.9 MB in 0s (41.9 MB/s)
+gate	Install PostgreSQL 18 (PGDG apt repo)	2026-11-20T13:34:35.4405099Z (Reading database ... 
+gate	Install PostgreSQL 18 (PGDG apt repo)	2026-11-20T13:34:35.4405745Z (Reading database ... 5%
+gate	Install PostgreSQL 18 (PGDG apt repo)	2026-11-20T13:34:35.4406124Z (Reading database ... 10%
+gate	Install PostgreSQL 18 (PGDG apt repo)	2026-11-20T13:34:35.4406353Z (Reading database ... 15%
+gate	Install PostgreSQL 18 (PGDG apt repo)	2026-11-20T13:34:35.4406571Z (Reading database ... 20%
+gate	Install PostgreSQL 18 (PGDG apt repo)	2026-11-20T13:34:35.4406827Z (Reading database ... 25%
+gate	Install PostgreSQL 18 (PGDG apt repo)	2026-11-20T13:34:35.4407045Z (Reading database ... 30%
+gate	Install PostgreSQL 18 (PGDG apt repo)	2026-11-20T13:34:35.4407261Z (Reading database ... 35%
+gate	Install PostgreSQL 18 (PGDG apt repo)	2026-11-20T13:34:35.4407477Z (Reading database ... 40%
+gate	Install PostgreSQL 18 (PGDG apt repo)	2026-11-20T13:34:35.4408494Z (Reading database ... 45%
+gate	Install PostgreSQL 18 (PGDG apt repo)	2026-11-20T13:34:35.4408793Z (Reading database ... 50%
+gate	Install PostgreSQL 18 (PGDG apt repo)	2026-11-20T13:34:35.4686665Z (Reading database ... 55%
+gate	Install PostgreSQL 18 (PGDG apt repo)	2026-11-20T13:34:35.5046032Z (Reading database ... 60%
+gate	Install PostgreSQL 18 (PGDG apt repo)	2026-11-20T13:34:35.5353863Z (Reading database ... 65%
+gate	Install PostgreSQL 18 (PGDG apt repo)	2026-11-20T13:34:35.5762082Z (Reading database ... 70%
+gate	Install PostgreSQL 18 (PGDG apt repo)	2026-11-20T13:34:35.6151857Z (Reading database ... 75%
+gate	Install PostgreSQL 18 (PGDG apt repo)	2026-11-20T13:34:35.7063457Z (Reading database ... 80%
+gate	Install PostgreSQL 18 (PGDG apt repo)	2026-11-20T13:34:35.8059487Z (Reading database ... 85%
+gate	Install PostgreSQL 18 (PGDG apt repo)	2026-11-20T13:34:35.9615753Z (Reading database ... 90%
+gate	Install PostgreSQL 18 (PGDG apt repo)	2026-11-20T13:34:36.1154069Z (Reading database ... 95%
+gate	Install PostgreSQL 18 (PGDG apt repo)	2026-11-20T13:34:36.1163315Z (Reading database ... 100%
+gate	Install PostgreSQL 18 (PGDG apt repo)	2026-11-20T13:34:36.1183300Z (Reading database ... 214296 files and directories currently installed.)
+gate	Install PostgreSQL 18 (PGDG apt repo)	2026-11-20T13:34:36.1211635Z Preparing to unpack .../postgresql-18-jit_18.7-1.pgdg26.04+5_amd64.deb ...
+gate	Install PostgreSQL 18 (PGDG apt repo)	2026-11-20T13:34:36.1366555Z Unpacking postgresql-18-jit (18.7-1.pgdg26.04+5) over (18.7-1.pgdg26.04+2) ...
+gate	Install PostgreSQL 18 (PGDG apt repo)	2026-11-20T13:34:36.9112134Z Preparing to unpack .../postgresql-18_18.7-1.pgdg26.04+5_amd64.deb ...
+gate	Install PostgreSQL 18 (PGDG apt repo)	2026-11-20T13:34:36.9663575Z Unpacking postgresql-18 (18.7-1.pgdg26.04+5) over (18.7-1.pgdg26.04+2) ...
+gate	Install PostgreSQL 18 (PGDG apt repo)	2026-11-20T13:34:37.8267689Z Preparing to unpack .../postgresql-client-18_18.7-1.pgdg26.04+5_amd64.deb ...
+gate	Install PostgreSQL 18 (PGDG apt repo)	2026-11-20T13:34:37.8347927Z Unpacking postgresql-client-18 (18.7-1.pgdg26.04+5) over (18.7-1.pgdg26.04+2) ...
+gate	Install PostgreSQL 18 (PGDG apt repo)	2026-11-20T13:34:38.1618091Z Setting up postgresql-client-18 (18.7-1.pgdg26.04+5) ...
+gate	Install PostgreSQL 18 (PGDG apt repo)	2026-11-20T13:34:38.6244272Z Setting up postgresql-18 (18.7-1.pgdg26.04+5) ...
+gate	Install PostgreSQL 18 (PGDG apt repo)	2026-11-20T13:34:39.3526103Z Setting up postgresql-18-jit (18.7-1.pgdg26.04+5) ...
+gate	Install PostgreSQL 18 (PGDG apt repo)	2026-11-20T13:34:39.3581100Z Processing triggers for postgresql-common (295.pgdg26.04+1) ...
+gate	Install PostgreSQL 18 (PGDG apt repo)	2026-11-20T13:34:39.4259044Z Building PostgreSQL dictionaries from installed myspell/hunspell packages...
+gate	Install PostgreSQL 18 (PGDG apt repo)	2026-11-20T13:34:39.4266537Z   en_us
+gate	Install PostgreSQL 18 (PGDG apt repo)	2026-11-20T13:34:39.4334950Z Removing obsolete dictionary files:
+gate	Install PostgreSQL 18 (PGDG apt repo)	2026-11-20T13:34:39.9504001Z 
+gate	Install PostgreSQL 18 (PGDG apt repo)	2026-11-20T13:34:39.9504786Z Running kernel seems to be up-to-date.
+gate	Install PostgreSQL 18 (PGDG apt repo)	2026-11-20T13:34:39.9505211Z 
+gate	Install PostgreSQL 18 (PGDG apt repo)	2026-11-20T13:34:39.9505524Z Restarting services...
+gate	Install PostgreSQL 18 (PGDG apt repo)	2026-11-20T13:34:39.9579338Z 
+gate	Install PostgreSQL 18 (PGDG apt repo)	2026-11-20T13:34:39.9580769Z Service restarts being deferred:
+gate	Install PostgreSQL 18 (PGDG apt repo)	2026-11-20T13:34:39.9583678Z  systemctl restart hosted-compute-agent.service
+gate	Install PostgreSQL 18 (PGDG apt repo)	2026-11-20T13:34:39.9584038Z 
+gate	Install PostgreSQL 18 (PGDG apt repo)	2026-11-20T13:34:39.9584416Z No containers need to be restarted.
+gate	Install PostgreSQL 18 (PGDG apt repo)	2026-11-20T13:34:39.9584763Z 
+gate	Install PostgreSQL 18 (PGDG apt repo)	2026-11-20T13:34:39.9585031Z No user sessions are running outdated binaries.
+gate	Install PostgreSQL 18 (PGDG apt repo)	2026-11-20T13:34:39.9585362Z 
+gate	Install PostgreSQL 18 (PGDG apt repo)	2026-11-20T13:34:39.9585699Z No VM guests are running outdated hypervisor (qemu) binaries on this host.
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	﻿2026-11-20T13:34:40.6664739Z ##[group]Run set -o pipefail
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:34:40.6664966Z ^[[36;1mset -o pipefail^[[0m
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:34:40.6665195Z ^[[36;1mbash scripts/gate.sh "$PWD" /usr/lib/postgresql/18/bin 2>&1 | tee receipt.log^[[0m
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:34:40.6694807Z shell: /usr/bin/bash -e {0}
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:34:40.6694961Z env:
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:34:40.6695087Z   GOTOOLCHAIN: local
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:34:40.6695224Z ##[endgroup]
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:34:41.1542253Z waiting for server to start.... done
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:34:41.1543078Z server started
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:34:41.1741393Z f4cf40508ffecb6a9fe3db9ca42f84b69e705e99235c828c45387f93424d7d9b  cmd/arclet/acp.go
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:34:41.1742307Z f2111666edd6b824c888c79bae291b891138c064648550649d2ae6b2ed6c39cf  cmd/arclet/acp_stop_test.go
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:34:41.1743271Z 3ac0a3ac48f27a64ea92851791f6ffdf018eb8fd9c4fec706b7de9248158587a  cmd/arclet/acp_test.go
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:34:41.1744167Z de729e0b5dee520cfce03e0bcd4f09bd642af63adff131f77b75efd640cc9d44  cmd/arclet/hardening_test.go
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:34:41.1745079Z dd5cd8d5abc05c02765a52945852c74b41225f8edf02ab1b81a2337e03bc59f4  cmd/arclet/import.go
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:34:41.1745899Z 19aa70ff6adbedac0fcbe36f67f2b8e7e718cacddd91b65bd6cf65596fb52985  cmd/arclet/main.go
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:34:41.1746773Z 2e43aa53f342f67564eabf90c15caa7169819baa56c3ba954a26f1719dc4525f  cmd/arclet/main_test.go
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:34:41.1747680Z 83b040594a61f899321e6ce3901f8308beed0a9a775648bb5cce7841c7cddc42  cmd/arclet/schedule.go
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:34:41.1748508Z a81397355db244dfb7ba204de434b618c086ce3893844b6e22c0a27b1a7c4215  cmd/arclet/skill.go
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:34:41.1749396Z 8c4cd215408d6100ff081701ba06c5fbdb3854a8fc9f179e6ea28345686b6e46  cmd/arclet/skill_test.go
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:34:41.1750250Z 2c521eb40a0e7a358092ad97df936c5eb4343c06db9392adcc1609c397a8c96e  cmd/arclet/tui.go
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:34:41.1751060Z 70d2fdb97a7d03d4e3717b7c68da00ca93397174d1a10bdfb2e1a5b797689dac  cmd/arclet/tui_test.go
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:34:41.1751847Z 14446a416d768d94094b838b2a024444c3f886ef5468ebfba38033ecd6dd0c24  cmd/arclet/version.go
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:34:41.1752812Z 87a3545293bdbbac768b2b8f5f6416e192ce558f2d87c7d0a6a67fa33ddf1bd2  cmd/arclet/version_test.go
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:34:41.1753503Z 173637414d9107674d1d3f37a1128d8c3690cd698dd2054f748cb23df52ca89a  internal/engine/cancel_test.go
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:34:41.1754215Z cdec8488c99dfbb5f7c1f96761e5aa40de13860138607314c9fcdf7ef5ba576b  internal/engine/conversation.go
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:34:41.1754945Z e8072f405f926996c676bafa6dc91859d4778a87af7d237a307eb032126eefc5  internal/engine/conversation_test.go
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:34:41.1755861Z 1f9a75e99c81db91db7c4e466a0b76527d457a37d65f563c530a2b9aaef2aec9  internal/engine/engine.go
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:34:41.1756552Z 3747db4fa243e57948d2dc13516b3c032c60a96af4d4bd0764d60985b6b21258  internal/engine/engine_test.go
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:34:41.1757297Z 521e9faab93973d78c3e8503cfe3c2978b1b06de7b6bb9cea5873233226537ea  internal/engine/hardening_test.go
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:34:41.1758027Z 9656e22f3bbb8ffbc5817cd5c07ad88d0e11efdb91e4d6655e074a0e27614d20  internal/engine/helpers_test.go
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:34:41.1758792Z c2a8b3838c6cecf9ba3948406969e982770a9e1f65b8018ebdadb11ecd13432e  internal/engine/run.go
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:34:41.1773571Z d96771ce5b92f8f337f38b07b68e185892cd07b2a0da4b67b4f791a6127d189b  internal/engine/s2_test.go
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:34:41.1774381Z a8ce30f95196a3209cb12d691f6a5e7dcce45eb9fee3f429dbe0727a85e43644  internal/engine/schedule.go
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:34:41.1775143Z c39415e9447263d0d31b68f704302574915e4196d0a3af135c37b3308c6a4c74  internal/engine/schedule_fix_test.go
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:34:41.1775922Z 69f2e1ba67df311a3cb4359ce9ad702e1f0ffc841385cc0198092e49d81f9180  internal/engine/schedule_test.go
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:34:41.1776671Z 0a4e9e12b5783a824c8340765181d840591b695f2f99c898564714618d3054cf  internal/engine/schema.sql
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:34:41.1777371Z b9b125637cb80f5e2eb9143ef39a5f3c53d746f30439f754756cef685618dc4a  internal/importer/apply.go
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:34:41.1778092Z 0128ccccd6ec47923c8bf73a7bd906e7af86504ac7d2c62deb77fb2a4113ee7b  internal/importer/hermes.go
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:34:41.1778829Z 426edbdc9d3c86841f521192315980e8e048cc97e6ec2074825616f3931ce99f  internal/importer/hermes_test.go
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:34:41.1779839Z 80d9c138d89492e36b6a480c01e4f66097112e57dd751d2f47eb3ac647f81956  internal/openai/client.go
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:34:41.1780582Z 080c3aecfb80c8eecee81974f1fce2d84d0e3f62bda6ddc5572df2277cb13f8d  internal/openai/client_test.go
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:34:41.1781338Z c8bd58e4e31096b1a80802ec4a69afe63722f3b3b931705174a1e099abd60ccf  internal/secrets/store.go
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:34:41.1782120Z ea3f9c9e67d97f753c01fa5dda16da30ee91f4d455f9d29b150358f3bcfa977d  internal/secrets/store_test.go
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:34:41.1880190Z be3ea091b77685841e0fde2a34f979f507c990b258cc9a355d6609e32813042c  scripts/gate.sh
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:34:41.1880768Z be3ea091b77685841e0fde2a34f979f507c990b258cc9a355d6609e32813042c  scripts/gate.sh
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:34:41.1883082Z 7530fdd7e3fe4562a0c8271179e5e3f9c26c980157b588d9aa6f558b7ba59d3f  go.mod
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:34:41.1883674Z c8b1d7068d2717a1204b290103f58b97af19684d21bca1b0f45c8c552812ad26  go.sum
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:34:41.1890830Z e805e937376cf3d3cc8fa87e5752a62eac0e92d304d0ee8e4d3e8486a3263c10  docs/plans/preview-smoke.py
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:34:41.1891573Z 53a97b6fddc5d9b51cfa7c9e1d24477a5fa53f83420a21f4bccf66bfca26637a  docs/plans/tui-smoke.py
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:34:41.1892298Z be0a9d044ebb22711afb1543902589cdd7acae8da36eddb379667df513c21234  docs/spikes/2026-11-20-import/hermes-schema.sql
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:34:42.0818139Z all modules verified
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:34:42.0860019Z go version go1.26.11 linux/amd64
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:34:42.1679585Z go: downloading golang.org/x/vuln v1.10.0
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:34:42.5479650Z go: downloading golang.org/x/telemetry v0.0.0-20261116191925-e77a43154acb
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:34:42.9968544Z go: downloading golang.org/x/sync v0.25.0
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:34:43.1288881Z go: downloading golang.org/x/mod v0.43.0
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:34:43.1309349Z go: downloading golang.org/x/tools v0.53.0
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:35:15.0947448Z No vulnerabilities found.
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:35:54.6249031Z === RUN   TestACPStopTargetsNewestPrompt
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:35:54.6249610Z --- PASS: TestACPStopTargetsNewestPrompt (0.00s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:35:54.6250305Z === RUN   TestACPStopBeforeAdmissionAcknowledgment
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:35:54.6250795Z === RUN   TestACPStopBeforeAdmissionAcknowledgment/admitted
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:35:54.6251375Z === RUN   TestACPStopBeforeAdmissionAcknowledgment/admission_unknown
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:35:54.6251933Z --- PASS: TestACPStopBeforeAdmissionAcknowledgment (0.01s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:35:54.6252564Z     --- PASS: TestACPStopBeforeAdmissionAcknowledgment/admitted (0.01s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:35:54.6253444Z     --- PASS: TestACPStopBeforeAdmissionAcknowledgment/admission_unknown (0.01s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:35:54.6273169Z === RUN   TestACPCommittedReplyReplacesDivergentPreview
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:35:54.6284365Z --- PASS: TestACPCommittedReplyReplacesDivergentPreview (0.25s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:35:54.6286293Z === RUN   TestLiveCursorDoesNotReplayRetriedAttempt
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:35:54.6295937Z --- PASS: TestLiveCursorDoesNotReplayRetriedAttempt (0.00s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:35:54.6297289Z === RUN   TestACPRecoveryWhenTerminalWriteFails
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:35:54.6297921Z --- PASS: TestACPRecoveryWhenTerminalWriteFails (0.00s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:35:54.6298348Z === RUN   TestShowSanitizesStateAndRequest
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:35:54.6298740Z --- PASS: TestShowSanitizesStateAndRequest (0.00s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:35:54.6299272Z === RUN   TestChatSkipsInvalidHistoryRequest
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:35:54.6299858Z --- PASS: TestChatSkipsInvalidHistoryRequest (0.00s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:35:54.6300265Z === RUN   TestSocketPathUsesCleanHome
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:35:54.6300790Z --- PASS: TestSocketPathUsesCleanHome (0.00s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:35:54.6301200Z === RUN   TestReadSkill
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:35:54.6301512Z === RUN   TestReadSkill/valid
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:35:54.6301932Z === RUN   TestReadSkill/CRLF_and_BOM
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:35:54.6302275Z === RUN   TestReadSkill/opaque_frontmatter
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:35:54.6302957Z === RUN   TestReadSkill/size_limit
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:35:54.6303271Z === RUN   TestReadSkill/oversize
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:35:54.6303613Z === RUN   TestReadSkill/invalid_UTF-8
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:35:54.6303927Z === RUN   TestReadSkill/NUL
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:35:54.6304508Z === RUN   TestReadSkill/no_frontmatter
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:35:54.6304851Z === RUN   TestReadSkill/not_an_opening_fence
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:35:54.6305221Z === RUN   TestReadSkill/not_a_closing_fence
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:35:54.6305563Z === RUN   TestReadSkill/empty_body
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:35:54.6305891Z --- PASS: TestReadSkill (0.05s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:35:54.6306250Z     --- PASS: TestReadSkill/valid (0.00s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:35:54.6306661Z     --- PASS: TestReadSkill/CRLF_and_BOM (0.04s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:35:54.6307114Z     --- PASS: TestReadSkill/opaque_frontmatter (0.00s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:35:54.6307537Z     --- PASS: TestReadSkill/size_limit (0.01s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:35:54.6307925Z     --- PASS: TestReadSkill/oversize (0.00s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:35:54.6308326Z     --- PASS: TestReadSkill/invalid_UTF-8 (0.00s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:35:54.6308713Z     --- PASS: TestReadSkill/NUL (0.00s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:35:54.6309180Z     --- PASS: TestReadSkill/no_frontmatter (0.00s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:35:54.6312516Z     --- PASS: TestReadSkill/not_an_opening_fence (0.00s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:35:54.6313316Z     --- PASS: TestReadSkill/not_a_closing_fence (0.00s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:35:54.6313703Z     --- PASS: TestReadSkill/empty_body (0.00s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:35:54.6314038Z === RUN   TestReadSkillRejectsEscape
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:35:54.6314372Z --- PASS: TestReadSkillRejectsEscape (0.00s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:35:54.6314994Z === RUN   TestReadSkillRejectsLinkedSkillsDirectory
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:35:54.6316438Z --- PASS: TestReadSkillRejectsLinkedSkillsDirectory (0.00s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:35:54.6320301Z === RUN   TestReadSkillRejectsNonRegular
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:35:54.6320700Z --- PASS: TestReadSkillRejectsNonRegular (0.00s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:35:54.6321228Z === RUN   TestTUIRecentHistory
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:35:54.6321490Z --- PASS: TestTUIRecentHistory (0.00s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:35:54.6321800Z === RUN   TestTUIArchiveRows
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:35:54.6322090Z --- PASS: TestTUIArchiveRows (0.00s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:35:54.6323127Z === RUN   TestTUISubmissionUncertainty
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:35:54.6323503Z === RUN   TestTUISubmissionUncertainty/lost_acknowledgment,_committed
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:35:54.6324019Z === RUN   TestTUISubmissionUncertainty/lost_acknowledgment,_not_found
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:35:54.6325004Z === RUN   TestTUISubmissionUncertainty/accepted,_wait_failed
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:35:54.6325785Z --- PASS: TestTUISubmissionUncertainty (0.00s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:35:54.6326321Z     --- PASS: TestTUISubmissionUncertainty/lost_acknowledgment,_committed (0.00s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:35:54.6327503Z     --- PASS: TestTUISubmissionUncertainty/lost_acknowledgment,_not_found (0.00s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:35:54.6328868Z     --- PASS: TestTUISubmissionUncertainty/accepted,_wait_failed (0.00s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:35:54.6330008Z === RUN   TestTUIHistoryFailureBlocksSubmission
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:35:54.6330796Z --- PASS: TestTUIHistoryFailureBlocksSubmission (0.00s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:35:54.6331231Z === RUN   TestVersion
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:35:54.6331572Z --- PASS: TestVersion (0.00s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:35:54.6332309Z PASS
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:35:54.6332580Z ok  	github.com/NevrLabs/arclet/cmd/arclet	0.328s
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3410431Z === RUN   TestCancelAdmission
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3410875Z === RUN   TestCancelAdmission/queued
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3411157Z === RUN   TestCancelAdmission/streaming
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3411420Z === RUN   TestCancelAdmission/cancel_wins
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3411665Z === RUN   TestCancelAdmission/commit_wins
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3411850Z --- PASS: TestCancelAdmission (2.29s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3412200Z     --- PASS: TestCancelAdmission/queued (0.33s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3412557Z     --- PASS: TestCancelAdmission/streaming (0.26s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3413031Z     --- PASS: TestCancelAdmission/cancel_wins (1.55s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3413376Z     --- PASS: TestCancelAdmission/commit_wins (0.15s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3434501Z === RUN   TestConversationSurvivesReopen
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3434824Z --- PASS: TestConversationSurvivesReopen (0.13s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3435148Z === RUN   TestAdmittedTurnKeepsSkillOnRetry
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3435455Z --- PASS: TestAdmittedTurnKeepsSkillOnRetry (0.16s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3435965Z === RUN   TestAdmission
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3436181Z --- PASS: TestAdmission (0.14s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3436450Z === RUN   TestAdmissionRollsBackIfOutboxFails
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3436770Z --- PASS: TestAdmissionRollsBackIfOutboxFails (0.51s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3437061Z === RUN   TestSignals
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3437299Z === RUN   TestSignals/early,_duplicate,_closed,_late
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3437622Z === RUN   TestSignals/an_old_approval_cannot_satisfy_a_new_wait
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3437925Z === RUN   TestSignals/not_found
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3438195Z === RUN   TestSignals/approval_bound_to_the_argument_hash
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3438560Z === RUN   TestSignals/an_early_approval_with_the_wrong_hash_is_not_consumed
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3439014Z === RUN   TestSignals/wrong_and_right_early_approvals_both_arrive_before_the_wait
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3439505Z === RUN   TestSignals/Bound_with_an_empty_hash_faults_instead_of_matching_an_unbound_early_signal
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3439979Z === RUN   TestSignals/an_early_approval_with_the_right_hash_is_consumed
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3440323Z --- PASS: TestSignals (0.12s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3440686Z     --- PASS: TestSignals/early,_duplicate,_closed,_late (0.01s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3441170Z     --- PASS: TestSignals/an_old_approval_cannot_satisfy_a_new_wait (0.01s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3441566Z     --- PASS: TestSignals/not_found (0.00s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3441981Z     --- PASS: TestSignals/approval_bound_to_the_argument_hash (0.01s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3442515Z     --- PASS: TestSignals/an_early_approval_with_the_wrong_hash_is_not_consumed (0.00s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3443253Z     --- PASS: TestSignals/wrong_and_right_early_approvals_both_arrive_before_the_wait (0.00s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3444389Z     --- PASS: TestSignals/Bound_with_an_empty_hash_faults_instead_of_matching_an_unbound_early_signal (0.00s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3445177Z     --- PASS: TestSignals/an_early_approval_with_the_right_hash_is_consumed (0.00s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3445635Z === RUN   TestTimeoutRacesSignal
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3446016Z === RUN   TestTimeoutRacesSignal/signal_locks_the_task_first
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3446457Z === RUN   TestTimeoutRacesSignal/timeout_locks_the_task_first
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3446850Z --- PASS: TestTimeoutRacesSignal (0.73s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3447334Z     --- PASS: TestTimeoutRacesSignal/signal_locks_the_task_first (0.32s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3447906Z     --- PASS: TestTimeoutRacesSignal/timeout_locks_the_task_first (0.32s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3448314Z === RUN   TestLeaseFence
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3448841Z === RUN   TestLeaseFence/fence_after_expiry_fails
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3449329Z === RUN   TestLeaseFence/commit_queued_before_expiry_and_granted_after_it_is_rejected
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3449911Z === RUN   TestLeaseFence/renewal_queued_before_expiry_and_granted_after_it_is_rejected
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3450436Z === RUN   TestLeaseFence/acquire_queued_before_expiry_succeeds_after_it
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3451030Z === RUN   TestLeaseFence/stale_generation_of_the_same_runtime_is_fenced;_its_delayed_release_changes_nothing
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3451630Z === RUN   TestLeaseFence/acquire_needs_an_existing_lease_row
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3452066Z === RUN   TestLeaseFence/transaction_timeout_cuts_a_held_transaction
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3452918Z     engine_test.go:455: held transaction cut after 500ms (limit 500ms); lease row free
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3453387Z --- PASS: TestLeaseFence (3.95s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3453811Z     --- PASS: TestLeaseFence/fence_after_expiry_fails (0.31s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3454454Z     --- PASS: TestLeaseFence/commit_queued_before_expiry_and_granted_after_it_is_rejected (1.01s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3455183Z     --- PASS: TestLeaseFence/renewal_queued_before_expiry_and_granted_after_it_is_rejected (1.01s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3455865Z     --- PASS: TestLeaseFence/acquire_queued_before_expiry_succeeds_after_it (1.02s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3456613Z     --- PASS: TestLeaseFence/stale_generation_of_the_same_runtime_is_fenced;_its_delayed_release_changes_nothing (0.01s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3457433Z     --- PASS: TestLeaseFence/acquire_needs_an_existing_lease_row (0.00s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3458007Z     --- PASS: TestLeaseFence/transaction_timeout_cuts_a_held_transaction (0.51s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3458438Z === RUN   TestLeaseLockOrders
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3458802Z === RUN   TestLeaseLockOrders/a_commit_holding_the_fence_makes_the_takeover_wait_for_its_COMMIT
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3459271Z === RUN   TestLeaseLockOrders/a_takeover_holding_the_row_fences_the_queued_commit_by_generation
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3459763Z --- PASS: TestLeaseLockOrders (1.18s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3460170Z     --- PASS: TestLeaseLockOrders/a_commit_holding_the_fence_makes_the_takeover_wait_for_its_COMMIT (0.59s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3460802Z     --- PASS: TestLeaseLockOrders/a_takeover_holding_the_row_fences_the_queued_commit_by_generation (0.52s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3461305Z === RUN   TestSelfFence
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3461623Z === RUN   TestSelfFence/renewals_keep_the_lease
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3461950Z === RUN   TestSelfFence/one_failed_renewal_fences_at_once
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3462767Z     engine_test.go:641: renewal failed at +2.002s; fenced 151ms after it started; tool killed 1ms after the fence
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3463277Z === RUN   TestSelfFence/a_renewal_hanging_past_ttl/2_fences_at_ttl/2
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3464285Z     engine_test.go:669: renewal hung from +1 s; fenced at +1.5s; tool killed 1ms after the fence
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3464542Z --- PASS: TestSelfFence (5.56s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3464762Z     --- PASS: TestSelfFence/renewals_keep_the_lease (1.51s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3465257Z     --- PASS: TestSelfFence/one_failed_renewal_fences_at_once (2.16s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3465749Z     --- PASS: TestSelfFence/a_renewal_hanging_past_ttl/2_fences_at_ttl/2 (1.81s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3466149Z === RUN   TestAttemptsReconcile
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3466438Z === RUN   TestAttemptsReconcile/live_partitioned_old_owner
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3466772Z === RUN   TestAttemptsReconcile/same_runtime_reacquiring_closes_its_attempt_once
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3467251Z --- PASS: TestAttemptsReconcile (0.11s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3467719Z     --- PASS: TestAttemptsReconcile/live_partitioned_old_owner (0.02s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3468311Z     --- PASS: TestAttemptsReconcile/same_runtime_reacquiring_closes_its_attempt_once (0.01s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3468644Z === RUN   TestCrashLimit
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3468885Z --- PASS: TestCrashLimit (0.10s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3469129Z === RUN   TestDrain
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3469454Z === RUN   TestDrain/a_drain_requested_while_pick_waits_on_a_row_starts_nothing
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3470040Z === RUN   TestDrain/drain_mid-stream_flushes_the_tail,_keeps_the_crash_count,_then_resumes
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3470431Z --- PASS: TestDrain (0.21s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3471120Z     --- PASS: TestDrain/a_drain_requested_while_pick_waits_on_a_row_starts_nothing (0.02s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3471707Z     --- PASS: TestDrain/drain_mid-stream_flushes_the_tail,_keeps_the_crash_count,_then_resumes (0.12s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3472163Z === RUN   TestReplay
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3472471Z === RUN   TestReplay/safe_tool_reruns
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3472938Z === RUN   TestReplay/unsafe_tool_returns_interrupted
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3473188Z === RUN   TestReplay/unsafe_then_safe
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3473418Z === RUN   TestReplay/safe_then_unsafe
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3473827Z === RUN   TestReplay/version_change_without_declared_compatibility
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3474271Z === RUN   TestReplay/declared_compatible,_safe_both_times
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3474606Z === RUN   TestReplay/tool_removed
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3474832Z --- PASS: TestReplay (0.23s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3475088Z     --- PASS: TestReplay/safe_tool_reruns (0.02s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3475393Z     --- PASS: TestReplay/unsafe_tool_returns_interrupted (0.02s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3475839Z     --- PASS: TestReplay/unsafe_then_safe (0.02s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3476243Z     --- PASS: TestReplay/safe_then_unsafe (0.03s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3476663Z     --- PASS: TestReplay/version_change_without_declared_compatibility (0.02s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3477130Z     --- PASS: TestReplay/declared_compatible,_safe_both_times (0.02s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3477526Z     --- PASS: TestReplay/tool_removed (0.02s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3477871Z === RUN   TestStreamThresholds
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3478257Z === RUN   TestStreamThresholds/size:_reads_stop_at_exactly_64_KiB
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3478649Z === RUN   TestStreamThresholds/ceiling:_a_chunk_may_overshoot,_the_buffer_stays_under_128_KiB
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3479049Z === RUN   TestStreamThresholds/age:_reads_stop_5_s_after_the_oldest_uncommitted_byte
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3479683Z     engine_test.go:1121: stopped reading with 5000 bytes buffered, oldest 5000 ms old
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3480136Z --- PASS: TestStreamThresholds (8.15s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3480484Z     --- PASS: TestStreamThresholds/size:_reads_stop_at_exactly_64_KiB (0.53s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3480928Z     --- PASS: TestStreamThresholds/ceiling:_a_chunk_may_overshoot,_the_buffer_stays_under_128_KiB (0.52s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3481652Z     --- PASS: TestStreamThresholds/age:_reads_stop_5_s_after_the_oldest_uncommitted_byte (7.02s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3482113Z === RUN   TestStreamCancelDeadline
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3482834Z     engine_test.go:1178: engine cancel 10s and fake-model context cancelled 10s after the stop; blocker released 10.301s after the stop; retry opened 6ms after the blocker was released
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3483557Z --- PASS: TestStreamCancelDeadline (10.41s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3483926Z === RUN   TestStreamProgressResetsDeadline
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3484566Z     engine_test.go:1220: loop received the first checkpoint's success 9.902s after the stop; fresh stop 0s after that; second checkpoint released 11 s after the first stop; no cancellation
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3485232Z --- PASS: TestStreamProgressResetsDeadline (11.11s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3485626Z === RUN   TestStreamQueuedCommitBeatsDeadline
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3486292Z     engine_test.go:1277: post-publication hook sampled 9.506s after the stop; test released the parked loop 10.2s after the stop with the result queued; no cancellation
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3486848Z --- PASS: TestStreamQueuedCommitBeatsDeadline (10.31s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3487285Z === RUN   TestStreamCancelDoesNotHangOnCheckpoint
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3487727Z --- PASS: TestStreamCancelDoesNotHangOnCheckpoint (1.10s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3487999Z === RUN   TestRecoveryRunsTwice
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3488229Z --- PASS: TestRecoveryRunsTwice (0.11s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3488465Z === RUN   TestNotifyLatency
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3489545Z     engine_test.go:1369: commit start -> LISTEN wake, 200 trials, same host: p50 251µs p99 373µs max 618µs
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3490131Z --- PASS: TestNotifyLatency (0.14s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3490469Z === RUN   TestHelperProcess
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3490810Z     engine_test.go:1414: helper only
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3491131Z --- SKIP: TestHelperProcess (0.00s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3491434Z === RUN   TestKill9
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3491784Z === RUN   TestKill9/safe_tool_killed_mid-run_reruns_with_the_same_key
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3492253Z === RUN   TestKill9/unsafe_tool_killed_mid-run_returns_interrupted
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3492884Z === RUN   TestKill9/safe_tool_succeeded,_result_commit_lost:_reruns_with_the_same_key
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3493400Z === RUN   TestKill9/unsafe_tool_succeeded,_result_commit_lost:_interrupted
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3493858Z === RUN   TestKill9/model_stream_retried,_partial_kept_as_aborted
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3494260Z === RUN   TestKill9/approval_wait_is_still_waiting
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3494614Z --- PASS: TestKill9 (6.73s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3495076Z     --- PASS: TestKill9/safe_tool_killed_mid-run_reruns_with_the_same_key (1.04s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3495659Z     --- PASS: TestKill9/unsafe_tool_killed_mid-run_returns_interrupted (1.04s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3496224Z     --- PASS: TestKill9/safe_tool_succeeded,_result_commit_lost:_reruns_with_the_same_key (1.04s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3496663Z     --- PASS: TestKill9/unsafe_tool_succeeded,_result_commit_lost:_interrupted (1.04s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3497297Z     --- PASS: TestKill9/model_stream_retried,_partial_kept_as_aborted (1.45s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3497704Z     --- PASS: TestKill9/approval_wait_is_still_waiting (1.04s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3497965Z === RUN   TestConnectTransport
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3498186Z === RUN   TestConnectTransport/unix
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3498516Z === RUN   TestConnectTransport/localhost
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3498808Z === RUN   TestConnectTransport/loopback-v4
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3499049Z === RUN   TestConnectTransport/loopback-v6
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3499295Z === RUN   TestConnectTransport/mapped-loopback
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3499577Z === RUN   TestConnectTransport/remote-default
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3499930Z === RUN   TestConnectTransport/remote-disable
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3500177Z === RUN   TestConnectTransport/remote-require
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3500416Z === RUN   TestConnectTransport/remote-allow
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3500663Z === RUN   TestConnectTransport/remote-verify-ca
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3501048Z === RUN   TestConnectTransport/remote-verify-full
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3501416Z === RUN   TestConnectTransport/remote-fallback
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3501787Z === RUN   TestConnectTransport/verified-fallback
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3502039Z --- PASS: TestConnectTransport (0.00s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3502298Z     --- PASS: TestConnectTransport/unix (0.00s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3502581Z     --- PASS: TestConnectTransport/localhost (0.00s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3503120Z     --- PASS: TestConnectTransport/loopback-v4 (0.00s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3503507Z     --- PASS: TestConnectTransport/loopback-v6 (0.00s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3503807Z     --- PASS: TestConnectTransport/mapped-loopback (0.00s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3504116Z     --- PASS: TestConnectTransport/remote-default (0.00s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3504547Z     --- PASS: TestConnectTransport/remote-disable (0.00s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3504992Z     --- PASS: TestConnectTransport/remote-require (0.00s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3505347Z     --- PASS: TestConnectTransport/remote-allow (0.00s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3505652Z     --- PASS: TestConnectTransport/remote-verify-ca (0.00s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3506016Z     --- PASS: TestConnectTransport/remote-verify-full (0.00s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3506483Z     --- PASS: TestConnectTransport/remote-fallback (0.00s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3506950Z     --- PASS: TestConnectTransport/verified-fallback (0.00s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3507216Z === RUN   TestConnectPinsSearchPath
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3507454Z --- PASS: TestConnectPinsSearchPath (0.08s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3507791Z === RUN   TestReadySessionsBound
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3508074Z --- PASS: TestReadySessionsBound (0.08s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3508406Z === RUN   TestTaskHistoryIndex
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3508718Z --- PASS: TestTaskHistoryIndex (0.08s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3509026Z === RUN   TestSubmissionRequestIDConstraint
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3509291Z --- PASS: TestSubmissionRequestIDConstraint (0.09s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3509540Z === RUN   TestS2Memory
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3509808Z     s2_test.go:35: set ARCLET_S2=1
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3510121Z --- SKIP: TestS2Memory (0.00s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3510428Z === RUN   TestScheduleReviewFixes
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3510757Z --- PASS: TestScheduleReviewFixes (0.21s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3511051Z === RUN   TestCronParse
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3511343Z === RUN   TestCronParse/field_masks
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3511622Z === RUN   TestCronParse/errors
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3513040Z === RUN   TestCronParse/next_runs
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3513418Z === RUN   TestCronParse/fall-back_repeat_fires_once
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3513774Z --- PASS: TestCronParse (0.07s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3514132Z     --- PASS: TestCronParse/field_masks (0.00s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3514514Z     --- PASS: TestCronParse/errors (0.00s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3514884Z     --- PASS: TestCronParse/next_runs (0.07s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3515312Z     --- PASS: TestCronParse/fall-back_repeat_fires_once (0.00s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3515679Z === RUN   TestScheduleFire
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3515968Z === RUN   TestScheduleFire/validation
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3516497Z === RUN   TestScheduleFire/one-shot_fires_exactly_once_and_runs_as_a_turn
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3516947Z === RUN   TestScheduleFire/recurring_coalesces_missed_ticks
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3517319Z --- PASS: TestScheduleFire (0.26s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3517688Z     --- PASS: TestScheduleFire/validation (0.07s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3518209Z     --- PASS: TestScheduleFire/one-shot_fires_exactly_once_and_runs_as_a_turn (0.10s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3518770Z     --- PASS: TestScheduleFire/recurring_coalesces_missed_ticks (0.01s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3519155Z === RUN   TestScheduleRace
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3519367Z --- PASS: TestScheduleRace (0.21s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3519592Z === RUN   TestScheduleClaimReplay
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3519835Z --- PASS: TestScheduleClaimReplay (0.09s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3520188Z === RUN   TestSchedulePauseDelete
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3520450Z --- PASS: TestSchedulePauseDelete (0.09s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3520772Z === RUN   TestSchedulePoisonRow
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3521036Z --- PASS: TestSchedulePoisonRow (0.09s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3521315Z === RUN   TestScheduleSQLErrorIsolated
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3521611Z --- PASS: TestScheduleSQLErrorIsolated (2.10s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3521957Z === RUN   TestScheduleBacklogCoalesces
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3522292Z --- PASS: TestScheduleBacklogCoalesces (0.09s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3522556Z PASS
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3522889Z ok  	github.com/NevrLabs/arclet/internal/engine	67.045s
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3523385Z === RUN   TestScaffoldRowsNeverImported
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3523686Z --- PASS: TestScaffoldRowsNeverImported (0.01s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3524060Z === RUN   TestOlderStoreWithoutLaterColumns
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3524429Z --- PASS: TestOlderStoreWithoutLaterColumns (0.01s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3524758Z === RUN   TestRefusesUnsafeSources
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3525028Z --- PASS: TestRefusesUnsafeSources (0.02s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3525677Z === RUN   TestRunLimits
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3525970Z --- PASS: TestRunLimits (2.53s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3526176Z PASS
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3526333Z ok  	github.com/NevrLabs/arclet/internal/importer	2.585s
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3526610Z === RUN   TestWire
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3526821Z --- PASS: TestWire (0.00s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3527048Z === RUN   TestStreamFailures
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3527293Z === RUN   TestStreamFailures/missing_DONE
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3527601Z === RUN   TestStreamFailures/undelimited_DONE
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3527859Z === RUN   TestStreamFailures/provider_error
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3528227Z === RUN   TestStreamFailures/named_error
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3528531Z === RUN   TestStreamFailures/malformed
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3528822Z === RUN   TestStreamFailures/null_choice
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3529055Z === RUN   TestStreamFailures/NUL_text
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3529282Z === RUN   TestStreamFailures/tool_delta
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3529536Z === RUN   TestStreamFailures/legacy_delta
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3529869Z === RUN   TestStreamFailures/tool_finish
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3530196Z === RUN   TestStreamFailures/token_limit
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3530497Z === RUN   TestStreamFailures/oversize_line
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3530738Z === RUN   TestStreamFailures/oversize_multiline
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3530980Z --- PASS: TestStreamFailures (0.01s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3531337Z     --- PASS: TestStreamFailures/missing_DONE (0.00s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3531773Z     --- PASS: TestStreamFailures/undelimited_DONE (0.00s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3532177Z     --- PASS: TestStreamFailures/provider_error (0.00s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3532467Z     --- PASS: TestStreamFailures/named_error (0.00s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3532931Z     --- PASS: TestStreamFailures/malformed (0.00s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3533352Z     --- PASS: TestStreamFailures/null_choice (0.00s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3533768Z     --- PASS: TestStreamFailures/NUL_text (0.00s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3534100Z     --- PASS: TestStreamFailures/tool_delta (0.00s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3534381Z     --- PASS: TestStreamFailures/legacy_delta (0.00s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3534659Z     --- PASS: TestStreamFailures/tool_finish (0.00s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3535200Z     --- PASS: TestStreamFailures/token_limit (0.00s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3535623Z     --- PASS: TestStreamFailures/oversize_line (0.00s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3535930Z     --- PASS: TestStreamFailures/oversize_multiline (0.00s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3536185Z === RUN   TestOpenFailures
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3536392Z === RUN   TestOpenFailures/redirect
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3536716Z === RUN   TestOpenFailures/status
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3537039Z === RUN   TestOpenFailures/media_type
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3537367Z === RUN   TestOpenFailures/external_HTTP
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3537688Z === RUN   TestOpenFailures/userinfo
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3537916Z === RUN   TestOpenFailures/invalid_role
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3538196Z === RUN   TestOpenFailures/invalid_content
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3538444Z === RUN   TestOpenFailures/unexpected_options
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3538708Z --- PASS: TestOpenFailures (0.00s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3539018Z     --- PASS: TestOpenFailures/redirect (0.00s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3539877Z     --- PASS: TestOpenFailures/status (0.00s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3540125Z     --- PASS: TestOpenFailures/media_type (0.00s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3540456Z     --- PASS: TestOpenFailures/external_HTTP (0.00s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3540823Z     --- PASS: TestOpenFailures/userinfo (0.00s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3541162Z     --- PASS: TestOpenFailures/invalid_role (0.00s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3541966Z     --- PASS: TestOpenFailures/invalid_content (0.00s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3542358Z     --- PASS: TestOpenFailures/unexpected_options (0.00s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3542771Z === RUN   TestCompletionTextBound
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3544869Z --- PASS: TestCompletionTextBound (0.00s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3545285Z === RUN   TestStopStream
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3545665Z === RUN   TestStopStream/cancel
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3546074Z === RUN   TestStopStream/close
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3546694Z --- PASS: TestStopStream (0.00s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3546991Z     --- PASS: TestStopStream/cancel (0.00s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3547945Z     --- PASS: TestStopStream/close (0.00s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3548202Z PASS
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3548443Z ok  	github.com/NevrLabs/arclet/internal/openai	0.013s
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3548741Z === RUN   TestReadToken
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3548958Z === RUN   TestReadToken/raw
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3549189Z === RUN   TestReadToken/LF
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3549418Z === RUN   TestReadToken/CRLF
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3549648Z === RUN   TestReadToken/max
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3550043Z === RUN   TestReadToken/max_with_CRLF
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3550298Z === RUN   TestReadToken/oversize
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3550552Z === RUN   TestReadToken/oversize_with_CRLF
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3550818Z === RUN   TestReadToken/empty
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3551069Z === RUN   TestReadToken/empty_with_CRLF
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3551329Z === RUN   TestReadToken/second_line
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3551582Z === RUN   TestReadToken/extra_newline
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3551829Z === RUN   TestReadToken/bare_CR
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3552070Z === RUN   TestReadToken/space
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3552304Z === RUN   TestReadToken/tab
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3552533Z === RUN   TestReadToken/NUL
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3552888Z === RUN   TestReadToken/DEL
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3553119Z === RUN   TestReadToken/non_ASCII
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3553367Z --- PASS: TestReadToken (0.00s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3553653Z     --- PASS: TestReadToken/raw (0.00s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3553946Z     --- PASS: TestReadToken/LF (0.00s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3554237Z     --- PASS: TestReadToken/CRLF (0.00s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3554538Z     --- PASS: TestReadToken/max (0.00s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3554860Z     --- PASS: TestReadToken/max_with_CRLF (0.00s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3555187Z     --- PASS: TestReadToken/oversize (0.00s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3555532Z     --- PASS: TestReadToken/oversize_with_CRLF (0.00s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3555862Z     --- PASS: TestReadToken/empty (0.00s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3556191Z     --- PASS: TestReadToken/empty_with_CRLF (0.00s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3556536Z     --- PASS: TestReadToken/second_line (0.00s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3557004Z     --- PASS: TestReadToken/extra_newline (0.00s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3557306Z     --- PASS: TestReadToken/bare_CR (0.00s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3557512Z     --- PASS: TestReadToken/space (0.00s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3557700Z     --- PASS: TestReadToken/tab (0.00s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3557882Z     --- PASS: TestReadToken/NUL (0.00s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3558064Z     --- PASS: TestReadToken/DEL (0.00s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3558266Z     --- PASS: TestReadToken/non_ASCII (0.00s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3558448Z === RUN   TestSealWireFormat
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3558608Z --- PASS: TestSealWireFormat (0.00s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3558786Z === RUN   TestUnsealRejectsInvalidRecords
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3558988Z === RUN   TestUnsealRejectsInvalidRecords/wrong_name
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3559203Z === RUN   TestUnsealRejectsInvalidRecords/wrong_key
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3559414Z === RUN   TestUnsealRejectsInvalidRecords/short_key
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3559636Z === RUN   TestUnsealRejectsInvalidRecords/tampered_nonce
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3559865Z === RUN   TestUnsealRejectsInvalidRecords/tampered_tag
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3560086Z === RUN   TestUnsealRejectsInvalidRecords/missing_bytes
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3560307Z === RUN   TestUnsealRejectsInvalidRecords/truncated_tag
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3560544Z === RUN   TestUnsealRejectsInvalidRecords/authenticated_empty
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3560791Z === RUN   TestUnsealRejectsInvalidRecords/authenticated_oversize
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3561039Z === RUN   TestUnsealRejectsInvalidRecords/authenticated_space
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3561263Z --- PASS: TestUnsealRejectsInvalidRecords (0.00s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3561521Z     --- PASS: TestUnsealRejectsInvalidRecords/wrong_name (0.00s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3561795Z     --- PASS: TestUnsealRejectsInvalidRecords/wrong_key (0.00s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3562065Z     --- PASS: TestUnsealRejectsInvalidRecords/short_key (0.00s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3562348Z     --- PASS: TestUnsealRejectsInvalidRecords/tampered_nonce (0.00s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3562883Z     --- PASS: TestUnsealRejectsInvalidRecords/tampered_tag (0.00s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3563336Z     --- PASS: TestUnsealRejectsInvalidRecords/missing_bytes (0.00s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3563731Z     --- PASS: TestUnsealRejectsInvalidRecords/truncated_tag (0.00s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3564028Z     --- PASS: TestUnsealRejectsInvalidRecords/authenticated_empty (0.00s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3564349Z     --- PASS: TestUnsealRejectsInvalidRecords/authenticated_oversize (0.00s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3564941Z     --- PASS: TestUnsealRejectsInvalidRecords/authenticated_space (0.00s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3565176Z === RUN   TestInitKeyDoesNotOverwrite
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3565364Z --- PASS: TestInitKeyDoesNotOverwrite (0.30s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3565559Z === RUN   TestInitKeyRetriesDirectorySync
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3565750Z === RUN   TestInitKeyRetriesDirectorySync/keys
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3566024Z === RUN   TestInitKeyRetriesDirectorySync/home
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3566337Z --- PASS: TestInitKeyRetriesDirectorySync (0.01s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3566725Z     --- PASS: TestInitKeyRetriesDirectorySync/keys (0.00s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3567060Z     --- PASS: TestInitKeyRetriesDirectorySync/home (0.00s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3567264Z === RUN   TestReadKeyRejectsUnsafePaths
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3567450Z === RUN   TestReadKeyRejectsUnsafePaths/missing
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3567661Z === RUN   TestReadKeyRejectsUnsafePaths/directory_mode
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3567871Z === RUN   TestReadKeyRejectsUnsafePaths/file_mode
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3568173Z === RUN   TestReadKeyRejectsUnsafePaths/short_file
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3568489Z === RUN   TestReadKeyRejectsUnsafePaths/long_file
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3568823Z === RUN   TestReadKeyRejectsUnsafePaths/directory_symlink
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3569124Z === RUN   TestReadKeyRejectsUnsafePaths/file_symlink
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3569321Z === RUN   TestReadKeyRejectsUnsafePaths/FIFO
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3569515Z --- PASS: TestReadKeyRejectsUnsafePaths (0.00s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3569853Z     --- PASS: TestReadKeyRejectsUnsafePaths/missing (0.00s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3570162Z     --- PASS: TestReadKeyRejectsUnsafePaths/directory_mode (0.00s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3570593Z     --- PASS: TestReadKeyRejectsUnsafePaths/file_mode (0.00s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3571017Z     --- PASS: TestReadKeyRejectsUnsafePaths/short_file (0.00s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3571297Z     --- PASS: TestReadKeyRejectsUnsafePaths/long_file (0.00s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3571574Z     --- PASS: TestReadKeyRejectsUnsafePaths/directory_symlink (0.00s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3571857Z     --- PASS: TestReadKeyRejectsUnsafePaths/file_symlink (0.00s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3572109Z     --- PASS: TestReadKeyRejectsUnsafePaths/FIFO (0.00s)
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3572333Z PASS
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:01.3572570Z ok  	github.com/NevrLabs/arclet/internal/secrets	0.310s
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:02.4500271Z arclet v0.0.0-20261120133420-717848478a17+dirty rev 717848478a17640dfe9f3e638b21719b8f74baa8 dirty
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:14.2703863Z PASS: plaintext provider secret refused without the exact opt-in
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:14.2704723Z PASS: gateway socket mode is 0600 after startup
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:14.2705126Z PASS: session listing is read-only, sorted and paginated
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:14.2705604Z PASS: ACP ignored prompt notifications and enforced the 128 KiB frame limit
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:14.2706214Z synthetic SQLite fixture sha256: dd7dea8213c42b2263ecc01f8d5964407869dad6ce60df906efeb74d3a299725
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:14.2706864Z PASS: Hermes dry-run, historical apply, stable rerun, unchanged source and bounded continuation
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:14.2707489Z PASS: ACP stdio completed two committed turns; unsupported content was not admitted
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:14.2708030Z PASS: ACP quit before acknowledgment; stderr recovered the only admitted turn
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:14.2708539Z PASS: ACP handled a real broken stdout pipe and recovered one committed turn
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:14.2709095Z PASS: ACP streamed ordered Unicode deltas before end_turn; cancel after commit was a no-op
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:14.2709748Z PASS: ACP session/cancel stopped the exact admission with no committed reply; the session continued
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:14.2710317Z PASS: TUI displayed a provisional chunk and Ctrl-X cancelled its request
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:14.2710825Z PASS: quit before POST acknowledgment; exit hint recovered one admitted turn
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:14.2711331Z PASS: schedule fired once into history; add/list/pause/rm lifecycle held
+gate	Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)	2026-11-20T13:37:14.2712353Z PASS: terminal → Unix socket → PostgreSQL → SSE fixture, duplicate gateway refused, history and model context recovered after restart
+gate	Upload gate receipt	﻿2026-11-20T13:37:14.7404248Z ##[group]Run actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+gate	Upload gate receipt	2026-11-20T13:37:14.7404501Z with:
+gate	Upload gate receipt	2026-11-20T13:37:14.7404627Z   name: receipt
+gate	Upload gate receipt	2026-11-20T13:37:14.7404753Z   path: receipt.log
+gate	Upload gate receipt	2026-11-20T13:37:14.7404888Z   if-no-files-found: error
+gate	Upload gate receipt	2026-11-20T13:37:14.7405059Z   compression-level: 6
+gate	Upload gate receipt	2026-11-20T13:37:14.7405191Z   overwrite: false
+gate	Upload gate receipt	2026-11-20T13:37:14.7405325Z   include-hidden-files: false
+gate	Upload gate receipt	2026-11-20T13:37:14.7405475Z   archive: true
+gate	Upload gate receipt	2026-11-20T13:37:14.7405597Z env:
+gate	Upload gate receipt	2026-11-20T13:37:14.7405713Z   GOTOOLCHAIN: local
+gate	Upload gate receipt	2026-11-20T13:37:14.7405846Z ##[endgroup]
+gate	Upload gate receipt	2026-11-20T13:37:14.8523554Z With the provided path, there will be 1 file uploaded
+gate	Upload gate receipt	2026-11-20T13:37:14.8541610Z Artifact name is valid!
+gate	Upload gate receipt	2026-11-20T13:37:14.8553197Z Root directory input is valid!
+gate	Upload gate receipt	2026-11-20T13:37:15.1293528Z Uploading artifact: receipt.zip
+gate	Upload gate receipt	2026-11-20T13:37:15.1314647Z Beginning upload of artifact content to blob storage
+gate	Upload gate receipt	2026-11-20T13:37:15.3037545Z Uploaded bytes 7374
+gate	Upload gate receipt	2026-11-20T13:37:15.3427421Z Finished uploading artifact content to blob storage!
+gate	Upload gate receipt	2026-11-20T13:37:15.3429750Z SHA256 digest of uploaded artifact is c9269e4d5545e6318f5da22208ccc2ebde4320f6f903c77f4f4311068c856c7b
+gate	Upload gate receipt	2026-11-20T13:37:15.3430339Z Finalizing artifact upload
+gate	Upload gate receipt	2026-11-20T13:37:15.8003453Z Artifact receipt successfully finalized. Artifact ID 14632184487
+gate	Upload gate receipt	2026-11-20T13:37:15.8004097Z Artifact receipt has been successfully uploaded! Final size is 7374 bytes. Artifact ID is 14632184487
+gate	Upload gate receipt	2026-11-20T13:37:15.8004779Z Artifact download URL: https://github.com/NevrLabs/arclet/actions/runs/44745479834/artifacts/14632184487
+gate	Post Run actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5	﻿2026-11-20T13:37:15.8157878Z Post job cleanup.
+gate	Post Run actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5	2026-11-20T13:37:15.9044025Z [command]/opt/hostedtoolcache/go/1.26.11/x64/bin/go env GOMODCACHE
+gate	Post Run actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5	2026-11-20T13:37:15.9138302Z [command]/opt/hostedtoolcache/go/1.26.11/x64/bin/go env GOCACHE
+gate	Post Run actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5	2026-11-20T13:37:15.9200759Z /home/runner/go/pkg/mod
+gate	Post Run actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5	2026-11-20T13:37:15.9203512Z /home/runner/.cache/go-build
+gate	Post Run actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5	2026-11-20T13:37:15.9483855Z [command]/usr/bin/tar --posix -cf cache.tzst --exclude cache.tzst -P -C /home/runner/work/arclet/arclet --files-from manifest.txt --use-compress-program zstdmt
+gate	Post Run actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5	2026-11-20T13:37:18.6233863Z Sent 37647472 of 171865200 (21.9%), 35.9 MBs/sec
+gate	Post Run actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5	2026-11-20T13:37:18.9927224Z Sent 171865200 of 171865200 (100.0%), 119.6 MBs/sec
+gate	Post Run actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5	2026-11-20T13:37:19.1931369Z Cache saved with the key: setup-go-Linux-x64-ubuntu26-go-1.26.11-64fbf99fbc656c025fee62c5660a2f32f1c51417254f72c91cbc1b6d3d3cc481
+gate	Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1	﻿2026-11-20T13:37:19.2096581Z Post job cleanup.
+gate	Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1	2026-11-20T13:37:19.2869559Z [command]/usr/bin/git version
+gate	Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1	2026-11-20T13:37:19.2929544Z git version 2.56.1
+gate	Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1	2026-11-20T13:37:19.3001457Z Temporarily overriding HOME='/home/runner/work/_temp/0820f855-531b-41eb-b322-e2c6adab2f03' before making global git config changes
+gate	Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1	2026-11-20T13:37:19.3007345Z Adding repository directory to the temporary git global config as a safe directory
+gate	Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1	2026-11-20T13:37:19.3008486Z [command]/usr/bin/git config --global --add safe.directory /home/runner/work/arclet/arclet
+gate	Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1	2026-11-20T13:37:19.3055562Z Removing SSH command configuration
+gate	Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1	2026-11-20T13:37:19.3056082Z [command]/usr/bin/git config --local --name-only --get-regexp core\.sshCommand
+gate	Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1	2026-11-20T13:37:19.3109273Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'core\.sshCommand' && git config --local --unset-all 'core.sshCommand' || :"
+gate	Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1	2026-11-20T13:37:19.3518966Z Removing HTTP extra header
+gate	Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1	2026-11-20T13:37:19.3519732Z [command]/usr/bin/git config --local --name-only --get-regexp http\.https\:\/\/github\.com\/\.extraheader
+gate	Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1	2026-11-20T13:37:19.3524680Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'http\.https\:\/\/github\.com\/\.extraheader' && git config --local --unset-all 'http.https://github.com/.extraheader' || :"
+gate	Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1	2026-11-20T13:37:19.3800545Z Removing includeIf entries pointing to credentials config files
+gate	Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1	2026-11-20T13:37:19.3801198Z [command]/usr/bin/git config --local --name-only --get-regexp ^includeIf\.gitdir:
+gate	Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1	2026-11-20T13:37:19.3823206Z includeif.gitdir:/home/runner/work/arclet/arclet/.git.path
+gate	Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1	2026-11-20T13:37:19.3823774Z includeif.gitdir:/home/runner/work/arclet/arclet/.git/worktrees/*.path
+gate	Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1	2026-11-20T13:37:19.3824234Z includeif.gitdir:/github/workspace/.git.path
+gate	Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1	2026-11-20T13:37:19.3824629Z includeif.gitdir:/github/workspace/.git/worktrees/*.path
+gate	Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1	2026-11-20T13:37:19.3828778Z [command]/usr/bin/git config --local --get-all includeif.gitdir:/home/runner/work/arclet/arclet/.git.path
+gate	Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1	2026-11-20T13:37:19.3850713Z /home/runner/work/_temp/git-credentials-808d00a3-ce5a-4fa9-b7c0-907faaad5ea1.config
+gate	Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1	2026-11-20T13:37:19.3858038Z [command]/usr/bin/git config --local --unset includeif.gitdir:/home/runner/work/arclet/arclet/.git.path \/home\/runner\/work\/_temp\/git\-credentials\-808d00a3\-ce5a\-4fa9\-b7c0\-907faaad5ea1\.config
+gate	Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1	2026-11-20T13:37:19.3895061Z [command]/usr/bin/git config --local --get-all includeif.gitdir:/home/runner/work/arclet/arclet/.git/worktrees/*.path
+gate	Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1	2026-11-20T13:37:19.3918867Z /home/runner/work/_temp/git-credentials-808d00a3-ce5a-4fa9-b7c0-907faaad5ea1.config
+gate	Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1	2026-11-20T13:37:19.3924604Z [command]/usr/bin/git config --local --unset includeif.gitdir:/home/runner/work/arclet/arclet/.git/worktrees/*.path \/home\/runner\/work\/_temp\/git\-credentials\-808d00a3\-ce5a\-4fa9\-b7c0\-907faaad5ea1\.config
+gate	Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1	2026-11-20T13:37:19.3953238Z [command]/usr/bin/git config --local --get-all includeif.gitdir:/github/workspace/.git.path
+gate	Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1	2026-11-20T13:37:19.3974325Z /github/runner_temp/git-credentials-808d00a3-ce5a-4fa9-b7c0-907faaad5ea1.config
+gate	Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1	2026-11-20T13:37:19.3980913Z [command]/usr/bin/git config --local --unset includeif.gitdir:/github/workspace/.git.path \/github\/runner_temp\/git\-credentials\-808d00a3\-ce5a\-4fa9\-b7c0\-907faaad5ea1\.config
+gate	Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1	2026-11-20T13:37:19.4009229Z [command]/usr/bin/git config --local --get-all includeif.gitdir:/github/workspace/.git/worktrees/*.path
+gate	Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1	2026-11-20T13:37:19.4030382Z /github/runner_temp/git-credentials-808d00a3-ce5a-4fa9-b7c0-907faaad5ea1.config
+gate	Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1	2026-11-20T13:37:19.4034589Z [command]/usr/bin/git config --local --unset includeif.gitdir:/github/workspace/.git/worktrees/*.path \/github\/runner_temp\/git\-credentials\-808d00a3\-ce5a\-4fa9\-b7c0\-907faaad5ea1\.config
+gate	Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1	2026-11-20T13:37:19.4064221Z [command]/usr/bin/git submodule foreach --recursive git config --local --show-origin --name-only --get-regexp remote.origin.url
+gate	Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1	2026-11-20T13:37:19.4285426Z Removing credentials config '/home/runner/work/_temp/git-credentials-808d00a3-ce5a-4fa9-b7c0-907faaad5ea1.config'
+gate	Complete job	﻿2026-11-20T13:37:19.4436125Z Cleaning up orphan processes

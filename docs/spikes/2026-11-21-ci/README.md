@@ -71,12 +71,25 @@ smoke PASS lines as prior lanes' receipts).
 
 ## CI run
 
-Filled in after the draft PR's first green run (URL, duration, saved log).
+- Run: https://github.com/NevrLabs/arclet/actions/runs/44745479834
+  (workflow `ci`, job `gate`), head `a800fcd3d918`, conclusion **success**,
+  job duration **175 s** (started 2026-11-20T13:34:26Z, completed
+  13:37:21Z). Raw log: [`ci-run.log`](ci-run.log).
+- Receipt evidence: `go version go1.26.11 linux/amd64`, `all modules
+  verified`, `No vulnerabilities found.`, 210 `--- PASS` / 0 `--- FAIL`,
+  the full preview smoke (final line `PASS: terminal → Unix socket →
+  PostgreSQL → SSE fixture…`), and the VCS-stamped build line
+  `arclet v0.0.0-20261120133420-717848478a17+dirty rev 717848478a17640dfe9f3e638b21719b8f74baa8 dirty`
+  — the PR merge ref stamps a real revision and dirty flag on native
+  linux/amd64, which the unstamped MacBook workspace cannot do.
+- First run was green; no iteration was needed. The `receipt` artifact
+  (upload step success) carries the same log for every future run, including
+  failures (`if: always()`).
 
 ## What is not verified
 
-- CI green-on-PR-head: verified on the draft PR (see CI run above), but
-  `main` as a trigger target only fires after integration merges there.
+- CI green-on-PR-head: verified — run 44745479834, success, 175 s. The
+  `main` trigger only fires after integration merges there.
 - amd64 evidence covers compile + test + smoke in CI; C1's "full turn,
   restart, recovery on Linux amd64" runtime matrix is still open.
 - `--red` on the refactored runner was not exercised on the MacBook (no RED
