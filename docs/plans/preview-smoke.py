@@ -133,7 +133,9 @@ def acp_client(binary, home):
         try:
             hello, updates = call(1, 'initialize', {'protocolVersion': 1})
             assert hello['result']['protocolVersion'] == 1 and not updates
-            assert not hello['result'].get('agentCapabilities', {}).get('loadSession')
+            caps = hello['result']['agentCapabilities']
+            assert caps.get('loadSession') is True, 'ACP does not advertise session/load'
+            assert caps['sessionCapabilities']['list'] == {}
             opened, updates = call(2, 'session/new', {'cwd': home, 'mcpServers': []})
             session = opened['result']['sessionId']
             assert re.fullmatch(r'[a-f0-9]{32}', session) and not updates
@@ -232,6 +234,43 @@ def acp_stream_stop(binary, home, path, query, provider, cli):
             print('PASS: ACP session/cancel stopped the exact admission with no committed reply; the session continued')
         finally:
             provider.live_release.set()
+
+
+def acp_load_smoke(binary, home, cli, provider):
+    # Two model turns separated by enough CLI memory reads to cross both the
+    # CLI's recent-history window and multiple ACP history pages.
+    session = 'acp-cli-history'
+    prompts = ['first'] + ['/memory'] * 16 + ['acp-second']
+    replies = ['one'] + ['No saved session note.'] * 16 + ['acp-two']
+    assert 'Arclet: acp-two' in cli('chat', session, prompt='\n'.join(prompts) + '\n')
+    imported = 'hermes-' + sha256(b'child').hexdigest()[:56]
+    imported_history = cli('history', imported).splitlines()
+    assert len(imported_history) == 8 and all(row.startswith('[hermes:') for row in imported_history[:6])
+    user, agent = 'user_message_chunk', 'agent_message_chunk'
+    before = cli('sessions'), provider.calls
+    with acp_client(binary, home) as (child, _, call, _):
+        listed, updates = call(3, 'session/list', {'cwd': home})
+        assert not updates and not listed['result'].get('nextCursor')
+        assert [row['sessionId'] for row in listed['result']['sessions']] == before[0].splitlines()
+        assert all(row['cwd'] == home for row in listed['result']['sessions'])
+        for request, target, expected in (
+            (4, session, [(role, text) for pair in zip(prompts, replies)
+                          for role, text in zip((user, agent), pair)]),
+            (5, imported, [(agent, line) for line in imported_history[:6]] +
+             [(user, 'hermes-continue'), (agent, 'violet')]),
+        ):
+            loaded, updates = call(request, 'session/load', {'sessionId': target, 'cwd': home, 'mcpServers': []})
+            assert loaded.get('result') == {}, f'ACP failed to load {target}: {loaded}'
+            assert all(update['sessionId'] == target and update['update']['content']['type'] == 'text'
+                       for update in updates)
+            assert [(update['update']['sessionUpdate'], update['update']['content']['text'])
+                    for update in updates] == expected, f'wrong ACP replay for {target}'
+        refused, updates = call(6, 'session/load', {'sessionId': 'missing-acp-history', 'cwd': home})
+        assert refused['error']['code'] == -32002 and not updates
+        child.stdin.close()
+        assert child.wait(timeout=5) == 0 and not child.stderr.read()
+    assert (cli('sessions'), provider.calls) == before, 'ACP load/list created a session or contacted the model'
+    print('PASS: ACP listed sessions and replayed all 18 CLI turns plus imported history once in order')
 
 
 def acp_boundaries(binary, home, query):
@@ -614,6 +653,7 @@ def smoke(binary, home, provider):
                 assert query("SELECT count(*) FROM arclet_core.submission WHERE session_id='" + session + "'") == '2'
                 assert provider.calls == 3, 'ACP must call the provider only for its valid prompts'
                 print('PASS: ACP stdio completed two committed turns; unsupported content was not admitted')
+                acp_load_smoke(binary, home, cli, provider)
                 session, request = acp_quit_before_ack(binary, path)
                 assert query("SELECT request_id FROM arclet_core.submission WHERE session_id='" + session + "'") == request
                 until = time.monotonic() + 5
