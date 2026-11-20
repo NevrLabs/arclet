@@ -78,6 +78,7 @@ type Engine struct {
 	Handlers map[string]Handler
 	Tools    map[string]Tool
 	Model    Model
+	Skill    string // operator skill snapshot for turns the gateway admits itself (schedules)
 
 	// test hooks
 	noRenew            bool              // no background renewal
@@ -183,9 +184,6 @@ func (e *Engine) Submit(ctx context.Context, session, requestID, kind string, in
 }
 
 func (e *Engine) submit(ctx context.Context, session, requestID, kind string, raw, request json.RawMessage) (int64, error) {
-	if requestID == "" {
-		return 0, errors.New("request_id is required")
-	}
 	var id int64
 	err := pgx.BeginFunc(ctx, e.Pool, func(tx pgx.Tx) error {
 		var err error
@@ -202,50 +200,47 @@ func (e *Engine) submitTx(ctx context.Context, tx pgx.Tx, session, requestID, ki
 		return 0, errors.New("request_id is required")
 	}
 	h := sha256.Sum256(append([]byte(kind+"\x00"), request...))
-	var id int64
-	admit := func() error {
-		if kind == TurnKind || kind == MemoryKind {
-			// Allocate in commit order within a conversation. A higher turn ID
-			// must not become runnable while a lower turn ID is still invisible.
-			var one int
-			if err := tx.QueryRow(ctx, `SELECT 1 FROM arclet_core.session WHERE id=$1 FOR NO KEY UPDATE`, session).Scan(&one); err != nil {
-				return err
-			}
+	if kind == TurnKind || kind == MemoryKind {
+		// Allocate in commit order within a conversation. A higher turn ID
+		// must not become runnable while a lower turn ID is still invisible.
+		var one int
+		if err := tx.QueryRow(ctx, `SELECT 1 FROM arclet_core.session WHERE id=$1 FOR NO KEY UPDATE`, session).Scan(&one); err != nil {
+			return 0, err
 		}
-		if err := tx.QueryRow(ctx, `SELECT nextval('arclet_core.task_id_seq')`).Scan(&id); err != nil {
-			return err
-		}
-		tag, err := tx.Exec(ctx, `INSERT INTO arclet_core.submission(session_id, request_id, payload_hash, task_id)
-			VALUES ($1,$2,$3,$4) ON CONFLICT DO NOTHING`, session, requestID, h[:], id)
-		if err != nil {
-			return err
-		}
-		if tag.RowsAffected() == 1 {
-			_, err = tx.Exec(ctx, `WITH task AS (
-				INSERT INTO arclet_core.task(id, session_id, kind, input) VALUES ($1,$2,$3,$4) RETURNING id
-			), inbox AS (
-				INSERT INTO arclet_core.entry(session_id, task_id, kind, body)
-				SELECT $2, id, 'inbox', jsonb_build_object('request_id', $5::text, 'kind', $3::text, 'input', $4::jsonb)
-				FROM task RETURNING id
-			)
-			INSERT INTO arclet_core.outbox(entry_id) SELECT id FROM inbox`, id, session, kind, raw, requestID)
-			if err == nil && e.beforeSubmitCommit != nil {
-				e.beforeSubmitCommit()
-			}
-			return err
-		}
-		var prev []byte
-		if err := tx.QueryRow(ctx, `SELECT payload_hash, task_id FROM arclet_core.submission WHERE session_id=$1 AND request_id=$2`,
-			session, requestID).Scan(&prev, &id); err != nil {
-			return err
-		}
-		if string(prev) != string(h[:]) {
-			return ErrConflict
-		}
-		return nil
 	}
-	if err := admit(); err != nil {
+	var id int64
+	if err := tx.QueryRow(ctx, `SELECT nextval('arclet_core.task_id_seq')`).Scan(&id); err != nil {
 		return 0, err
+	}
+	tag, err := tx.Exec(ctx, `INSERT INTO arclet_core.submission(session_id, request_id, payload_hash, task_id)
+		VALUES ($1,$2,$3,$4) ON CONFLICT DO NOTHING`, session, requestID, h[:], id)
+	if err != nil {
+		return 0, err
+	}
+	if tag.RowsAffected() == 1 {
+		_, err = tx.Exec(ctx, `WITH task AS (
+			INSERT INTO arclet_core.task(id, session_id, kind, input) VALUES ($1,$2,$3,$4) RETURNING id
+		), inbox AS (
+			INSERT INTO arclet_core.entry(session_id, task_id, kind, body)
+			SELECT $2, id, 'inbox', jsonb_build_object('request_id', $5::text, 'kind', $3::text, 'input', $4::jsonb)
+			FROM task RETURNING id
+		)
+		INSERT INTO arclet_core.outbox(entry_id) SELECT id FROM inbox`, id, session, kind, raw, requestID)
+		if err != nil {
+			return 0, err
+		}
+		if e.beforeSubmitCommit != nil {
+			e.beforeSubmitCommit()
+		}
+		return id, nil
+	}
+	var prev []byte
+	if err := tx.QueryRow(ctx, `SELECT payload_hash, task_id FROM arclet_core.submission WHERE session_id=$1 AND request_id=$2`,
+		session, requestID).Scan(&prev, &id); err != nil {
+		return 0, err
+	}
+	if string(prev) != string(h[:]) {
+		return 0, ErrConflict
 	}
 	return id, nil
 }

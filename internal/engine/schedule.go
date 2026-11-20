@@ -10,6 +10,7 @@ import (
 	_ "time/tzdata" // IANA zones without a host zoneinfo database
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 // Durable schedules (B7, docs/plans/schedules.md): one-shot and 5-field cron
@@ -18,7 +19,11 @@ import (
 var (
 	ErrNoSchedule        = errors.New("no such schedule")
 	ErrDuplicateSchedule = errors.New("schedule name already exists")
+	ErrInvalidSchedule   = errors.New("invalid schedule")
+	ErrScheduleDone      = errors.New("one-shot schedule already fired")
 )
+
+const maxCron = 128
 
 // ponytail: minute stepping with a month-only skip; a never-matching cron
 // costs one full horizon scan (about 2.6M minutes) at add time. Add day or
@@ -31,15 +36,7 @@ func (f cronField) has(v uint64) bool { return f&(1<<v) != 0 }
 
 type cronSpec struct {
 	min, hour, dom, mon, dow cronField
-	domAll, dowAll           bool // the day fields written as *
-}
-
-func fieldMask(lo, hi uint64) cronField {
-	var m cronField
-	for v := lo; v <= hi; v++ {
-		m |= 1 << v
-	}
-	return m
+	domStar, dowStar         bool // the day field starts with * (Vixie DOM_STAR/DOW_STAR)
 }
 
 func cronValue(s string, lo, hi uint64) (uint64, error) {
@@ -60,6 +57,7 @@ func parseCron(expr string) (cronSpec, error) {
 	}
 	bounds := [...][2]uint64{{0, 59}, {0, 23}, {1, 31}, {1, 12}, {0, 7}}
 	targets := [...]*cronField{&c.min, &c.hour, &c.dom, &c.mon, &c.dow}
+	c.domStar, c.dowStar = strings.HasPrefix(fields[2], "*"), strings.HasPrefix(fields[4], "*")
 	for i, field := range fields {
 		lo, hi := bounds[i][0], bounds[i][1]
 		for _, item := range strings.Split(field, ",") {
@@ -101,33 +99,27 @@ func parseCron(expr string) (cronSpec, error) {
 			}
 		}
 	}
-	c.domAll = c.dom == fieldMask(1, 31)
-	c.dowAll = c.dow == fieldMask(0, 6)
 	return c, nil
 }
 
-// match applies the Vixie day rule: with both day fields restricted, either
-// may match; otherwise a restricted one must.
+// match applies the Vixie day rule: if either day field starts with *, both
+// must match (a plain * matches every day); otherwise either may.
 func (c cronSpec) match(t time.Time) bool {
 	if !c.min.has(uint64(t.Minute())) || !c.hour.has(uint64(t.Hour())) || !c.mon.has(uint64(t.Month())) {
 		return false
 	}
 	day, week := c.dom.has(uint64(t.Day())), c.dow.has(uint64(t.Weekday()))
-	switch {
-	case c.domAll && c.dowAll:
-		return true
-	case c.domAll:
-		return week
-	case c.dowAll:
-		return day
+	if c.domStar || c.dowStar {
+		return day && week
 	}
 	return day || week
 }
 
 // nextAfter returns the first matching wall-clock minute strictly after after
-// in loc. A spring-forward gap normalizes into a non-matching hour and so is
-// skipped; a fall-back repeat fires once, at the instant time.Date picks for
-// the ambiguous wall time.
+// in loc. time.Date normalizes a spring-forward gap time to another wall
+// clock and a fall-back repeat to one of its two instants, so a candidate
+// counts only if it keeps the requested wall clock and is strictly later:
+// gap times never fire, and a repeated wall minute fires once.
 func nextAfter(c cronSpec, loc *time.Location, after time.Time) (time.Time, bool) {
 	y, m, d := after.In(loc).Date()
 	hh, mm, _ := after.In(loc).Clock()
@@ -147,7 +139,9 @@ func nextAfter(c cronSpec, loc *time.Location, after time.Time) (time.Time, bool
 			hh, mm = 0, 0
 			continue
 		}
-		if t := time.Date(y, m, d, hh, mm, 0, 0, loc); c.match(t) {
+		t := time.Date(y, m, d, hh, mm, 0, 0, loc)
+		if ty, tm, td := t.Date(); ty == y && tm == m && td == d && t.Hour() == hh && t.Minute() == mm &&
+			t.After(after) && c.match(t) {
 			return t, true
 		}
 		advance()
@@ -171,6 +165,7 @@ type Schedule struct {
 	TZ      string    `json:"tz"`
 	NextRun time.Time `json:"next_run_at"`
 	Enabled bool      `json:"enabled"`
+	Done    bool      `json:"done"` // a one-shot whose occurrence was admitted
 }
 
 const maxScheduleName = 64
@@ -192,43 +187,55 @@ func schedulePromptError(prompt string) error {
 	return nil
 }
 
-// AddSchedule stores a schedule. expr nonempty = recurring in tz; otherwise
-// at (absolute, RFC3339 from the callers) is the one-shot fire time.
+// AddSchedule validates, then creates the session if needed and stores the
+// schedule in one transaction, so a rejected add leaves nothing behind.
+// expr nonempty = recurring in tz; otherwise at is the one-shot fire time.
+// Validation failures wrap ErrInvalidSchedule.
 func (e *Engine) AddSchedule(ctx context.Context, session, name, prompt, expr, tz string, at *time.Time) (int64, error) {
+	invalid := func(format string, a ...any) error {
+		return fmt.Errorf("%w: %s", ErrInvalidSchedule, fmt.Sprintf(format, a...))
+	}
 	if !validScheduleName(name) {
-		return 0, errors.New("schedule name must be 1-64 letters, digits, underscores or dashes")
+		return 0, invalid("schedule name must be 1-64 letters, digits, underscores or dashes")
 	}
 	if err := schedulePromptError(prompt); err != nil {
-		return 0, err
+		return 0, invalid("%v", err)
 	}
 	if tz == "" {
 		tz = "UTC"
 	}
 	loc, err := time.LoadLocation(tz)
 	if err != nil {
-		return 0, fmt.Errorf("unknown timezone %q", tz)
+		return 0, invalid("unknown timezone %q", tz)
 	}
 	var next time.Time
 	switch {
 	case expr != "":
 		if at != nil {
-			return 0, errors.New("set either a cron expression or a time, not both")
+			return 0, invalid("set either a cron expression or a time, not both")
+		}
+		if len(expr) > maxCron {
+			return 0, invalid("cron expression longer than %d bytes", maxCron)
 		}
 		spec, err := parseCron(expr)
 		if err != nil {
-			return 0, err
+			return 0, invalid("%v", err)
 		}
 		var ok bool
 		if next, ok = nextAfter(spec, loc, time.Now()); !ok {
-			return 0, fmt.Errorf("cron %q never matches", expr)
+			return 0, invalid("cron %q never matches", expr)
 		}
 	case at != nil:
 		next = at.UTC()
 	default:
-		return 0, errors.New("a schedule needs a cron expression or a time")
+		return 0, invalid("a schedule needs a cron expression or a time")
 	}
 	var id int64
 	err = pgx.BeginFunc(ctx, e.Pool, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `WITH s AS (INSERT INTO arclet_core.session(id) VALUES ($1) ON CONFLICT DO NOTHING RETURNING id)
+			INSERT INTO arclet_core.lease(session_id) SELECT id FROM s`, session); err != nil {
+			return err
+		}
 		return tx.QueryRow(ctx, `INSERT INTO arclet_core.schedule(session_id, name, prompt, cron, tz, next_run_at)
 			VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT (session_id, name) DO NOTHING RETURNING id`,
 			session, name, prompt, expr, tz, next).Scan(&id)
@@ -240,26 +247,36 @@ func (e *Engine) AddSchedule(ctx context.Context, session, name, prompt, expr, t
 }
 
 func (e *Engine) Schedules(ctx context.Context, session string) ([]Schedule, error) {
-	rows, err := e.Pool.Query(ctx, `SELECT id, session_id, name, prompt, cron, tz, next_run_at, enabled
-		FROM arclet_core.schedule WHERE ($1 = '' OR session_id = $1) ORDER BY session_id, id`, session)
+	rows, err := e.Pool.Query(ctx, `SELECT id, session_id, name, prompt, cron, tz, next_run_at, enabled, `+oneShotDoneSQL+`
+		FROM arclet_core.schedule s WHERE ($1 = '' OR session_id = $1) ORDER BY session_id, id`, session)
 	if err != nil {
 		return nil, err
 	}
 	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (Schedule, error) {
 		var s Schedule
-		return s, r.Scan(&s.ID, &s.Session, &s.Name, &s.Prompt, &s.Cron, &s.TZ, &s.NextRun, &s.Enabled)
+		return s, r.Scan(&s.ID, &s.Session, &s.Name, &s.Prompt, &s.Cron, &s.TZ, &s.NextRun, &s.Enabled, &s.Done)
 	})
 }
 
+// oneShotDoneSQL: the one-shot's only occurrence was admitted (request IDs
+// use whole Unix seconds, as scheduleRequestID does).
+const oneShotDoneSQL = `(s.cron = '' AND EXISTS (SELECT 1 FROM arclet_core.submission
+	WHERE session_id = s.session_id AND request_id = 'sched-' || s.id || '-' || floor(extract(epoch FROM s.next_run_at))::bigint))`
+
 // SetSchedule pauses or resumes. Resume does not touch next_run_at, so ticks
-// missed while paused coalesce to one catch-up run.
+// missed while paused coalesce to one catch-up run. A fired one-shot cannot
+// be resumed.
 func (e *Engine) SetSchedule(ctx context.Context, id int64, enabled bool) error {
-	tag, err := e.Pool.Exec(ctx, `UPDATE arclet_core.schedule SET enabled=$2 WHERE id=$1`, id, enabled)
-	if err != nil {
-		return err
-	}
-	if tag.RowsAffected() == 0 {
+	var done bool
+	err := e.Pool.QueryRow(ctx, `UPDATE arclet_core.schedule s SET enabled = $2 AND NOT `+oneShotDoneSQL+`
+		WHERE id = $1 RETURNING $2 AND `+oneShotDoneSQL, id, enabled).Scan(&done)
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
 		return ErrNoSchedule
+	case err != nil:
+		return err
+	case done:
+		return ErrScheduleDone
 	}
 	return nil
 }
@@ -275,19 +292,24 @@ func (e *Engine) DeleteSchedule(ctx context.Context, id int64) error {
 	return nil
 }
 
+const scheduleBatch = 32
+
 // FireDueSchedules claims due schedules (FOR UPDATE SKIP LOCKED, so
 // concurrent gateways never share a row) and, in the claim's transaction,
-// admits each occurrence and advances next_run_at. Returns how many
-// occurrences fired.
+// admits each occurrence and advances next_run_at. Each row runs in its own
+// savepoint: a transient database error (lock timeout, deadlock) leaves only
+// that row due for the next tick, and a permanent one (request ID conflict,
+// bad zone or cron) disables that row, so no row can block the queue.
+// Returns how many occurrences were newly admitted.
 func (e *Engine) FireDueSchedules(ctx context.Context) (int, error) {
 	fired := 0
 	for {
-		var n int
+		var n, claimed int
 		var failures []error
 		err := pgx.BeginFunc(ctx, e.Pool, func(tx pgx.Tx) error {
-			rows, err := tx.Query(ctx, `SELECT id, session_id, prompt, cron, tz, next_run_at
+			rows, err := tx.Query(ctx, `SELECT id, session_id, prompt, cron, tz, next_run_at, clock_timestamp()
 				FROM arclet_core.schedule WHERE enabled AND next_run_at <= clock_timestamp()
-				ORDER BY next_run_at LIMIT 32 FOR UPDATE SKIP LOCKED`)
+				ORDER BY next_run_at LIMIT $1 FOR UPDATE SKIP LOCKED`, scheduleBatch)
 			if err != nil {
 				return err
 			}
@@ -295,24 +317,38 @@ func (e *Engine) FireDueSchedules(ctx context.Context) (int, error) {
 				id              int64
 				session, prompt string
 				expr, tz        string
-				at              time.Time
+				at, now         time.Time
 			}
 			dueRows, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (due, error) {
 				var s due
-				return s, r.Scan(&s.id, &s.session, &s.prompt, &s.expr, &s.tz, &s.at)
+				return s, r.Scan(&s.id, &s.session, &s.prompt, &s.expr, &s.tz, &s.at, &s.now)
 			})
 			if err != nil {
 				return err
 			}
+			claimed = len(dueRows)
 			for _, s := range dueRows {
-				if err := e.fireSchedule(ctx, tx, s.id, s.session, s.prompt, s.expr, s.tz, s.at); err != nil {
-					// A broken zone or cron poisons no one else: the row's
-					// changes roll back with the claim released, the batch
-					// commits, and the failure surfaces to the caller.
-					failures = append(failures, fmt.Errorf("schedule %d: %w", s.id, err))
+				var admitted bool
+				err := pgx.BeginFunc(ctx, tx, func(sp pgx.Tx) error {
+					var err error
+					admitted, err = e.fireSchedule(ctx, sp, s.id, s.session, s.prompt, s.expr, s.tz, s.at, s.now)
+					return err
+				})
+				if err == nil {
+					if admitted {
+						n++
+					}
 					continue
 				}
-				n++
+				if ctx.Err() != nil {
+					return ctx.Err()
+				}
+				failures = append(failures, fmt.Errorf("schedule %d: %w", s.id, err))
+				if permanentScheduleError(err) {
+					if _, err := tx.Exec(ctx, `UPDATE arclet_core.schedule SET enabled=false WHERE id=$1`, s.id); err != nil {
+						return err
+					}
+				}
 			}
 			return nil
 		})
@@ -320,39 +356,79 @@ func (e *Engine) FireDueSchedules(ctx context.Context) (int, error) {
 		if err != nil {
 			return fired, err
 		}
+		// Every successful row moved strictly forward or was disabled; stop
+		// on a short batch or on any failure so a retrying row cannot spin.
 		if len(failures) > 0 {
 			return fired, errors.Join(failures...)
 		}
-		if n == 0 {
+		if claimed < scheduleBatch {
 			return fired, nil
 		}
 	}
 }
 
+// permanentScheduleError: retrying the same row cannot succeed (its
+// occurrence ID is taken by a different payload, its zone or cron no longer
+// loads, or the row violates a data or integrity constraint). Anything else,
+// such as lock or statement timeouts, deadlocks or lost connections, is
+// retried on the next tick.
+func permanentScheduleError(err error) bool {
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) {
+		return strings.HasPrefix(pgErr.Code, "22") || strings.HasPrefix(pgErr.Code, "23")
+	}
+	return errors.Is(err, ErrConflict) || errors.Is(err, ErrInvalidSchedule)
+}
+
 // fireSchedule admits one occurrence and advances the schedule inside the
 // claim's transaction, so claim and admission commit together or not at all.
-func (e *Engine) fireSchedule(ctx context.Context, tx pgx.Tx, id int64, session, prompt, expr, tz string, at time.Time) error {
-	raw := mustJSON(prompt)
-	kind := PromptKind(prompt)
-	if _, err := e.submitTx(ctx, tx, session, scheduleRequestID(id, at), kind, raw, raw); err != nil {
-		return err
+// The next occurrence is computed from the later of the occurrence and the
+// database clock, never the gateway clock, so it is always strictly ahead.
+// An occurrence is skipped (coalesced) while an earlier occurrence of the
+// same schedule is still pending, so a busy session cannot queue without
+// bound. admitted reports a new admission.
+func (e *Engine) fireSchedule(ctx context.Context, tx pgx.Tx, id int64, session, prompt, expr, tz string, at, now time.Time) (admitted bool, err error) {
+	request := scheduleRequestID(id, at)
+	var existed, busy bool
+	if err := tx.QueryRow(ctx, `SELECT
+		EXISTS (SELECT 1 FROM arclet_core.submission WHERE session_id=$1 AND request_id=$2),
+		EXISTS (SELECT 1 FROM arclet_core.submission s JOIN arclet_core.task t ON t.id=s.task_id
+			WHERE s.session_id=$1 AND s.request_id LIKE $3 AND s.request_id<>$2 AND t.state NOT IN ('done','faulted'))`,
+		session, request, fmt.Sprintf("sched-%d-%%", id)).Scan(&existed, &busy); err != nil {
+		return false, err
+	}
+	if existed || !busy {
+		// Same payload split as SubmitTurn: the skill snapshot is stored, the
+		// dedupe hash covers the prompt alone.
+		kind, raw := PromptKind(prompt), mustJSON(prompt)
+		if kind == TurnKind && e.Skill != "" {
+			raw = mustJSON(turnInput{prompt, e.Skill})
+		}
+		if _, err := e.submitTx(ctx, tx, session, request, kind, raw, mustJSON(prompt)); err != nil {
+			return false, err
+		}
+		admitted = !existed
 	}
 	if expr == "" {
 		_, err := tx.Exec(ctx, `UPDATE arclet_core.schedule SET enabled=false WHERE id=$1`, id)
-		return err
+		return admitted, err
 	}
 	loc, err := time.LoadLocation(tz)
 	if err != nil {
-		return fmt.Errorf("unknown timezone %q", tz)
+		return false, fmt.Errorf("%w: unknown timezone %q", ErrInvalidSchedule, tz)
 	}
 	spec, err := parseCron(expr)
 	if err != nil {
-		return err
+		return false, fmt.Errorf("%w: %v", ErrInvalidSchedule, err)
 	}
-	next, ok := nextAfter(spec, loc, time.Now())
+	base := at
+	if now.After(base) {
+		base = now
+	}
+	next, ok := nextAfter(spec, loc, base)
 	if !ok {
-		return fmt.Errorf("cron %q stopped matching", expr)
+		return false, fmt.Errorf("%w: cron %q stopped matching", ErrInvalidSchedule, expr)
 	}
 	_, err = tx.Exec(ctx, `UPDATE arclet_core.schedule SET next_run_at=$2 WHERE id=$1`, id, next)
-	return err
+	return admitted, err
 }

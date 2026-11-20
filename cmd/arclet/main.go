@@ -296,6 +296,10 @@ func databaseCommand(ctx context.Context, cmd, name string, in io.Reader) error 
 	if err := pool.QueryRow(ctx, `SELECT to_regclass('arclet_core.task') IS NOT NULL`).Scan(&exists); err != nil || !exists {
 		return errors.New("Arclet schema unavailable; initialize the database first")
 	}
+	// ponytail: one probe per schema block until versioned migrations (A7).
+	if err := pool.QueryRow(ctx, `SELECT to_regclass('arclet_core.schedule') IS NOT NULL`).Scan(&exists); err != nil || !exists {
+		return errors.New("Arclet schema predates schedules; apply the `-- lane: sched` block of internal/engine/schema.sql (docs/plans/schedules.md)")
+	}
 	if cmd == "secrets" {
 		if f, ok := in.(*os.File); ok {
 			info, err := f.Stat()
@@ -379,6 +383,7 @@ func serve(ctx context.Context, e *engine.Engine) error {
 			return err
 		}
 	}
+	e.Skill = skill
 	lock, err := os.OpenFile(filepath.Join(filepath.Dir(path), "gateway.lock"), os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, 0600)
 	if err != nil {
 		return err
@@ -413,6 +418,10 @@ func serve(ctx context.Context, e *engine.Engine) error {
 		id := r.PathValue("session")
 		if !validID(id) || dec.Decode(&t) != nil || dec.Decode(new(any)) != io.EOF || !validID(t.Request) ||
 			strings.TrimSpace(t.Prompt) == "" || len(t.Prompt) > engine.MaxPromptBytes || strings.ContainsRune(t.Prompt, 0) {
+			http.Error(w, "invalid turn", http.StatusBadRequest)
+			return
+		}
+		if strings.HasPrefix(t.Request, "sched-") { // reserved for schedule occurrences
 			http.Error(w, "invalid turn", http.StatusBadRequest)
 			return
 		}

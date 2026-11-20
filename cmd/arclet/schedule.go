@@ -62,14 +62,17 @@ func runSchedule(ctx context.Context, args []string, out io.Writer) error {
 		}
 		for _, s := range list {
 			state, when := "enabled", "@"+s.NextRun.Format(time.RFC3339)
-			if !s.Enabled {
+			switch {
+			case s.Done:
+				state = "done"
+			case !s.Enabled:
 				state = "paused"
 			}
 			if s.Cron != "" {
 				when = s.Cron
 			}
 			fmt.Fprintf(out, "%d\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", s.ID, s.Session, s.Name, state, when, s.TZ,
-				s.NextRun.In(scheduleZone(s.TZ)).Format("2006-01-02 15:04"), s.Prompt)
+				s.NextRun.In(scheduleZone(s.TZ)).Format("2006-01-02 15:04"), display(s.Prompt))
 		}
 		return nil
 	case "pause", "resume", "rm":
@@ -100,7 +103,7 @@ func scheduleAdd(ctx context.Context, client *http.Client, args []string, out io
 	name := fs.String("name", "", "name, unique per session")
 	expr := fs.String("cron", "", "5-field cron in the schedule's timezone")
 	at := fs.String("at", "", "one-shot time, RFC3339")
-	tz := fs.String("tz", "", "IANA timezone (default: the local zone, UTC if unnamed)")
+	tz := fs.String("tz", "", "IANA timezone, e.g. Asia/Jakarta (default UTC)")
 	if fs.Parse(args) != nil || fs.NArg() == 0 {
 		return scheduleUsage()
 	}
@@ -113,13 +116,6 @@ func scheduleAdd(ctx context.Context, client *http.Client, args []string, out io
 		return errors.New("set -cron or -at")
 	case *expr != "" && *at != "":
 		return errors.New("set either -cron or -at, not both")
-	}
-	if *tz == "" {
-		if zone, _ := time.Now().Zone(); zone != "" && zone != "Local" {
-			*tz = zone
-		} else {
-			*tz = "UTC"
-		}
 	}
 	var added struct {
 		ID int64 `json:"id"`
@@ -188,16 +184,14 @@ func addScheduleRoutes(mux *http.ServeMux, e *engine.Engine) {
 			}
 			at = &t
 		}
-		if err := e.CreateSession(r.Context(), p.Session); err != nil {
-			http.Error(w, "cannot create session", http.StatusServiceUnavailable)
-			return
-		}
 		id, err := e.AddSchedule(r.Context(), p.Session, p.Name, p.Prompt, p.Cron, p.TZ, at)
 		switch {
 		case errors.Is(err, engine.ErrDuplicateSchedule):
 			http.Error(w, "schedule name already exists", http.StatusConflict)
+		case errors.Is(err, engine.ErrInvalidSchedule):
+			http.Error(w, "invalid schedule", http.StatusBadRequest)
 		case err != nil:
-			http.Error(w, "cannot add schedule", http.StatusBadRequest)
+			http.Error(w, "cannot add schedule", http.StatusServiceUnavailable)
 		default:
 			w.Header().Set("Content-Type", "application/json")
 			_ = json.NewEncoder(w).Encode(map[string]int64{"id": id})
@@ -242,6 +236,8 @@ func addScheduleRoutes(mux *http.ServeMux, e *engine.Engine) {
 			switch {
 			case errors.Is(err, engine.ErrNoSchedule):
 				http.NotFound(w, r)
+			case errors.Is(err, engine.ErrScheduleDone):
+				http.Error(w, "one-shot schedule already fired", http.StatusConflict)
 			case err != nil:
 				http.Error(w, "cannot update schedule", http.StatusServiceUnavailable)
 			default:
