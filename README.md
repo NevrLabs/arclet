@@ -6,7 +6,7 @@ Arclet is a Go agent runtime with PostgreSQL-backed sessions. The local preview 
 
 ## Run the local chat preview
 
-1. Use Go 1.26+ on macOS or Linux. Create a dedicated, empty PostgreSQL 18 database. Supply `ARCLET_DSN` through your local secret manager or service environment; never commit it. Non-loopback PostgreSQL TCP requires `sslmode=verify-full` or `sslmode=verify-ca`. The database role needs schema creation rights for initialization. Do not use a production database or a PostgreSQL superuser.
+1. Use Go 1.26.11+ on macOS or Linux (earlier 1.26 releases have reachable standard-library advisories; `go.mod` requests go1.26.11). Create a dedicated, empty PostgreSQL 18 database. Supply `ARCLET_DSN` through your local secret manager or service environment; never commit it. Non-loopback PostgreSQL TCP requires `sslmode=verify-full` or `sslmode=verify-ca`. The database role needs schema creation rights for initialization. Do not use a production database or a PostgreSQL superuser.
 2. Set `ARCLET_ENDPOINT` to the full chat-completions URL and `ARCLET_MODEL` to the provider's model ID. Use HTTPS except for a trusted loopback server. The gateway sends prompts and selected history to that endpoint.
 
    ```sh

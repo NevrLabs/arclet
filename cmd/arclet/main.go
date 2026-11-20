@@ -278,6 +278,9 @@ func databaseCommand(ctx context.Context, cmd, name string, in io.Reader) error 
 	}
 	lim := engine.DefaultLimits
 	pool, err := engine.Connect(ctx, dsn, lim)
+	if errors.Is(err, engine.ErrInsecureTransport) {
+		return err
+	}
 	if err != nil {
 		return errors.New("invalid database configuration")
 	}

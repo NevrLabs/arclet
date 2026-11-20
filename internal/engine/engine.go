@@ -51,6 +51,8 @@ var (
 	ErrLeaseHeld = errors.New("lease held by another runtime")
 	ErrConflict  = errors.New("request_id reused with a different payload")
 	ErrNoSession = errors.New("no such session")
+	// ErrInsecureTransport carries no DSN text, so callers may show it.
+	ErrInsecureTransport = errors.New("non-loopback PostgreSQL TCP requires sslmode=verify-full or verify-ca")
 )
 
 // Connect requires verified TLS for remote TCP and uses a catalog-only search
@@ -61,13 +63,12 @@ func Connect(ctx context.Context, dsn string, lim Limits) (*pgxpool.Pool, error)
 		return nil, err
 	}
 	c := cfg.ConnConfig
-	tlsRequired := errors.New("non-loopback PostgreSQL TCP requires sslmode=verify-full or verify-ca")
 	if !safePostgresTransport(c.Host, c.Port, c.TLSConfig) {
-		return nil, tlsRequired
+		return nil, ErrInsecureTransport
 	}
 	for _, fallback := range c.Fallbacks {
 		if !safePostgresTransport(fallback.Host, fallback.Port, fallback.TLSConfig) {
-			return nil, tlsRequired
+			return nil, ErrInsecureTransport
 		}
 	}
 	c.RuntimeParams["search_path"] = "pg_catalog"

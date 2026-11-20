@@ -48,6 +48,9 @@ func importHermes(ctx context.Context, args []string, out io.Writer) error {
 		return errors.New("set ARCLET_DSN to a dedicated PostgreSQL database")
 	}
 	pool, err := engine.Connect(ctx, dsn, engine.DefaultLimits)
+	if errors.Is(err, engine.ErrInsecureTransport) {
+		return err
+	}
 	if err != nil {
 		return errors.New("invalid database configuration")
 	}

@@ -4,7 +4,7 @@ These templates supervise the trusted-local preview gateway directly. They do
 not install PostgreSQL or a model, and they are not the release keeper described
 in [ADR 0001](adr/0001-arclet-core.md).
 
-Build from the checkout with Go 1.26 (`go build -o arclet ./cmd/arclet`). Install
+Build from the checkout with Go 1.26.11 or later (`go build -o arclet ./cmd/arclet`). Install
 as your normal user with `mkdir -p "$HOME/.local/bin"` and
 `install -m 0755 arclet "$HOME/.local/bin/arclet"`. Provision a dedicated,
 empty PostgreSQL 18 database and an OpenAI-compatible loopback model endpoint.

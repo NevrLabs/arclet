@@ -74,11 +74,12 @@ func (l *Lease) runMemory(ctx context.Context, t *task) error {
 // ReadySessions finds work the gateway can claim, including interrupted work
 // whose old lease is no longer valid. Acquire still decides ownership.
 func (e *Engine) ReadySessions(ctx context.Context) ([]string, error) {
-	rows, err := e.Pool.Query(ctx, `SELECT DISTINCT t.session_id FROM arclet_core.task t
+	// Oldest waiting work first, so a bounded batch cannot starve a session.
+	rows, err := e.Pool.Query(ctx, `SELECT t.session_id FROM arclet_core.task t
 		JOIN arclet_core.lease l ON l.session_id=t.session_id
 		WHERE (l.runtime_id IS NULL OR l.expires_at < clock_timestamp())
 		AND (t.state IN ('ready','running') OR (t.state='sleeping' AND t.wake_at <= clock_timestamp()))
-		ORDER BY t.session_id LIMIT 256`)
+		GROUP BY t.session_id ORDER BY min(t.id) LIMIT 256`)
 	if err != nil {
 		return nil, err
 	}

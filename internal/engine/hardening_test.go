@@ -60,16 +60,18 @@ func TestConnectPinsSearchPath(t *testing.T) {
 func TestReadySessionsBound(t *testing.T) {
 	ctx := context.Background()
 	e := newEngine(t, newDB(t), "a", fastLimits())
+	// Sessions created in descending name order: the oldest work belongs to
+	// the alphabetically last session, which an alphabetical cap would starve.
 	_, err := e.Pool.Exec(ctx, `WITH sessions AS (
-		INSERT INTO arclet_core.session(id) SELECT 's-' || i FROM generate_series(100, 399) AS n(i) RETURNING id
+		INSERT INTO arclet_core.session(id) SELECT 's-' || i FROM generate_series(399, 100, -1) AS n(i) RETURNING id
 	), leases AS (INSERT INTO arclet_core.lease(session_id) SELECT id FROM sessions)
-	INSERT INTO arclet_core.task(session_id, kind) SELECT id, 'turn' FROM sessions`)
+	INSERT INTO arclet_core.task(session_id, kind) SELECT 's-' || i, 'turn' FROM generate_series(399, 100, -1) AS n(i)`)
 	must(t, err)
 	ids, err := e.ReadySessions(ctx)
 	must(t, err)
 	wantEq(t, "ready batch size", len(ids), 256)
-	wantEq(t, "first ready session", ids[0], "s-100")
-	wantEq(t, "last ready session in batch", ids[len(ids)-1], "s-355")
+	wantEq(t, "oldest ready work first", ids[0], "s-399")
+	wantEq(t, "last ready session in batch", ids[len(ids)-1], "s-144")
 }
 
 func TestTaskHistoryIndex(t *testing.T) {
@@ -83,11 +85,11 @@ func TestSubmissionRequestIDConstraint(t *testing.T) {
 	ctx := context.Background()
 	e := newEngine(t, newDB(t), "a", fastLimits())
 	must(t, e.CreateSession(ctx, "s"))
-	for _, id := range []string{"abc_123-XYZ", "sched-42--123", "hermes:42", strings.Repeat("a", 80)} {
+	for _, id := range []string{"abc_123-XYZ", "sched-42--123", strings.Repeat("a", 64)} {
 		_, err := e.Submit(ctx, "s", id, "test", nil)
 		must(t, err)
 	}
-	for _, id := range []string{"two words", "with/slash", strings.Repeat("a", 81)} {
+	for _, id := range []string{"two words", "with/slash", "hermes:42", strings.Repeat("a", 65)} {
 		_, err := e.Submit(ctx, "s", id, "test", nil)
 		var pgErr *pgconn.PgError
 		if !errors.As(err, &pgErr) || pgErr.Code != "23514" {
