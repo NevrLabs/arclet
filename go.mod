@@ -9,6 +9,7 @@ require (
 	github.com/coder/acp-go-sdk v0.20.0
 	github.com/jackc/pgx/v5 v5.11.0
 	golang.org/x/crypto v0.59.0
+	modernc.org/sqlite v1.56.0
 )
 
 require (
@@ -44,5 +45,4 @@ require (
 	golang.org/x/sync v0.25.0 // indirect
 	golang.org/x/sys v0.50.0 // indirect
 	golang.org/x/text v0.44.0 // indirect
-	modernc.org/sqlite v1.56.0
 )

@@ -27,6 +27,19 @@ func TestTUIRecentHistory(t *testing.T) {
 	}
 }
 
+func TestTUIArchiveRows(t *testing.T) {
+	m := &tuiModel{session: "imported", history: []turn{
+		{Request: "hermes:3", State: "done", Text: "Hermes user: hello"},
+		{Request: "native-1", Prompt: "next", State: "done", Text: "reply"},
+	}}
+	m.Update(tea.WindowSizeMsg{Width: 60, Height: 10})
+	view := m.View()
+	if !strings.Contains(view, "[hermes:3] Hermes user: hello") || strings.Contains(view, "Arclet: Hermes") ||
+		strings.Count(view, "You:") != 1 || !strings.Contains(view, "You: next") {
+		t.Fatalf("archive row rendered as an Arclet turn: %q", view)
+	}
+}
+
 type tuiRoundTripper func(*http.Request) (*http.Response, error)
 
 func (f tuiRoundTripper) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }

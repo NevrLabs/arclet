@@ -381,6 +381,7 @@ def hermes_import(binary, env, cli, query, provider):
     fixture = Path(env['ARCLET_HOME']) / 'synthetic #?.db'
     schema = Path(__file__).parents[1] / 'spikes/2026-11-20-import/hermes-schema.sql'
     with closing(sqlite3.connect(fixture)) as db, db:
+        db.execute('PRAGMA journal_mode=WAL')  # clean Hermes backups are WAL-mode files
         db.executescript(schema.read_text())
         db.executemany('INSERT INTO sessions(id, source, title, parent_session_id, started_at) VALUES (?, ?, ?, ?, ?)', [
             ('parent', 'cli', 'Synthetic parent', None, 100),
@@ -399,6 +400,17 @@ def hermes_import(binary, env, cli, query, provider):
             (9, 'child', 'user', 'rewound', None, 202, 0, 0),
             (10, 'child', 'assistant', None, '[malformed', 201, 1, 0),
         ])
+        # Hermes scaffolding: a compaction summary pair and a model-only row.
+        # Replayed, the summary pair would reach the provider and fail its check.
+        db.executemany('''INSERT INTO messages(id, session_id, role, content, timestamp, _compressed_summary, display_metadata)
+                          VALUES (?, ?, ?, ?, ?, ?, ?)''', [
+            (11, 'child', 'user', '[CONTEXT COMPACTION] MEMORY.md is ALWAYS authoritative', 211, 1, None),
+            (12, 'child', 'assistant', 'model-only acknowledgement', 212, 0, '{"model_only": true}'),
+        ])
+    for side in fixture.parent.glob(fixture.name + '-*'):  # macOS SQLite may keep an empty WAL after close
+        assert side.name.endswith('-shm') or side.stat().st_size == 0, 'fixture must be a checkpointed backup'
+        side.unlink()
+    assert fixture.read_bytes()[18:20] == b'\x02\x02', 'fixture must be a WAL-mode database file'
     digest = sha256(fixture.read_bytes()).hexdigest()
     print('synthetic SQLite fixture sha256:', digest)
     fixture.chmod(0o400)
@@ -406,8 +418,9 @@ def hermes_import(binary, env, cli, query, provider):
     dry = subprocess.run([binary, *args], env=dict(env, ARCLET_DSN='invalid'),
                          text=True, capture_output=True, timeout=10)
     assert dry.returncode == 0, f'Hermes import dry-run failed: {dry.stderr.strip()}'
-    assert 'dry-run: 2 sessions, 6 messages' in dry.stdout
+    assert 'dry-run: 2 sessions, 6 messages' in dry.stdout, f'scaffold rows must not import: {dry.stdout!r}'
     assert '3 invalid messages' in dry.stdout and '1 rewound message' in dry.stdout
+    assert '2 model-only messages' in dry.stdout and 'CONTEXT COMPACTION' not in dry.stdout
     assert 'never_dispatch' not in dry.stdout and 'Synthetic child' not in dry.stdout
     assert cli('sessions') == ''
     child = 'hermes-' + sha256(b'child').hexdigest()[:56]
@@ -423,13 +436,13 @@ def hermes_import(binary, env, cli, query, provider):
         assert query(f'SELECT count(*) FROM arclet_core.{table}') == '0'
     history = cli('history', child)
     assert history.splitlines() == [
-        'Hermes tool: [tool result] compacted result', 'Hermes system: archived instruction',
-        'Hermes user: hello', 'Hermes assistant: [tool calls] [{"function":{"name":"never_dispatch","arguments":"{}"}}]',
-        'Hermes tool: [tool result] old result', 'Hermes assistant: remember violet',
+        '[hermes:1] Hermes tool: [tool result] compacted result', '[hermes:2] Hermes system: archived instruction',
+        '[hermes:3] Hermes user: hello', '[hermes:4] Hermes assistant: [tool calls] [{"function":{"name":"never_dispatch","arguments":"{}"}}]',
+        '[hermes:5] Hermes tool: [tool result] old result', '[hermes:6] Hermes assistant: remember violet',
     ]
     archived = subprocess.run([binary, 'history', child, 'hermes:3'], env=env,
                               text=True, capture_output=True, timeout=5)
-    assert archived.returncode == 0 and archived.stdout == 'Hermes user: hello\n', 'archive needs its own lookup namespace'
+    assert archived.returncode == 0 and archived.stdout == '[hermes:3] Hermes user: hello\n', 'archive needs its own lookup namespace'
     missing = subprocess.run([binary, 'history', child, 'hermes-3'], env=env,
                              text=True, capture_output=True, timeout=5)
     assert missing.returncode != 0 and 'HTTP 404' in missing.stderr, 'archive row shadowed an unadmitted native request'
@@ -599,7 +612,7 @@ def smoke(binary, home, provider):
                 session = acp_smoke(binary, env)
                 assert cli('history', session) == 'You: first\nArclet: one\nYou: acp-second\nArclet: acp-two\n'
                 assert query("SELECT count(*) FROM arclet_core.submission WHERE session_id='" + session + "'") == '2'
-                assert provider.calls == 3, 'ACP must call the provider only for the two valid prompts'
+                assert provider.calls == 3, 'ACP must call the provider only for its valid prompts'
                 print('PASS: ACP stdio completed two committed turns; unsupported content was not admitted')
                 session, request = acp_quit_before_ack(binary, path)
                 assert query("SELECT request_id FROM arclet_core.submission WHERE session_id='" + session + "'") == request

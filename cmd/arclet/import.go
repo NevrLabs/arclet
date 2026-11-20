@@ -36,8 +36,8 @@ func importHermes(ctx context.Context, args []string, out io.Writer) error {
 	if *apply {
 		mode = "snapshot"
 	}
-	if _, err := fmt.Fprintf(out, "%s: %d sessions, %d messages (%d titles, %d parent links, %d inert tool rows)\nskipped: %d invalid sessions, %d invalid messages, %d rewound messages\n",
-		mode, s.Sessions, s.Messages, s.Titles, s.Parents, s.Tools, s.SkippedSessions, s.SkippedMessages, s.Rewound); err != nil {
+	if _, err := fmt.Fprintf(out, "%s: %d sessions, %d messages (%d titles, %d parent links, %d inert tool rows)\nskipped: %d invalid sessions, %d invalid messages, %d rewound messages, %d model-only messages\n",
+		mode, s.Sessions, s.Messages, s.Titles, s.Parents, s.Tools, s.SkippedSessions, s.SkippedMessages, s.Rewound, s.ModelOnly); err != nil {
 		return err
 	}
 	if !*apply {
@@ -105,12 +105,19 @@ func historyRows(ctx context.Context, e *engine.Engine, session, request string)
 	) AS turns ORDER BY native DESC, id DESC LIMIT 16`, session, engine.TurnKind, engine.MemoryKind)
 }
 
-func showHermes(out io.Writer, t turn) bool {
-	// Admitted prompts cannot be empty. Archive rows are complete and carry
-	// their own role label, never a synthetic user prompt.
+// hermesLine renders an archive row. Admitted prompts cannot be empty;
+// archive rows carry their own role label, never a synthetic user prompt.
+func hermesLine(t turn) (string, bool) {
 	if t.Prompt != "" || t.State != "done" || hermesMessageID(t.Request) <= 0 {
-		return false
+		return "", false
 	}
-	fmt.Fprintln(out, display(t.Text))
-	return true
+	return "[" + t.Request + "] " + display(t.Text), true
+}
+
+func showHermes(out io.Writer, t turn) bool {
+	line, ok := hermesLine(t)
+	if ok {
+		fmt.Fprintln(out, line)
+	}
+	return ok
 }

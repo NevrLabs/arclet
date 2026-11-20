@@ -99,7 +99,7 @@ func run(ctx context.Context, args []string, in io.Reader, out io.Writer) error 
 		return errors.New("session must be 1–64 letters, digits, underscores or dashes")
 	}
 	if len(args) == 3 && !validHistoryRequest(args[2]) {
-		return errors.New("request must be 1–64 letters, digits, underscores or dashes")
+		return errors.New("request must be 1–64 letters, digits, underscores or dashes, or hermes:<message-id>")
 	}
 	client, err := gatewayClient()
 	if err != nil {
@@ -328,6 +328,9 @@ func databaseCommand(ctx context.Context, cmd, name string, in io.Reader) error 
 	// ponytail: one probe per schema block until versioned migrations (A7).
 	if err := pool.QueryRow(ctx, `SELECT to_regclass('arclet_core.schedule') IS NOT NULL`).Scan(&exists); err != nil || !exists {
 		return errors.New("Arclet schema predates schedules; apply the `-- lane: sched` block of internal/engine/schema.sql (docs/plans/schedules.md)")
+	}
+	if err := pool.QueryRow(ctx, `SELECT to_regclass('arclet_core.hermes_message') IS NOT NULL`).Scan(&exists); err != nil || !exists {
+		return errors.New("Arclet schema predates the Hermes archive; apply the `-- lane: import` block of internal/engine/schema.sql (docs/plans/hermes-import.md)")
 	}
 	if cmd == "secrets" {
 		if f, ok := in.(*os.File); ok {

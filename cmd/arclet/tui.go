@@ -242,8 +242,13 @@ func (m *tuiModel) View() string {
 			reply = "Pending (" + t.State + ")"
 		}
 		start := len(history)
-		history = append(history, "You: "+tuiOneLine(t.Prompt))
-		rest := "Arclet: " + strings.ReplaceAll(display(reply), "	", " ")
+		rest, archived := hermesLine(t)
+		if archived {
+			rest = strings.ReplaceAll(rest, "	", " ")
+		} else {
+			history = append(history, "You: "+tuiOneLine(t.Prompt))
+			rest = "Arclet: " + strings.ReplaceAll(display(reply), "	", " ")
+		}
 		for rest != "" && len(history) < height-3 {
 			line, next, _ := strings.Cut(rest, "\n")
 			if len(line) > width {
