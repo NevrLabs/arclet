@@ -648,10 +648,12 @@ func (l *Lease) pick(ctx context.Context) (*task, error) {
 		var x task
 		var state string
 		var sigval []byte
+		// A child sorts with its parent, so a turn's tool runs before any later turn.
+		// ponytail: one level of nesting; order by root id if children spawn children.
 		err := tx.QueryRow(ctx, `SELECT id, parent_id, kind, phase, crash_count, input, checkpoint, signal_value, wait_result, state
 			FROM arclet_core.task WHERE session_id=$1
 			AND (state='ready' OR (state='sleeping' AND wake_at <= clock_timestamp()))
-			ORDER BY id LIMIT 1 FOR UPDATE`, l.Session).Scan(
+			ORDER BY coalesce(parent_id, id), id LIMIT 1 FOR UPDATE`, l.Session).Scan(
 			&x.id, &x.parent, &x.kind, &x.phase, &x.crash, &x.input, &x.cp, &sigval, &x.waitResult, &state)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil

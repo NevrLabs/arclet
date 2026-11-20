@@ -26,6 +26,7 @@ import (
 	"github.com/NevrLabs/arclet/internal/engine"
 	"github.com/NevrLabs/arclet/internal/openai"
 	"github.com/NevrLabs/arclet/internal/secrets"
+	"github.com/NevrLabs/arclet/internal/tools"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -389,7 +390,13 @@ func databaseCommand(ctx context.Context, cmd, name string, in io.Reader) error 
 	} else if needsCredential {
 		return errors.New("set ARCLET_PROVIDER_SECRET for a remote endpoint")
 	}
-	return serve(ctx, &engine.Engine{Pool: pool, Runtime: newID(), Lim: lim, Model: model})
+	e := &engine.Engine{Pool: pool, Runtime: newID(), Lim: lim, Model: model}
+	if ws := os.Getenv("ARCLET_WORKSPACE"); ws != "" { // unset: no tools offered
+		if e.Tools, err = tools.ReadOnly(ws, home); err != nil {
+			return err
+		}
+	}
+	return serve(ctx, e)
 }
 
 func privateSecretInput(info os.FileInfo) bool {

@@ -35,8 +35,62 @@ var httpClient = func() *http.Client {
 }()
 
 type message struct {
-	Role    string  `json:"role"`
-	Content *string `json:"content"`
+	Role       string     `json:"role"`
+	Content    *string    `json:"content"`
+	ToolCalls  []ToolCall `json:"tool_calls,omitempty"`
+	ToolCallID string     `json:"tool_call_id,omitempty"`
+}
+
+// ToolCall is one function call requested by the model, in wire form.
+type ToolCall struct {
+	ID       string `json:"id"`
+	Type     string `json:"type"`
+	Function struct {
+		Name      string `json:"name"`
+		Arguments string `json:"arguments"`
+	} `json:"function"`
+}
+
+type tool struct {
+	Type     string `json:"type"`
+	Function struct {
+		Name        string          `json:"name"`
+		Description string          `json:"description,omitempty"`
+		Parameters  json.RawMessage `json:"parameters,omitempty"`
+	} `json:"function"`
+}
+
+const (
+	maxToolCalls  = 4        // per model step
+	maxArgBytes   = 16 << 10 // per call
+	maxIDBytes    = 256
+	maxNameBytes  = 64
+	maxToolsInput = 32
+)
+
+func validCall(c ToolCall) bool {
+	return c.Type == "function" && c.ID != "" && len(c.ID) <= maxIDBytes &&
+		c.Function.Name != "" && len(c.Function.Name) <= maxNameBytes && json.Valid([]byte(c.Function.Arguments))
+}
+
+func validMessage(m message) bool {
+	if m.Content == nil {
+		return false
+	}
+	switch m.Role {
+	case "system", "user":
+		return m.ToolCalls == nil && m.ToolCallID == ""
+	case "assistant":
+		for _, c := range m.ToolCalls {
+			if !validCall(c) {
+				return false
+			}
+		}
+		return len(m.ToolCalls) <= maxToolCalls && m.ToolCallID == ""
+	case "tool":
+		return m.ToolCalls == nil && m.ToolCallID != "" && len(m.ToolCallID) <= maxIDBytes
+	}
+	return false
 }
 
 func endpoint(raw string) (*url.URL, error) {
@@ -65,24 +119,31 @@ func (c Client) Open(ctx context.Context, input json.RawMessage) (io.ReadCloser,
 	}
 	var in struct {
 		Messages []message `json:"messages"`
+		Tools    []tool    `json:"tools"`
 	}
 	dec := json.NewDecoder(bytes.NewReader(input))
 	dec.DisallowUnknownFields()
 	badInput := errors.New("openai: invalid text messages input")
-	if !json.Valid(input) || dec.Decode(&in) != nil || len(in.Messages) == 0 {
+	if !json.Valid(input) || dec.Decode(&in) != nil || len(in.Messages) == 0 || len(in.Tools) > maxToolsInput {
 		return nil, badInput
 	}
 	for _, m := range in.Messages {
-		if m.Content == nil || (m.Role != "system" && m.Role != "user" && m.Role != "assistant") {
+		if !validMessage(m) {
 			return nil, badInput
 		}
 	}
-	// The request contains only JSON strings, booleans and a slice of messages.
+	for _, t := range in.Tools {
+		if t.Type != "function" || t.Function.Name == "" || len(t.Function.Name) > maxNameBytes {
+			return nil, badInput
+		}
+	}
+	// The request contains only JSON strings, booleans, messages and validated tool declarations.
 	payload, _ := json.Marshal(struct {
 		Model    string    `json:"model"`
 		Stream   bool      `json:"stream"`
 		Messages []message `json:"messages"`
-	}{c.Model, true, in.Messages})
+		Tools    []tool    `json:"tools,omitempty"`
+	}{c.Model, true, in.Messages, in.Tools})
 
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, u.String(), bytes.NewReader(payload))
@@ -139,6 +200,18 @@ type stream struct {
 	pending   string
 	remaining int
 	terminal  error
+	calls     []ToolCall
+	toolsDone bool // finish_reason was tool_calls
+}
+
+// ToolCalls returns the completed tool calls as a JSON array of wire
+// objects, or nil. Valid only after Read returned io.EOF.
+func (s *stream) ToolCalls() json.RawMessage {
+	if s.terminal != io.EOF || len(s.calls) == 0 {
+		return nil
+	}
+	b, _ := json.Marshal(s.calls)
+	return b
 }
 
 func (s *stream) Close() error {
@@ -214,7 +287,7 @@ func (s *stream) next() (string, error) {
 				return "", errors.New("openai: provider error")
 			}
 			if len(data) != 0 {
-				return decodeEvent(data[:len(data)-1])
+				return s.decodeEvent(data[:len(data)-1])
 			}
 			size, event = 0, ""
 			continue
@@ -232,9 +305,23 @@ func (s *stream) next() (string, error) {
 	}
 }
 
-func decodeEvent(data []byte) (string, error) {
+var errBadCall = errors.New("openai: invalid tool call")
+
+// callDelta is one streamed fragment of a tool call; fragments with the same
+// index are concatenated.
+type callDelta struct {
+	Index    *int   `json:"index"`
+	ID       string `json:"id"`
+	Type     string `json:"type"`
+	Function struct {
+		Name      string `json:"name"`
+		Arguments string `json:"arguments"`
+	} `json:"function"`
+}
+
+func (s *stream) decodeEvent(data []byte) (string, error) {
 	if bytes.Equal(bytes.TrimSpace(data), []byte("[DONE]")) {
-		return "", io.EOF
+		return "", s.finishCalls()
 	}
 	var chunk struct {
 		Error   json.RawMessage `json:"error"`
@@ -242,9 +329,9 @@ func decodeEvent(data []byte) (string, error) {
 			Index        int    `json:"index"`
 			FinishReason string `json:"finish_reason"`
 			Delta        struct {
-				Content      string            `json:"content"`
-				ToolCalls    []json.RawMessage `json:"tool_calls"`
-				FunctionCall json.RawMessage   `json:"function_call"`
+				Content      string          `json:"content"`
+				ToolCalls    []callDelta     `json:"tool_calls"`
+				FunctionCall json.RawMessage `json:"function_call"`
 			} `json:"delta"`
 		} `json:"choices"`
 	}
@@ -268,17 +355,70 @@ func decodeEvent(data []byte) (string, error) {
 	if len(chunk.Choices) != 1 || choice.Index != 0 {
 		return "", errors.New("openai: expected a single completion")
 	}
-	if len(choice.Delta.ToolCalls) > 0 || nonNull(choice.Delta.FunctionCall) ||
-		choice.FinishReason == "tool_calls" || choice.FinishReason == "function_call" {
-		return "", errors.New("openai: tool calls are unsupported")
+	if nonNull(choice.Delta.FunctionCall) || choice.FinishReason == "function_call" {
+		return "", errors.New("openai: legacy function calls are unsupported")
 	}
-	if choice.FinishReason != "" && choice.FinishReason != "stop" {
+	for _, d := range choice.Delta.ToolCalls {
+		if d.Index == nil || *d.Index < 0 || *d.Index > len(s.calls) {
+			return "", errBadCall
+		}
+		if *d.Index == maxToolCalls {
+			return "", errors.New("openai: too many tool calls")
+		}
+		if *d.Index == len(s.calls) {
+			s.calls = append(s.calls, ToolCall{})
+		}
+		c := &s.calls[*d.Index]
+		if !merge(&c.ID, d.ID) || !merge(&c.Type, d.Type) || !merge(&c.Function.Name, d.Function.Name) {
+			return "", errBadCall
+		}
+		if c.Function.Arguments += d.Function.Arguments; len(c.Function.Arguments) > maxArgBytes {
+			return "", errors.New("openai: tool call arguments too large")
+		}
+	}
+	switch choice.FinishReason {
+	case "", "stop":
+	case "tool_calls":
+		s.toolsDone = true
+	default:
 		return "", errors.New("openai: completion did not finish normally")
 	}
 	if strings.ContainsRune(choice.Delta.Content, 0) {
 		return "", errors.New("openai: invalid stream event")
 	}
 	return choice.Delta.Content, nil
+}
+
+// merge sets an identity field once; a later fragment must repeat it exactly.
+func merge(dst *string, v string) bool {
+	if v == "" || *dst == v {
+		return true
+	}
+	if *dst != "" {
+		return false
+	}
+	*dst = v
+	return true
+}
+
+// finishCalls validates the accumulated tool calls at [DONE].
+func (s *stream) finishCalls() error {
+	if s.toolsDone && len(s.calls) == 0 {
+		return errBadCall
+	}
+	for i := range s.calls {
+		c := &s.calls[i]
+		if c.Type == "" {
+			c.Type = "function"
+		}
+		if c.Function.Arguments == "" {
+			c.Function.Arguments = "{}"
+		}
+		if !validCall(*c) {
+			return errBadCall
+		}
+	}
+	return io.EOF
 }
 
 func nonNull(raw json.RawMessage) bool {

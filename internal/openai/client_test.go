@@ -90,9 +90,20 @@ func TestStreamFailures(t *testing.T) {
 		{"malformed", "data: private-response\n\n" + done, "invalid stream event", false},
 		{"null choice", "data: {\"choices\":[null]}\n\n" + done, "invalid stream event", false},
 		{"NUL text", "data: {\"choices\":[{\"delta\":{\"content\":\"\\u0000\"}}]}\n\n" + done, "invalid stream event", false},
-		{"tool delta", "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"function\":{\"name\":\"private-response\"}}]}}]}\n\n" + done, "tool calls", false},
-		{"legacy delta", "data: {\"choices\":[{\"delta\":{\"function_call\":{}}}]}\n\n" + done, "tool calls", false},
-		{"tool finish", "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"tool_calls\"}]}\n\n" + done, "tool calls", false},
+		{"tool delta without index", "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"function\":{\"name\":\"private-response\"}}]}}]}\n\n" + done, "invalid tool call", false},
+		{"tool index gap", call(1, `"id":"a","function":{"name":"f","arguments":"{}"}`) + done, "invalid tool call", false},
+		{"tool id changed", call(0, `"id":"a","function":{"name":"f"}`) + call(0, `"id":"private-response"`) + done, "invalid tool call", false},
+		{"tool name changed", call(0, `"id":"a","function":{"name":"f"}`) + call(0, `"function":{"name":"private-response"}`) + done, "invalid tool call", false},
+		{"tool without id", call(0, `"function":{"name":"f","arguments":"{}"}`) + done, "invalid tool call", false},
+		{"tool without name", call(0, `"id":"a","function":{"arguments":"{}"}`) + done, "invalid tool call", false},
+		{"tool args not JSON", call(0, `"id":"a","function":{"name":"f","arguments":"{private-response"}`) + done, "invalid tool call", false},
+		{"tool type", call(0, `"id":"a","type":"private-response","function":{"name":"f","arguments":"{}"}`) + done, "invalid tool call", false},
+		{"too many tool calls", calls(5) + done, "too many tool calls", false},
+		{"tool args too large", call(0, `"id":"a","function":{"name":"f","arguments":"\"`+strings.Repeat("x", 9<<10)+`"}`) +
+			call(0, `"function":{"arguments":"`+strings.Repeat("x", 9<<10)+`\""}`) + done, "arguments too large", false},
+		{"tool calls missing DONE", call(0, `"id":"a","function":{"name":"f","arguments":"{}"}`), "unexpected EOF", true},
+		{"legacy delta", "data: {\"choices\":[{\"delta\":{\"function_call\":{}}}]}\n\n" + done, "legacy function calls", false},
+		{"tool finish without calls", "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"tool_calls\"}]}\n\n" + done, "invalid tool call", false},
 		{"token limit", "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"length\"}]}\n\n" + done, "did not finish", false},
 		{"oversize line", "data: " + strings.Repeat("x", 128<<10) + "\n\n" + done, "event too large", false},
 		{"oversize multiline", strings.Repeat("data: x\n", 16<<10) + "\n" + done, "event too large", false},
@@ -138,7 +149,13 @@ func TestOpenFailures(t *testing.T) {
 		{"userinfo", strings.Replace(base, "://", "://"+key+"@", 1), input, "endpoint"},
 		{"invalid role", base, `{"messages":[{"role":"tool","content":"private-prompt"}]}`, "input"},
 		{"invalid content", base, `{"messages":[{"role":"user","content":null}]}`, "input"},
-		{"unexpected options", base, `{"messages":[{"role":"user","content":"private-prompt"}],"tools":[]}`, "input"},
+		{"unexpected options", base, `{"messages":[{"role":"user","content":"private-prompt"}],"temperature":1}`, "input"},
+		{"tool result without call ID", base, `{"messages":[{"role":"tool","content":"private-prompt"}]}`, "input"},
+		{"tool call on user", base, `{"messages":[{"role":"user","content":"private-prompt","tool_call_id":"a"}]}`, "input"},
+		{"assistant call args not JSON", base, `{"messages":[{"role":"assistant","content":"","tool_calls":[{"id":"a","type":"function","function":{"name":"f","arguments":"{private-prompt"}}]}]}`, "input"},
+		{"unknown call field", base, `{"messages":[{"role":"assistant","content":"","tool_calls":[{"id":"a","type":"function","function":{"name":"f","arguments":"{}"},"private-prompt":1}]}]}`, "input"},
+		{"tool declaration type", base, `{"messages":[{"role":"user","content":"private-prompt"}],"tools":[{"type":"code","function":{"name":"f"}}]}`, "input"},
+		{"tool declaration without name", base, `{"messages":[{"role":"user","content":"private-prompt"}],"tools":[{"type":"function","function":{}}]}`, "input"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			client := c
@@ -221,5 +238,71 @@ func TestStopStream(t *testing.T) {
 				t.Fatal("request did not stop")
 			}
 		})
+	}
+}
+
+// call is one streamed tool-call delta frame.
+func call(index int, fields string) string {
+	return fmt.Sprintf("data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":%d,%s}]}}]}\n\n", index, fields)
+}
+
+func calls(n int) string {
+	var b strings.Builder
+	for i := range n {
+		b.WriteString(call(i, fmt.Sprintf(`"id":"c%d","function":{"name":"f","arguments":"{}"}`, i)))
+	}
+	return b.String()
+}
+
+func TestToolWire(t *testing.T) {
+	const tools = `[{"type":"function","function":{"name":"read_file","description":"Read.","parameters":{"type":"object"}}}]`
+	const ordered = `[{"role":"user","content":"look"},` +
+		`{"role":"assistant","content":"","tool_calls":[{"id":"c0","type":"function","function":{"name":"read_file","arguments":"{\"path\":\"a\"}"}}]},` +
+		`{"role":"tool","content":"{\"content\":\"x\"}","tool_call_id":"c0"}]`
+	c := fixture(t, func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]json.RawMessage
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Error(err)
+		}
+		if len(body) != 4 || string(body["messages"]) != ordered || string(body["tools"]) != tools {
+			t.Errorf("unexpected request body: %s", body)
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, text+
+			call(0, `"id":"c1","type":"function","function":{"name":"read_file","arguments":"{\"pa"}`)+
+			call(1, `"id":"c2","function":{"name":"list_dir"}`)+
+			call(0, `"function":{"arguments":"th\":\"b\"}"}`)+
+			"data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"tool_calls\"}]}\n\n"+done)
+	})
+	s := openStream(t, c, t.Context(), `{"messages":`+ordered+`,"tools":`+tools+`}`)
+	tc, ok := s.(interface{ ToolCalls() json.RawMessage })
+	if !ok {
+		t.Fatal("stream does not report tool calls")
+	}
+	if tc.ToolCalls() != nil {
+		t.Fatal("tool calls reported before the stream completed")
+	}
+	got, err := io.ReadAll(s)
+	if string(got) != "hello" || err != nil {
+		t.Fatalf("got %q, %v", got, err)
+	}
+	const want = `[{"id":"c1","type":"function","function":{"name":"read_file","arguments":"{\"path\":\"b\"}"}},` +
+		`{"id":"c2","type":"function","function":{"name":"list_dir","arguments":"{}"}}]`
+	if string(tc.ToolCalls()) != want {
+		t.Fatalf("tool calls = %s", tc.ToolCalls())
+	}
+}
+
+func TestToolCallsAfterFailure(t *testing.T) {
+	c := fixture(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, call(0, `"id":"a","function":{"name":"f","arguments":"{}"}`)) // no [DONE]
+	})
+	s := openStream(t, c, t.Context(), input)
+	if _, err := io.ReadAll(s); err == nil {
+		t.Fatal("truncated stream succeeded")
+	}
+	if calls := s.(interface{ ToolCalls() json.RawMessage }).ToolCalls(); calls != nil {
+		t.Fatalf("incomplete stream reported calls %s", calls)
 	}
 }

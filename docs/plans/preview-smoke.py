@@ -278,9 +278,45 @@ def acp_quit_before_ack(binary, gateway_path):
 
 
 SKILL = '---\nname: demo\n---\nAnswer briefly.\n'
+TOOL_CALLS = [{'id': 'call_read', 'type': 'function',
+               'function': {'name': 'read_file', 'arguments': '{"path":"notes.txt"}'}},
+              {'id': 'call_escape', 'type': 'function',
+               'function': {'name': 'read_file', 'arguments': '{"path":"../outside.txt"}'}}]
 
 
 class Provider(http.server.BaseHTTPRequestHandler):
+    def sse(self, *chunks):
+        self.send_response(200)
+        self.send_header('Content-Type', 'text/event-stream')
+        self.end_headers()
+        self.wfile.write(b''.join(b'data: ' + json.dumps(c).encode() + b'\n\n' for c in chunks) + b'data: [DONE]\n\n')
+
+    def tool_turn(self, req):
+        """Step 1 asks for two reads (one escapes the workspace); step 2 must carry both results."""
+        messages = req['messages']
+        if sorted(t['function']['name'] for t in req.get('tools', [])) != ['list_dir', 'read_file', 'search']:
+            self.send_error(400)
+            return
+        if len(messages) == 1:
+            # Split the first call's arguments across frames to exercise delta accumulation.
+            self.sse({'choices': [{'delta': {'tool_calls': [{'index': 0, 'id': 'call_read', 'type': 'function',
+                                                             'function': {'name': 'read_file', 'arguments': '{"path":'}}]}}]},
+                     {'choices': [{'delta': {'tool_calls': [{'index': 0, 'function': {'arguments': '"notes.txt"}'}},
+                                                            {'index': 1, 'id': 'call_escape', 'type': 'function',
+                                                             'function': {'name': 'read_file',
+                                                                          'arguments': '{"path":"../outside.txt"}'}}]}}]},
+                     {'choices': [{'delta': {}, 'finish_reason': 'tool_calls'}]})
+            return
+        if (len(messages) != 4 or messages[:2] != [{'role': 'user', 'content': 'read-notes'},
+                                                   {'role': 'assistant', 'content': '', 'tool_calls': TOOL_CALLS}]
+                or [(m['role'], m.get('tool_call_id')) for m in messages[2:]] != [('tool', 'call_read'), ('tool', 'call_escape')]
+                or 'amber' not in json.loads(messages[2]['content']).get('content', '')
+                or 'error' not in json.loads(messages[3]['content']) or 'leak' in messages[3]['content']):
+            self.send_error(400)
+            return
+        self.server.tool_results.append(messages[2:])
+        self.sse({'choices': [{'delta': {'content': 'amber'}}]})
+
     def do_POST(self):
         self.server.calls += 1
         if self.headers.get('Authorization') != 'Bearer ' + self.server.fixture_token:
@@ -288,6 +324,9 @@ class Provider(http.server.BaseHTTPRequestHandler):
             return
         req = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
         messages = req['messages']
+        if messages[0] == {'role': 'user', 'content': 'read-notes'}:
+            self.tool_turn(req)
+            return
         prompt = messages[-1]['content']
         if prompt == 'first':
             if messages != [{'role': 'user', 'content': 'first'}]:
@@ -455,7 +494,11 @@ def hermes_import(binary, env, cli, query, provider):
 
 
 def smoke(binary, home, provider):
-    env = dict(os.environ, ARCLET_HOME=home, ARCLET_MODEL='fixture',
+    workspace = Path(home) / 'ws'
+    workspace.mkdir()
+    (workspace / 'notes.txt').write_text('tool-secret-word: amber\n', encoding='utf-8')
+    (Path(home) / 'outside.txt').write_text('leak\n', encoding='utf-8')
+    env = dict(os.environ, ARCLET_HOME=home, ARCLET_MODEL='fixture', ARCLET_WORKSPACE=str(workspace),
                ARCLET_PROVIDER_SECRET='fixture', ARCLET_ENDPOINT=f'http://127.0.0.1:{provider.server_port}/chat')
     dsn = urlsplit(env['ARCLET_DSN'])
     params = parse_qs(dsn.query)
@@ -634,6 +677,13 @@ def smoke(binary, home, provider):
                 assert cli('history', session, request) == 'You: first\nArclet: one\n'
                 print('PASS: ACP handled a real broken stdout pipe and recovered one committed turn')
                 acp_stream_stop(binary, home, path, query, provider, cli)
+                result = cli('chat', 'tools', prompt='read-notes\n')
+                assert 'Arclet: amber' in result, result
+                assert len(provider.tool_results) == 1, 'second model step did not carry both tool results'
+                assert cli('history', 'tools') == 'You: read-notes\nArclet: amber\n'
+                assert query("SELECT string_agg(i.tool || ':' || i.replay, ',' ORDER BY i.task_id) FROM arclet_core.intent i "
+                             "JOIN arclet_core.task t ON t.id=i.task_id WHERE t.session_id='tools'") == 'read_file:safe,read_file:safe'
+                print('PASS: model tool round trip: two read_file intents, escape refused, final answer in history')
                 result = cli('chat', 'smoke', prompt='first\n')
                 assert 'Arclet: one' in result, result
                 rotate_token()
@@ -768,6 +818,7 @@ if __name__ == '__main__':
         provider.stall_lock = threading.Lock()
         provider.stall_calls = 0
         provider.calls = 0
+        provider.tool_results = []
         provider.stalled = threading.Event()
         provider.release = threading.Event()
         provider.live_release = threading.Event()

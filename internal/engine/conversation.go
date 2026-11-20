@@ -3,6 +3,8 @@ package engine
 import (
 	"context"
 	"encoding/json"
+	"maps"
+	"slices"
 	"strings"
 	"unicode"
 
@@ -16,6 +18,10 @@ const (
 	MaxSkillBytes  = 8 << 10
 	maxNoteBytes   = 4 << 10
 	memoryLabel    = "Saved session note:\n"
+	MaxToolSteps   = 8        // model steps that may request tools in one turn
+	maxStepCalls   = 4        // tool calls per model step
+	maxToolResult  = 64 << 10 // bytes of one tool result given to the model
+	maxToolContext = 256 << 10
 )
 
 // PromptKind separates operator commands from provider input.
@@ -87,8 +93,42 @@ func (e *Engine) ReadySessions(ctx context.Context) ([]string, error) {
 }
 
 type message struct {
-	Role    string `json:"role"`
-	Content string `json:"content"`
+	Role       string          `json:"role"`
+	Content    string          `json:"content"`
+	ToolCalls  json.RawMessage `json:"tool_calls,omitempty"`
+	ToolCallID string          `json:"tool_call_id,omitempty"`
+}
+
+type toolCall struct {
+	ID       string `json:"id"`
+	Function struct {
+		Name      string `json:"name"`
+		Arguments string `json:"arguments"`
+	} `json:"function"`
+}
+
+// turnState is a turn's checkpoint: the tool-loop messages after the prompt
+// and the calls of the last model step not yet answered. Pending[0] is the
+// call whose child tool task is running.
+type turnState struct {
+	Steps   int        `json:"steps"`
+	Msgs    []message  `json:"msgs"`
+	Pending []toolCall `json:"pending"`
+}
+
+// offered reports whether the model may call name: only tools with a schema
+// are declared to it.
+func (e *Engine) offered(name string) bool { return e.Tools[name].Schema != nil }
+
+func (e *Engine) toolDecls() []any {
+	var out []any
+	for _, name := range slices.Sorted(maps.Keys(e.Tools)) {
+		if t := e.Tools[name]; t.Schema != nil {
+			out = append(out, map[string]any{"type": "function",
+				"function": map[string]any{"name": name, "description": t.Description, "parameters": t.Schema}})
+		}
+	}
+	return out
 }
 
 type turnInput struct {
@@ -164,16 +204,63 @@ func (l *Lease) runTurn(ctx context.Context, t *task) error {
 	}
 	messages := make([]message, 0, 2*n+1)
 	for i := n - 1; i >= 0; i-- {
-		messages = append(messages, message{"user", pairs[i][0]}, message{"assistant", pairs[i][1]})
+		messages = append(messages, message{Role: "user", Content: pairs[i][0]}, message{Role: "assistant", Content: pairs[i][1]})
 	}
-	messages = append(messages, message{"user", prompt})
+	messages = append(messages, message{Role: "user", Content: prompt})
 	if note != "" {
 		messages[0].Content = note + messages[0].Content
 	}
 	if in.Skill != "" {
-		messages = append([]message{{"system", in.Skill}}, messages...)
+		messages = append([]message{{Role: "system", Content: in.Skill}}, messages...)
 	}
+	// Each step re-derives the same base context: everything above reads only
+	// tasks with a lower ID, which are settled before this turn runs.
+	var st turnState
+	if json.Unmarshal(t.cp, &st) != nil {
+		return l.finish(ctx, t, Done(map[string]string{"error": "bad turn checkpoint"}), nil)
+	}
+	if t.waitResult != nil && *t.waitResult == "child" && len(st.Pending) > 0 {
+		res := string(t.sigval)
+		if len(res) > maxToolResult {
+			res = `{"error":"tool result exceeds 64 KiB"}`
+		}
+		st.Msgs = append(st.Msgs, message{Role: "tool", Content: res, ToolCallID: st.Pending[0].ID})
+		st.Pending = st.Pending[1:]
+	}
+	for len(st.Pending) > 0 && !l.e.offered(st.Pending[0].Function.Name) {
+		st.Msgs = append(st.Msgs, message{Role: "tool", Content: `{"error":"tool not offered"}`, ToolCallID: st.Pending[0].ID})
+		st.Pending = st.Pending[1:]
+	}
+	if len(st.Pending) > 0 { // the child tool task commits its intent and follows the replay rules
+		c := st.Pending[0]
+		return l.finish(ctx, t, Spawn(st, "tool", map[string]any{"tool": c.Function.Name, "args": json.RawMessage(c.Function.Arguments)}), nil)
+	}
+	// ponytail: tool traffic of earlier turns is not replayed, only their answers.
+	if len(mustJSON(st.Msgs)) > maxToolContext {
+		return l.finish(ctx, t, Done(map[string]string{"error": "tool context exceeds 256 KiB"}), nil)
+	}
+	messages = append(messages, st.Msgs...)
 	x := *t
-	x.input = mustJSON(map[string][]message{"messages": messages})
-	return l.runModel(ctx, &x)
+	x.input = mustJSON(struct {
+		Messages []message `json:"messages"`
+		Tools    []any     `json:"tools,omitempty"`
+	}{messages, l.e.toolDecls()})
+	return l.streamModel(ctx, &x, func(text string, raw json.RawMessage) Outcome {
+		var calls []toolCall
+		if json.Unmarshal(raw, &calls) != nil || len(calls) == 0 || len(calls) > maxStepCalls {
+			return Done(map[string]string{"error": "invalid tool calls from model"})
+		}
+		for _, c := range calls {
+			if c.ID == "" || c.Function.Name == "" || !json.Valid([]byte(c.Function.Arguments)) {
+				return Done(map[string]string{"error": "invalid tool calls from model"})
+			}
+		}
+		if st.Steps >= MaxToolSteps {
+			return Done(map[string]string{"error": "tool step limit reached (8)"})
+		}
+		st.Steps++
+		st.Msgs = append(st.Msgs, message{Role: "assistant", Content: text, ToolCalls: raw})
+		st.Pending = calls
+		return Next(st)
+	})
 }

@@ -15,12 +15,15 @@ import (
 
 // ---- tools (P2 "Tool calls and replay") ------------------------------------
 
-// Tool is a registered tool. Replay defaults to unsafe.
+// Tool is a registered tool. Replay defaults to unsafe. A tool with a
+// Schema (JSON Schema of its arguments) is offered to the model in turns.
 type Tool struct {
 	Version        int
 	Replay         string // "safe" or anything else = unsafe
 	CompatibleWith func(stored int) bool
 	Run            func(ctx context.Context, args json.RawMessage, opKey string) (any, error)
+	Description    string
+	Schema         json.RawMessage
 }
 
 func (t Tool) replay() string {
@@ -96,15 +99,26 @@ func nullJSON(b json.RawMessage) json.RawMessage {
 // ---- model calls and streaming (P2) -------------------------------------------
 
 // Model opens a streaming call. The runtime reads with buffers of exactly
-// Limits.ChunkMax bytes and cancels ctx to cancel the call.
+// Limits.ChunkMax bytes and cancels ctx to cancel the call. A stream that
+// ends with tool calls also implements ToolCaller.
 type Model interface {
 	Open(ctx context.Context, input json.RawMessage) (io.ReadCloser, error)
 }
 
-// runModel streams one model call. Checkpoint commits run in the background so
+// ToolCaller reports the tool calls of a completed stream (a JSON array of
+// {"id","type","function":{"name","arguments"}}), or nil. Called only after
+// Read returned io.EOF.
+type ToolCaller interface {
+	ToolCalls() json.RawMessage
+}
+
+func (l *Lease) runModel(ctx context.Context, t *task) error { return l.streamModel(ctx, t, nil) }
+
+// streamModel streams one model call. Checkpoint commits run in the background so
 // that the read-stop and cancel deadlines are enforced by timers, never by the
-// storage operation they bound.
-func (l *Lease) runModel(ctx context.Context, t *task) error {
+// storage operation they bound. A completed stream with tool calls ends the
+// attempt with onCalls(text, calls); without onCalls they are an error result.
+func (l *Lease) streamModel(ctx context.Context, t *task, onCalls func(string, json.RawMessage) Outcome) error {
 	lim := l.e.Lim
 	mctx, cancelModel := context.WithCancel(ctx)
 	defer cancelModel()
@@ -300,6 +314,14 @@ func (l *Lease) runModel(ctx context.Context, t *task) error {
 				return l.finish(ctx, t, Done(map[string]string{"error": streamErr.Error()}), func(tx pgx.Tx) error {
 					return closeAborted(ctx, tx, t.id, t.attempt)
 				})
+			}
+			if tc, ok := st.(ToolCaller); ok {
+				if calls := tc.ToolCalls(); calls != nil {
+					if onCalls == nil {
+						return l.finish(ctx, t, Done(map[string]string{"error": "tool calls are unsupported here"}), nil)
+					}
+					return l.finish(ctx, t, onCalls(all.String(), calls), nil)
+				}
 			}
 			return l.finish(ctx, t, Done(map[string]string{"text": all.String()}), func(tx pgx.Tx) error {
 				_, err := tx.Exec(ctx, `WITH e AS (
