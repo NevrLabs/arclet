@@ -125,3 +125,20 @@ Toolsets are declared in `toolsets.py` (`TOOLSETS`); implementations live under 
 | Observability (OTLP metrics/events) | `agent/monitoring/` (`otlp_exporter.py`, `emitter.py`), `hermes_cli/observability/` | unknown | none | later — structured logs first (C4) | C4 |
 | Doctor / status / health | `hermes_cli/doctor*.py`, `gateway/status.py`, `gateway/readiness.py` | unknown | none | later | C4 |
 | Backups (snapshot + restore drill) | `hermes_cli/backup.py`, `hermes_cli/backup_restore.py`, `hermes_cli/backup_sqlite.py` | yes (P9 snapshot source) | none | later — pg_dump + restore drill per C6 | C6 |
+
+## 6. Summary — new backlog proposals
+
+Headline: Arclet's keep-v1 set is already covered by existing backlog rows (A1–A5, B1–B4/B7, C2–C6, D1–D4); this map adds six new rows and confirms large drop surfaces (26 platform adapters minus Discord/email, browser, voice/media, plugins/hooks, MoA, desktop/API fronts).
+
+New rows, priority order:
+
+| backlog ID | capability | Hermes source path | Terminus uses it? | Arclet status | proposal | priority |
+|---|---|---|---|---|---|---|
+| F3 | Reasoning/thinking request options per session | `agent/reasoning_effort.py`, `agent/reasoning_params.py`, `agent/anthropic_thinking_policy.py` | yes (T3 `thought_level`) | none | later — one request param + session setting; unblocks B2 model-picker acceptance | high |
+| F4 | Turn guards: iteration cap + oversized-response bound | `agent/iteration_budget.py`, `agent/turn_overflow.py`, `agent/bounded_response.py` | unknown | none | later — hard cap + byte bound inside the A1 loop; skip repetition/empty-response heuristics | high |
+| F5 | Web search/extract tool | `tools/web_tools.py`, `tools/web_tools_extract.py` | unknown | none | later — first builtin beyond file ops once A1 lands; bounded fetch only | medium |
+| F6 | Session search over imported history | `hermes_state_fts.py`, `hermes_state_search.py` | yes (P9: history searchable) | none | later — pg_trgm/FTS after D1 apply; acceptance = recall a fact from an imported session | medium |
+| F1 | Auxiliary model calls (title generation first) | `agent/auxiliary_client.py`, `agent/title_generator.py` | unknown | none | later — titles only; drop side-questions/aux registry | low |
+| F2 | Prompt cache boundary control | `agent/prompt_caching.py`, `agent/prompt_cache_boundary.py` | unknown | none | later — only on measured cost evidence; provider-side caching may suffice | low |
+
+Explicit drops (no backlog row proposed): MoA, onboarding, browser automation, computer use, TTS/STT/voice, image/video generation, todo/clarify/kanban tools, checkpoints, session export, plugins/hooks ABI, desktop app, API-server platform, web UI (deferred to B5), all messaging adapters except Discord/email (B6), Honcho/external memory providers, profiles, self-update machinery.
