@@ -1,0 +1,155 @@
+67bedde630abf07c106161ba932714616dee7c7148509106d5e9ca52812c7fbe  cmd/arclet/acp.go
+55edddf843b889a319f0dc69d41c30e2b5512775c5240432f28f805ccbfc07fa  cmd/arclet/acp_test.go
+918df837be280117ada2a103409fe625d97b2b4cdaaf1ea384eb6089f1c33bfb  cmd/arclet/main.go
+2e43aa53f342f67564eabf90c15caa7169819baa56c3ba954a26f1719dc4525f  cmd/arclet/main_test.go
+a81397355db244dfb7ba204de434b618c086ce3893844b6e22c0a27b1a7c4215  cmd/arclet/skill.go
+8c4cd215408d6100ff081701ba06c5fbdb3854a8fc9f179e6ea28345686b6e46  cmd/arclet/skill_test.go
+95be262dabadf5f845e52014ff49c61caf5c7666b13f4ec58bcbae3e14c08220  cmd/arclet/tui.go
+6e3b38832c4d659a9adf529c524fc1e465c3b093a52af7d987db2504ff4fca55  cmd/arclet/tui_test.go
+cd1d84c8651793e686ea33d78e256fb23b553440ed976a4d3342821f5be9192a  internal/engine/conversation.go
+e8072f405f926996c676bafa6dc91859d4778a87af7d237a307eb032126eefc5  internal/engine/conversation_test.go
+4fbe5df8079b11d05a3deaff7bcc8cd774ad1f605872d38ba29cb480eb8d98b3  internal/engine/engine.go
+3747db4fa243e57948d2dc13516b3c032c60a96af4d4bd0764d60985b6b21258  internal/engine/engine_test.go
+9656e22f3bbb8ffbc5817cd5c07ad88d0e11efdb91e4d6655e074a0e27614d20  internal/engine/helpers_test.go
+2c17b917f32de9f6acce2f5df359d236f437a1e0b6a8cf4db7943c04241bd387  internal/engine/run.go
+d96771ce5b92f8f337f38b07b68e185892cd07b2a0da4b67b4f791a6127d189b  internal/engine/s2_test.go
+d67fb88ce95c67ef298bcd068961f2cb00f2c76a9970a01e05273222a42b0b66  internal/engine/schema.sql
+9eb4c860f3eaf2c5dbc07adc0d0ea44ce69d0decf9b4bd8038fc5a83d0ebba1d  internal/engine/turn_tools_test.go
+80d9c138d89492e36b6a480c01e4f66097112e57dd751d2f47eb3ac647f81956  internal/openai/client.go
+4687e7a327adc9cb4744b16d62b53ddc5b2568e4c03a8adf8cefc1c596f0d047  internal/openai/client_test.go
+c8bd58e4e31096b1a80802ec4a69afe63722f3b3b931705174a1e099abd60ccf  internal/secrets/store.go
+ea3f9c9e67d97f753c01fa5dda16da30ee91f4d455f9d29b150358f3bcfa977d  internal/secrets/store_test.go
+482fb3464b1cf4b067c9fed3a175ccfc072f75fe89d38021dbe793a291e91d88  internal/tools/tools_test.go
+# github.com/NevrLabs/arclet/internal/tools [github.com/NevrLabs/arclet/internal/tools.test]
+internal/tools/tools_test.go:28:54: undefined: maxFileBytes
+internal/tools/tools_test.go:30:17: undefined: maxEntries
+internal/tools/tools_test.go:51:14: undefined: ReadOnly
+internal/tools/tools_test.go:102:16: undefined: ReadOnly
+internal/tools/tools_test.go:106:15: undefined: ReadOnly
+internal/tools/tools_test.go:149:44: undefined: maxReadBytes
+internal/tools/tools_test.go:152:77: undefined: maxReadBytes
+internal/tools/tools_test.go:155:45: undefined: maxReadBytes
+internal/tools/tools_test.go:173:44: undefined: maxEntries
+internal/tools/tools_test.go:198:81: undefined: maxMatches
+internal/tools/tools_test.go:198:81: too many errors
+# github.com/NevrLabs/arclet/internal/engine [github.com/NevrLabs/arclet/internal/engine.test]
+internal/engine/turn_tools_test.go:98:42: unknown field Schema in struct literal of type Tool
+internal/engine/turn_tools_test.go:98:88: unknown field Description in struct literal of type Tool
+internal/engine/turn_tools_test.go:178:44: undefined: MaxToolSteps
+=== RUN   TestWire
+--- PASS: TestWire (0.00s)
+=== RUN   TestStreamFailures
+=== RUN   TestStreamFailures/missing_DONE
+=== RUN   TestStreamFailures/undelimited_DONE
+=== RUN   TestStreamFailures/provider_error
+=== RUN   TestStreamFailures/named_error
+=== RUN   TestStreamFailures/malformed
+=== RUN   TestStreamFailures/null_choice
+=== RUN   TestStreamFailures/NUL_text
+=== RUN   TestStreamFailures/tool_delta_without_index
+    client_test.go:119: got "hello", openai: tool calls are unsupported
+=== RUN   TestStreamFailures/tool_index_gap
+    client_test.go:119: got "hello", openai: tool calls are unsupported
+=== RUN   TestStreamFailures/tool_id_changed
+    client_test.go:119: got "hello", openai: tool calls are unsupported
+=== RUN   TestStreamFailures/tool_name_changed
+    client_test.go:119: got "hello", openai: tool calls are unsupported
+=== RUN   TestStreamFailures/tool_without_id
+    client_test.go:119: got "hello", openai: tool calls are unsupported
+=== RUN   TestStreamFailures/tool_without_name
+    client_test.go:119: got "hello", openai: tool calls are unsupported
+=== RUN   TestStreamFailures/tool_args_not_JSON
+    client_test.go:119: got "hello", openai: tool calls are unsupported
+=== RUN   TestStreamFailures/tool_type
+    client_test.go:119: got "hello", openai: tool calls are unsupported
+=== RUN   TestStreamFailures/too_many_tool_calls
+    client_test.go:119: got "hello", openai: tool calls are unsupported
+=== RUN   TestStreamFailures/tool_args_too_large
+    client_test.go:119: got "hello", openai: tool calls are unsupported
+=== RUN   TestStreamFailures/tool_calls_missing_DONE
+    client_test.go:119: got "hello", openai: tool calls are unsupported
+=== RUN   TestStreamFailures/legacy_delta
+    client_test.go:119: got "hello", openai: tool calls are unsupported
+=== RUN   TestStreamFailures/tool_finish_without_calls
+    client_test.go:119: got "hello", openai: tool calls are unsupported
+=== RUN   TestStreamFailures/token_limit
+=== RUN   TestStreamFailures/oversize_line
+=== RUN   TestStreamFailures/oversize_multiline
+--- FAIL: TestStreamFailures (0.01s)
+    --- PASS: TestStreamFailures/missing_DONE (0.00s)
+    --- PASS: TestStreamFailures/undelimited_DONE (0.00s)
+    --- PASS: TestStreamFailures/provider_error (0.00s)
+    --- PASS: TestStreamFailures/named_error (0.00s)
+    --- PASS: TestStreamFailures/malformed (0.00s)
+    --- PASS: TestStreamFailures/null_choice (0.00s)
+    --- PASS: TestStreamFailures/NUL_text (0.00s)
+    --- FAIL: TestStreamFailures/tool_delta_without_index (0.00s)
+    --- FAIL: TestStreamFailures/tool_index_gap (0.00s)
+    --- FAIL: TestStreamFailures/tool_id_changed (0.00s)
+    --- FAIL: TestStreamFailures/tool_name_changed (0.00s)
+    --- FAIL: TestStreamFailures/tool_without_id (0.00s)
+    --- FAIL: TestStreamFailures/tool_without_name (0.00s)
+    --- FAIL: TestStreamFailures/tool_args_not_JSON (0.00s)
+    --- FAIL: TestStreamFailures/tool_type (0.00s)
+    --- FAIL: TestStreamFailures/too_many_tool_calls (0.00s)
+    --- FAIL: TestStreamFailures/tool_args_too_large (0.00s)
+    --- FAIL: TestStreamFailures/tool_calls_missing_DONE (0.00s)
+    --- FAIL: TestStreamFailures/legacy_delta (0.00s)
+    --- FAIL: TestStreamFailures/tool_finish_without_calls (0.00s)
+    --- PASS: TestStreamFailures/token_limit (0.00s)
+    --- PASS: TestStreamFailures/oversize_line (0.00s)
+    --- PASS: TestStreamFailures/oversize_multiline (0.00s)
+=== RUN   TestOpenFailures
+=== RUN   TestOpenFailures/redirect
+=== RUN   TestOpenFailures/status
+=== RUN   TestOpenFailures/media_type
+=== RUN   TestOpenFailures/external_HTTP
+=== RUN   TestOpenFailures/userinfo
+=== RUN   TestOpenFailures/invalid_role
+=== RUN   TestOpenFailures/invalid_content
+=== RUN   TestOpenFailures/unexpected_options
+=== RUN   TestOpenFailures/tool_result_without_call_ID
+=== RUN   TestOpenFailures/tool_call_on_user
+=== RUN   TestOpenFailures/assistant_call_args_not_JSON
+=== RUN   TestOpenFailures/unknown_call_field
+=== RUN   TestOpenFailures/tool_declaration_type
+=== RUN   TestOpenFailures/tool_declaration_without_name
+--- PASS: TestOpenFailures (0.00s)
+    --- PASS: TestOpenFailures/redirect (0.00s)
+    --- PASS: TestOpenFailures/status (0.00s)
+    --- PASS: TestOpenFailures/media_type (0.00s)
+    --- PASS: TestOpenFailures/external_HTTP (0.00s)
+    --- PASS: TestOpenFailures/userinfo (0.00s)
+    --- PASS: TestOpenFailures/invalid_role (0.00s)
+    --- PASS: TestOpenFailures/invalid_content (0.00s)
+    --- PASS: TestOpenFailures/unexpected_options (0.00s)
+    --- PASS: TestOpenFailures/tool_result_without_call_ID (0.00s)
+    --- PASS: TestOpenFailures/tool_call_on_user (0.00s)
+    --- PASS: TestOpenFailures/assistant_call_args_not_JSON (0.00s)
+    --- PASS: TestOpenFailures/unknown_call_field (0.00s)
+    --- PASS: TestOpenFailures/tool_declaration_type (0.00s)
+    --- PASS: TestOpenFailures/tool_declaration_without_name (0.00s)
+=== RUN   TestToolWire
+    client_test.go:277: openai: invalid text messages input
+--- FAIL: TestToolWire (0.00s)
+=== RUN   TestToolCallsAfterFailure
+--- FAIL: TestToolCallsAfterFailure (0.00s)
+panic: interface conversion: *openai.stream is not interface { ToolCalls() json.RawMessage }: missing method ToolCalls [recovered, repanicked]
+
+goroutine 240 [running]:
+testing.tRunner.func1.2({0x1010a72e0, 0x5860a98c6a80})
+	/opt/homebrew/Cellar/go/1.26.0/libexec/src/testing/testing.go:1974 +0x1a0
+testing.tRunner.func1()
+	/opt/homebrew/Cellar/go/1.26.0/libexec/src/testing/testing.go:1977 +0x318
+panic({0x1010a72e0?, 0x5860a98c6a80?})
+	/opt/homebrew/Cellar/go/1.26.0/libexec/src/runtime/panic.go:860 +0x12c
+github.com/NevrLabs/arclet/internal/openai.TestToolCallsAfterFailure(0x5860a993c6c8)
+	/Users/rpw/work/arclet-gate.V1F9sZ/internal/openai/client_test.go:305 +0x128
+testing.tRunner(0x5860a993c6c8, 0x101112318)
+	/opt/homebrew/Cellar/go/1.26.0/libexec/src/testing/testing.go:2036 +0xc4
+created by testing.(*T).Run in goroutine 1
+	/opt/homebrew/Cellar/go/1.26.0/libexec/src/testing/testing.go:2101 +0x3a8
+FAIL	github.com/NevrLabs/arclet/internal/openai	0.533s
+FAIL	github.com/NevrLabs/arclet/internal/tools [build failed]
+FAIL	github.com/NevrLabs/arclet/internal/engine [build failed]
+FAIL
