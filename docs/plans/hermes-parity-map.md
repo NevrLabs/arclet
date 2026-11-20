@@ -108,3 +108,20 @@ Toolsets are declared in `toolsets.py` (`TOOLSETS`); implementations live under 
 | Session checkpoints/undo | `tools/checkpoint_manager.py`, `tools/checkpoint_refs.py` | unknown | none | drop | — |
 | Session export (md/html) | `hermes_cli/session_export.py`, `hermes_cli/session_export_html.py` | unknown | none | drop | — |
 | History import from Hermes | — (consumer side) | yes (D1 W1) | partial — snapshot reader + apply (`internal/importer/hermes.go`, `apply.go`, `cmd/arclet/import.go`) | keep-v1 | D1/D2 |
+
+## 5. Ops
+
+| capability | Hermes source path | Terminus uses it? | Arclet status | proposal | backlog ID |
+|---|---|---|---|---|---|
+| Cron scheduler (jobs/occurrences/missed policy) | `cron/scheduler.py`, `cron/jobs.py`, `cron/occurrences.py`, `cron/missed_runs.py`, `cron/scheduler_liveness.py` | yes (cron workflows; restart/missed contracts pinned) | partial — one-shot + 5-field cron fired once per occurrence via gateway claim (`internal/engine/schedule.go`); no pause/resume, no missed-occurrence policy yet | keep-v1 | B7 |
+| Cron delivery (one-way targets, queued delivery) | `cron/scheduler_delivery.py`, `cron/delivery_queue.py`, `cron/delivery_outcome.py` | yes (delivery outcome contracts) | none — prompts fire into a session only | later — with B6 | B7 |
+| Approvals (permission waits, floors, smart approval) | `tools/approval.py`, `tools/approval_gateway_wait.py`, `tools/approval_floors.py`, `tools/approval_smart.py` | yes (A3 acceptance) | none | keep-v1 — after A1; bind hash + engine Signal | A3 |
+| Path/URL/input security guards | `tools/path_security.py`, `tools/url_safety.py`, `tools/threat_patterns.py`, `tools/file_tools_write_guards.py` | unknown | none | keep-v1 — bounds are non-negotiable per brief | A2 |
+| Plugins (loader, isolation, catalog) | `plugins/plugin_loader.py`, `hermes_cli/plugins_*.py`, `plugin-catalog/` | unknown | none | drop for v1 — Arclet grows by compiled tools, not a plugin ABI | — |
+| Hooks (request/stream/lifecycle) | `gateway/hooks.py`, `agent/api_request_hooks.py`, `agent/plugin_stream_hooks.py`, `hermes_cli/hooks.py` | unknown | none | drop for v1 | — |
+| Config system (layered, env, migrations) | `hermes_cli/config.py` + `config_*.py`, `gateway/config.py`, `gateway/config_loader.py` | yes (D2: provider/MCP/cron declarations import) | partial — minimal flags + secrets store; no config file | later — one TOML/JSON config when >3 settings | D2 |
+| Install / self-update machinery | `setup-hermes.sh`, `hermes_cli/update_*.py`, `hermes_cli/install_state.py` | unknown (inventory defers self-update) | none | drop — C7 release artifacts + C8 later instead | C7/C8 |
+| Service supervision (systemd/launchd integration) | `gateway/systemd_notify.py`, `hermes_cli/gateway_launchd.py`, `hermes_cli/service_manager.py` | yes (C3 acceptance) | partial — unit + plist shipped (`deploy/systemd/arclet.service`, `deploy/launchd/`) | keep-v1 | C3 |
+| Observability (OTLP metrics/events) | `agent/monitoring/` (`otlp_exporter.py`, `emitter.py`), `hermes_cli/observability/` | unknown | none | later — structured logs first (C4) | C4 |
+| Doctor / status / health | `hermes_cli/doctor*.py`, `gateway/status.py`, `gateway/readiness.py` | unknown | none | later | C4 |
+| Backups (snapshot + restore drill) | `hermes_cli/backup.py`, `hermes_cli/backup_restore.py`, `hermes_cli/backup_sqlite.py` | yes (P9 snapshot source) | none | later — pg_dump + restore drill per C6 | C6 |
