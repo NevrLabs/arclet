@@ -114,7 +114,7 @@ CREATE TABLE schedule (
   session_id  text NOT NULL REFERENCES session,
   name        text NOT NULL CHECK (length(name) BETWEEN 1 AND 64),
   prompt      text NOT NULL CHECK (prompt <> '' AND length(prompt) <= 16384),
-  cron        text NOT NULL DEFAULT '',
+  cron        text NOT NULL DEFAULT '' CHECK (length(cron) <= 128),
   tz          text NOT NULL DEFAULT 'UTC',
   next_run_at timestamptz NOT NULL,
   enabled     boolean NOT NULL DEFAULT true,

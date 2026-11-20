@@ -25,8 +25,23 @@ DDL appended to `internal/engine/schema.sql` under `-- lane: sched`:
 `SELECT … WHERE enabled AND next_run_at <= clock_timestamp() FOR UPDATE SKIP
 LOCKED` and, **in the same transaction** per row, admits the occurrence via
 the normal submission path (one task, inbox entry, outbox) and advances
-`next_run_at` to the next occurrence strictly after the DB clock (one-shot:
-sets `enabled = false`). A gateway crash or a second gateway can therefore
+`next_run_at` to the next occurrence strictly after the later of the fired
+occurrence and the database clock read in the claim (never the gateway clock;
+one-shot: sets `enabled = false`). Each row runs in its own savepoint: a
+transient database error (lock timeout, deadlock) leaves only that row due for
+the next tick; a permanent one (its occurrence ID already taken by a different
+payload, or a zone or cron that no longer loads) disables that row and is
+reported, so one bad row never blocks the others. Request IDs starting with
+`sched-` are reserved: the gateway refuses them on `POST /session/{s}`.
+
+A recurring occurrence is skipped (the schedule still advances) while an
+earlier occurrence of the same schedule has not finished, so a busy session
+never accumulates a queue of scheduled turns. Scheduled turns carry the
+operator skill snapshot exactly like `POST /session` turns.
+
+DST: a candidate wall minute counts only if it exists in the zone and is
+strictly later than the previous fire. Times in a spring-forward gap never
+fire; a wall minute repeated at fall-back fires once (at its first instant). A gateway crash or a second gateway can therefore
 never double-fire: the claim and the admission commit together, and even a
 hypothetical replay of the claim re-derives the same request ID, which the
 submission dedupe collapses to the original admission (same payload hash) or
@@ -60,8 +75,16 @@ gateway socket as everything else (`POST /schedule`, `GET /schedules`,
 `POST /schedule/{id}/pause|resume|rm`). An occurrence is an ordinary `turn`
 task, so its prompt and reply are visible through the existing
 `arclet history <session>` (and `arclet history <session>
-sched-<id>-<unix>`). Empty `-tz` defaults to the process zone (UTC if it has
-no IANA name).
+sched-<id>-<unix>`). Empty `-tz` means UTC; pass an IANA name (e.g. `Asia/Jakarta`) for local
+time. `list` shows `done` for a one-shot whose occurrence was admitted;
+`resume` refuses it. `add` validates before creating the target session.
+
+## Existing databases
+
+The table is created only by `arclet init`. On a database initialized before
+this lane, back it up and apply the `-- lane: sched` block of
+`internal/engine/schema.sql` in a transaction; until then `arclet serve`
+refuses to start. Versioned migrations are backlog A7.
 
 ## Not in this lane
 

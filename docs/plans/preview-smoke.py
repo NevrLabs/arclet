@@ -660,7 +660,14 @@ def smoke(binary, home, provider):
                 assert provider.calls == calls_before + 1, 'the model ran the scheduled prompt more than once'
                 assert query("SELECT count(*) FROM arclet_core.submission WHERE session_id='sched-demo'") == '1'
                 listing = cli('schedule', 'list', '-session', 'sched-demo')
-                assert listing.count('paused') == 1 and sid in listing, listing
+                assert listing.count('\tdone\t') == 1 and sid in listing, listing
+                resumed = subprocess.run([binary, 'schedule', 'resume', sid], env=env, text=True,
+                                         capture_output=True, timeout=5)
+                assert resumed.returncode != 0 and '409' in resumed.stderr, 'a fired one-shot was resumed'
+                with closing(UnixHTTP(path)) as conn:
+                    conn.request('POST', '/session/sched-demo', json.dumps({'request': f'sched-{sid}-1', 'prompt': 'x'}),
+                                 {'Content-Type': 'application/json'})
+                    assert conn.getresponse().status == 400, 'sched- request IDs must be reserved'
                 later = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(time.time() + 3600))
                 added = cli('schedule', 'add', '-session', 'sched-demo', '-name', 'later',
                             '-at', later, '-tz', 'UTC', 'sched-ping')

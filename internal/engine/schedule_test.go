@@ -46,7 +46,7 @@ func TestCronParse(t *testing.T) {
 		if c.hour.has(8) || c.hour.has(18) {
 			t.Fatal("hour mask has stray bits")
 		}
-		if !c.dom.has(1) || !c.dom.has(15) || c.dom.has(2) || c.domAll {
+		if !c.dom.has(1) || !c.dom.has(15) || c.dom.has(2) {
 			t.Fatal("day-of-month mask wrong")
 		}
 		for m := uint64(1); m <= 12; m += 2 { // */2 steps from the range minimum
@@ -57,18 +57,8 @@ func TestCronParse(t *testing.T) {
 		if c.mon.has(2) || c.mon.has(4) {
 			t.Fatal("month mask has stray bits")
 		}
-		if c.dow != 1 || c.dowAll { // 0 and 7 fold to Sunday alone
+		if c.dow != 1 { // 0 and 7 fold to Sunday alone
 			t.Fatal("day-of-week mask wrong")
-		}
-		wild, err := parseCron("* * * * *")
-		must(t, err)
-		if !wild.domAll || !wild.dowAll {
-			t.Fatal("* must mark the day fields unrestricted")
-		}
-		both, err := parseCron("0 0 15 * 3")
-		must(t, err)
-		if both.domAll || both.dowAll {
-			t.Fatal("restricted day fields must both be marked")
 		}
 	})
 	t.Run("errors", func(t *testing.T) {
@@ -91,9 +81,23 @@ func TestCronParse(t *testing.T) {
 			{"0 0 15 * 1", "UTC", "2026-05-31T00:00:00Z", "2026-06-01T00:00:00Z"}, // both restricted: first Monday wins
 			{"0 0 30 2 *", "UTC", "2026-06-01T00:00:00Z", ""},                     // never matches
 			{"0 0 1 1 *", "UTC", "2026-06-15T00:00:00Z", "2027-01-01T00:00:00Z"},  // non-matching months skipped
+			// Vixie day rule decided by a leading *, not by the mask: a full
+			// range is still a restriction (either day field may match), and
+			// a */step field makes both fields required.
+			{"0 0 1-31 * 1", "UTC", "2026-06-02T00:00:00Z", "2026-06-03T00:00:00Z"},
+			{"0 0 */2 * 1", "UTC", "2026-06-01T00:00:00Z", "2026-06-15T00:00:00Z"},
 			// Spring forward in New York (2026-03-08): 02:30 does not exist,
 			// so the next matching run is the next day's.
 			{"30 2 * * *", "America/New_York", "2026-03-08T06:00:00Z", "2026-03-09T06:30:00Z"},
+			// Hourly across the gap, from 01:00 EST: 02:00 does not exist and
+			// must not normalize back to 01:00 EST (not after the input).
+			{"0 * * * *", "America/New_York", "2026-03-08T06:00:00Z", "2026-03-08T07:00:00Z"},
+			// Fall back (2026-11-01), from 01:10 EST (the repeated hour): the
+			// repeated wall minutes already fired in EDT, so nothing in the
+			// past is returned and the next run is 02:00 EST.
+			{"* * * * *", "America/New_York", "2026-11-01T06:10:00Z", "2026-11-01T07:00:00Z"},
+			// Added inside the repeated hour: 01:30 already passed (EDT).
+			{"30 1 * * *", "America/New_York", "2026-11-01T06:10:00Z", "2026-11-02T06:30:00Z"},
 		}
 		for _, c := range cases {
 			spec, err := parseCron(c.expr)
@@ -101,12 +105,12 @@ func TestCronParse(t *testing.T) {
 			got, ok := nextAfter(spec, zone(t, c.zone), instant(c.after))
 			if c.want == "" {
 				if ok {
-					t.Fatalf("%s: matched %v, want no match", c.expr, got)
+					t.Errorf("%s: matched %v, want no match", c.expr, got)
 				}
 				continue
 			}
 			if !ok || got.UTC().Format(time.RFC3339) != c.want {
-				t.Fatalf("%s: next = %v (ok %v), want %s", c.expr, got, ok, c.want)
+				t.Errorf("%s after %s: next = %v (ok %v), want %s", c.expr, c.after, got.UTC(), ok, c.want)
 			}
 		}
 	})
@@ -149,7 +153,6 @@ func TestScheduleFire(t *testing.T) {
 			{"prompt with NUL", "sv", "b", "a\x00b", "", "UTC", &at},
 			{"oversized prompt", "sv", "c", strings.Repeat("a", MaxPromptBytes+1), "", "UTC", &at},
 			{"bad name", "sv", "bad name", "p", "", "UTC", &at},
-			{"missing session", "nope", "d", "p", "", "UTC", &at},
 			{"unknown zone", "sv", "e", "p", "", "Mars/Olympus", &at},
 			{"bad cron", "sv", "f", "p", "a b c d e", "UTC", nil},
 			{"never-matching cron", "sv", "g", "p", "0 0 30 2 *", "UTC", nil},
@@ -296,7 +299,7 @@ func TestScheduleClaimReplay(t *testing.T) {
 	must(t, err)
 	n, err = e.FireDueSchedules(ctx)
 	must(t, err)
-	wantEq(t, "replayed fire", n, 1)
+	wantEq(t, "replayed fire (no new admission)", n, 0)
 	wantEq(t, "submissions", q[int](t, e, `SELECT count(*) FROM arclet_core.submission WHERE session_id='srp'`), 1)
 	wantEq(t, "tasks", q[int](t, e, `SELECT count(*) FROM arclet_core.task WHERE session_id='srp'`), 1)
 	wantEq(t, "schedule disabled", q[bool](t, e, `SELECT enabled FROM arclet_core.schedule WHERE id=$1`, id), false)
@@ -348,4 +351,76 @@ func TestSchedulePauseDelete(t *testing.T) {
 	if len(list) != 0 {
 		t.Fatalf("Schedules after delete = %+v", list)
 	}
+}
+
+// TestSchedulePoisonRow: a row whose occurrence ID was taken by a different
+// payload cannot block others and stops being claimed.
+func TestSchedulePoisonRow(t *testing.T) {
+	dsn := newDB(t)
+	ctx := context.Background()
+	e := newEngine(t, dsn, "a", fastLimits())
+	must(t, e.CreateSession(ctx, "poison"))
+	must(t, e.CreateSession(ctx, "good"))
+	early, late := time.Now().UTC().Add(-2*time.Second).Truncate(time.Second), time.Now().UTC().Add(-time.Second)
+	bad, err := e.AddSchedule(ctx, "poison", "p", "hello", "", "UTC", &early)
+	must(t, err)
+	_, err = e.Submit(ctx, "poison", fmt.Sprintf("sched-%d-%d", bad, early.Unix()), TurnKind, "planted")
+	must(t, err)
+	_, err = e.AddSchedule(ctx, "good", "p", "hello", "", "UTC", &late)
+	must(t, err)
+	n, err := e.FireDueSchedules(ctx)
+	if err == nil || !errors.Is(err, ErrConflict) {
+		t.Fatalf("poison row error = %v, want ErrConflict surfaced", err)
+	}
+	wantEq(t, "good row fired", n, 1)
+	wantEq(t, "poison row enabled", q[bool](t, e, `SELECT enabled FROM arclet_core.schedule WHERE id=$1`, bad), false)
+	n, err = e.FireDueSchedules(ctx)
+	must(t, err)
+	wantEq(t, "nothing left to fire", n, 0)
+}
+
+// TestScheduleSQLErrorIsolated: a database error on one row (here a lock
+// timeout on its session) must not roll back the other rows of the batch.
+func TestScheduleSQLErrorIsolated(t *testing.T) {
+	dsn := newDB(t)
+	ctx := context.Background()
+	e := newEngine(t, dsn, "a", fastLimits())
+	must(t, e.CreateSession(ctx, "locked"))
+	must(t, e.CreateSession(ctx, "free"))
+	early, late := time.Now().UTC().Add(-2*time.Second), time.Now().UTC().Add(-time.Second)
+	blocked, err := e.AddSchedule(ctx, "locked", "p", "hello", "", "UTC", &early)
+	must(t, err)
+	_, err = e.AddSchedule(ctx, "free", "p", "hello", "", "UTC", &late)
+	must(t, err)
+	release := sqlBlocker(t, e, `SELECT 1 FROM arclet_core.session WHERE id='locked' FOR UPDATE`)
+	n, err := e.FireDueSchedules(ctx)
+	release()
+	if err == nil {
+		t.Fatal("lock timeout not surfaced")
+	}
+	wantEq(t, "free row fired despite the failed row", n, 1)
+	wantEq(t, "free submissions", q[int](t, e, `SELECT count(*) FROM arclet_core.submission WHERE session_id='free'`), 1)
+	wantEq(t, "blocked row still due", q[bool](t, e, `SELECT enabled FROM arclet_core.schedule WHERE id=$1`, blocked), true)
+	n, err = e.FireDueSchedules(ctx)
+	must(t, err)
+	wantEq(t, "blocked row fired after release", n, 1)
+}
+
+// TestScheduleBacklogCoalesces: while an earlier occurrence of the same
+// schedule has not run, later occurrences advance without admitting.
+func TestScheduleBacklogCoalesces(t *testing.T) {
+	dsn := newDB(t)
+	ctx := context.Background()
+	e := newEngine(t, dsn, "a", fastLimits())
+	must(t, e.CreateSession(ctx, "busy"))
+	id, err := e.AddSchedule(ctx, "busy", "tick", "hello", "* * * * *", "UTC", nil)
+	must(t, err)
+	for i, ts := range []string{"2020-01-01T00:00:00+00", "2020-01-01T00:01:00+00"} {
+		_, err := e.Pool.Exec(ctx, `UPDATE arclet_core.schedule SET next_run_at=$2 WHERE id=$1`, id, ts)
+		must(t, err)
+		n, err := e.FireDueSchedules(ctx)
+		must(t, err)
+		wantEq(t, fmt.Sprintf("fire %d admitted", i), n, 1-i)
+	}
+	wantEq(t, "queued occurrences", q[int](t, e, `SELECT count(*) FROM arclet_core.submission WHERE session_id='busy'`), 1)
 }
