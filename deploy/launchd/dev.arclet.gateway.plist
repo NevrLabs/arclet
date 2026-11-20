@@ -25,6 +25,10 @@
         <key>SuccessfulExit</key>
         <false/>
     </dict>
+    <key>StandardOutPath</key>
+    <string>/absolute/path/to/.arclet/gateway.log</string>
+    <key>StandardErrorPath</key>
+    <string>/absolute/path/to/.arclet/gateway.log</string>
     <key>ExitTimeOut</key>
     <integer>15</integer>
 </dict>

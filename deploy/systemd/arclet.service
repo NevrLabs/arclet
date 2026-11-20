@@ -12,6 +12,10 @@ KillSignal=SIGTERM
 # The gateway allows 5s for drain, then up to 3s for lease release.
 TimeoutStopSec=15s
 UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ReadWritePaths=%h/.arclet
 
 [Install]
 WantedBy=default.target
