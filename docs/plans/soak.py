@@ -83,6 +83,8 @@ SELECT coalesce(jsonb_agg(to_jsonb(q) ORDER BY q.id), '[]') FROM (
            (SELECT count(*) FROM arclet_core.attempt a WHERE a.task_id=t.id AND a.state='interrupted') AS interrupted,
            (SELECT count(*) FROM arclet_core.attempt a WHERE a.task_id=t.id AND a.state='running'
               AND a.runtime_id=l.runtime_id AND a.lease_generation=l.generation) AS running_owner,
+           (SELECT extract(epoch FROM max(a.started_at)) FROM arclet_core.attempt a
+             WHERE a.task_id=t.id AND a.state='running') AS running_since,
            l.runtime_id IS NOT NULL AND l.expires_at IS NOT NULL AS has_lease,
            greatest(0, extract(epoch FROM statement_timestamp()-l.expires_at)) AS expired_seconds,
            ARRAY(SELECT jsonb_build_array(e.id, e.body->>'text', e.session_id,
@@ -143,6 +145,7 @@ class Soak:
 
     def start(self):
         assert self.gateway is None
+        self.started_at = float(self.sql('SELECT extract(epoch FROM clock_timestamp())'))
         self.gateway = subprocess.Popen([self.binary, 'serve'], env=self.env)
 
         def ready():
@@ -266,7 +269,8 @@ class Soak:
             delay = rng.uniform(0.02, 0.45)
             time.sleep(delay)
             rows, _ = self.snapshot()
-            running = [r['prompt'] for r in rows if r['state'] == 'running' and r['expired_seconds'] == 0]
+            running = [r['prompt'] for r in rows if (r['running_since'] or 0) >= self.started_at
+                       and r['expired_seconds'] == 0]
             modes['running' if running else 'idle'] += 1
             # Log before signalling, so a failed restart identifies the last kill.
             print(f'iteration={i} delay_ms={delay * 1000:.1f} request={request} session={session} running={running}')
@@ -275,7 +279,10 @@ class Soak:
             self.restarts += 1
             self.snapshot()  # Inspect before replay can mask a lost admission.
             self.post(session, request, prompt)
-        until(lambda: not self.snapshot()[1], 90, 'all acknowledged turns and one-shots settle')
+            # ponytail: the preview has one serial worker. Give each bounded
+            # burst a recovery window without shortening or editing leases.
+            if i % 25 == 0 or i == iterations:
+                until(lambda: not self.snapshot()[1], 50, f'burst ending at iteration {i} settles')
         rows, _ = self.snapshot(final=True)
         outcomes = Counter('cancelled' if r['prompt'] in self.cancelled else r['state'] for r in rows)
         with self.provider.lock:
