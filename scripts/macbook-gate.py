@@ -83,7 +83,9 @@ def main():
         runner = ''.join(l for l in runner.splitlines(True) if not l.startswith(('go vet ', 'go test ')))
     head = subprocess.run(['git', 'rev-parse', 'HEAD'], capture_output=True, text=True).stdout.strip() or 'unknown'
     dirty = subprocess.run(['git', 'status', '--porcelain', '--untracked-files=no'], capture_output=True, text=True).stdout.strip()
-    paths = ['cmd', 'internal', 'go.mod', 'go.sum', *sorted(map(str, Path('docs/plans').glob('*.py'))), *a.include]
+    fixtures = sorted(map(str, Path('docs/spikes').glob('*/*.sql')))  # smoke fixtures (e.g. Hermes schema)
+    paths = ['cmd', 'internal', 'go.mod', 'go.sum', *sorted(map(str, Path('docs/plans').glob('*.py'))), *fixtures,
+             *[p for p in a.include if p not in fixtures]]
     skip = lambda t: None if '__pycache__' in t.name or t.name.endswith('.pyc') else t
     buf = io.BytesIO()
     with tarfile.open(fileobj=buf, mode='w:gz') as tar:
