@@ -197,7 +197,8 @@ class Soak:
                 assert row['has_lease'] and row['running_owner'] == 1 and row['expired_seconds'] < 8, (
                     'running task lacks a valid lease after takeover grace', row)
             if prompt in self.cancelled:
-                assert result == {'cancelled': True} and not answers, ('cancelled turn has committed text', row)
+                assert state == 'done' and result == {'cancelled': True} and not answers and calls[prompt] == 1, (
+                    'mid-stream cancellation did not settle without reply text', row)
             elif state == 'done':
                 assert (result == {'text': ANSWER} and len(answers) == 1 and answers[0][1:] == [ANSWER, session, 1]
                         and row['attempts'] >= 1), ('done turn lacks exactly one matching committed reply', row)
@@ -247,6 +248,49 @@ class Soak:
         assert result['request'] == request and result['state'] == 'cancelled' and not result.get('text'), result
         self.cancelled.add(prompt)
 
+    def random_kills(self, seed, iterations):
+        rng = random.Random(seed)
+        modes = Counter()
+        for i in range(1, iterations + 1):
+            session, request = f'direct-{rng.randrange(6)}', f'direct-{i}'
+            prompt = f'soak-{request}'
+            if i % 20 == 1:
+                self.chat(f'cli-{i}', f'soak-cli-{i}')
+            if i % 10 == 1:
+                self.schedule(f'schedule-{i % 3}', f'soak-schedule-{i}')
+            if i % 20 == 2:
+                cancel = f'cancel-{i}'
+                self.post(cancel, cancel, f'soak-{cancel}')
+                self.cancel_stream(cancel, cancel, f'soak-{cancel}')
+            self.post(session, request, prompt)
+            delay = rng.uniform(0.02, 0.45)
+            time.sleep(delay)
+            rows, _ = self.snapshot()
+            running = [r['prompt'] for r in rows if r['state'] == 'running' and r['expired_seconds'] == 0]
+            modes['running' if running else 'idle'] += 1
+            # Log before signalling, so a failed restart identifies the last kill.
+            print(f'iteration={i} delay_ms={delay * 1000:.1f} request={request} session={session} running={running}')
+            self.kill()
+            self.start()
+            self.restarts += 1
+            self.snapshot()  # Inspect before replay can mask a lost admission.
+            self.post(session, request, prompt)
+        until(lambda: not self.snapshot()[1], 90, 'all acknowledged turns and one-shots settle')
+        rows, _ = self.snapshot(final=True)
+        outcomes = Counter('cancelled' if r['prompt'] in self.cancelled else r['state'] for r in rows)
+        with self.provider.lock:
+            calls = sum(self.provider.calls_by_prompt.values())
+        assert iterations < 20 or (modes['running'] and modes['idle'] and outcomes['cancelled']), 'missing soak coverage'
+        print(f'PASS: seed={seed} random_kills={iterations} prekill_running={modes["running"]} '
+              f'prekill_idle={modes["idle"]} sessions={len({r["session"] for r in rows})} '
+              f'admissions={len(rows)} direct_ids={iterations + 1 + len(self.cancelled)} '
+              f'cli_ids={sum(p.startswith("soak-cli-") for p in self.expected)} '
+              f'schedule_ids={sum(s[2] for s in self.expected.values())} '
+              f'done={outcomes["done"]} cancelled={outcomes["cancelled"]} faulted={outcomes["faulted"]} '
+              f'interruptions={sum(r["interrupted"] for r in rows)} '
+              f'provider_calls={calls} attempts={sum(r["attempts"] for r in rows)} violations=0')
+        assert iterations < 20 or (modes['running'] and modes['idle'] and outcomes['cancelled']), 'missing soak coverage'
+
     def warmup(self):
         prompt, session, request = 'soak-crash-0', 'warmup', 'crash-0'
         self.post(session, request, prompt)
@@ -291,6 +335,7 @@ def main():
                     DELETE FROM arclet_core.entry WHERE task_id={task} AND kind='answer'""")
                 soak.snapshot(final=True)
                 raise RuntimeError('negative control did not detect missing reply')
+            soak.random_kills(args.seed, args.iterations)
         finally:
             print(f'seed={args.seed} kills={soak.kills} restarts={soak.restarts} snapshots={soak.checks}')
             soak.close()
