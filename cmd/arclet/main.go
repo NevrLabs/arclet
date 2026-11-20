@@ -53,7 +53,7 @@ func main() {
 }
 
 func run(ctx context.Context, args []string, in io.Reader, out io.Writer) error {
-	usage := errors.New("usage: arclet init | serve | secrets set NAME | sessions [after] | chat [session] | history [session [request]] | tui [session] | cancel SESSION REQUEST | schedule add|list|pause|resume|rm | import hermes --from PATH [--apply] | acp")
+	usage := errors.New("usage: arclet init | serve | secrets set NAME | sessions [after] | chat [session] | history [session [request]] | tui [session] | cancel SESSION REQUEST | schedule add|list|pause|resume|rm | import hermes --from PATH [--apply] | backup --out DIR [--include-key] | restore-drill --from FILE | acp")
 	if len(args) > 0 && args[0] == "import" {
 		return importHermes(ctx, args[1:], out)
 	}
@@ -67,6 +67,12 @@ func run(ctx context.Context, args []string, in io.Reader, out io.Writer) error 
 	}
 	if len(args) > 0 && args[0] == "schedule" {
 		return runSchedule(ctx, args[1:], out)
+	}
+	if len(args) > 0 && args[0] == "backup" {
+		return runBackup(ctx, args[1:], out)
+	}
+	if len(args) > 0 && args[0] == "restore-drill" {
+		return runRestoreDrill(ctx, args[1:], out)
 	}
 	if len(args) > 0 && args[0] == "sessions" {
 		if len(args) > 2 {
