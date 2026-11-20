@@ -26,3 +26,30 @@ Arclet status is against `origin/integration/w1` (fetched 2026-11-20). Backlog I
 | Model capability metadata catalog | `agent/model_metadata.py`, `agent/models_dev.py`, `agent/model_metadata_cache.py` | unknown | none | later — needed to gate image input (A10); static map suffices | A10 |
 | Mixture-of-agents loop | `agent/moa_loop.py`, `agent/moa_alternation.py`, `agent/moa_trace.py` | unknown | none | drop — no inventory evidence, heavy orchestration | — |
 | Onboarding flows | `agent/onboarding_flow.py`, `agent/onboarding_session.py`, `hermes_cli/onboarding_run.py` | unknown | none | drop — Arclet targets a single operator; docs replace onboarding | — |
+
+## 2. Tools by toolset
+
+Toolsets are declared in `toolsets.py` (`TOOLSETS`); implementations live under `tools/`.
+
+| capability | Hermes source path | Terminus uses it? | Arclet status | proposal | backlog ID |
+|---|---|---|---|---|---|
+| file ops (read/write/edit/search) | `tools/file_tools.py`, `tools/file_operations.py`, `tools/file_tools_write_guards.py` | yes (bounded read workflow) | none | keep-v1 — bounded read/list/search (A2); write/shell behind approval | A2 |
+| terminal + process management | `tools/terminal_tool.py`, `tools/process_registry.py`, `tools/terminal_tool_sudo.py` | yes (approval-gated shell in scope) | none | later — approval-gated shell after A2/A3; sandbox (S6) late | A2/C9 |
+| browser automation (CDP sessions) | `tools/browser_tool.py`, `tools/browser_session.py`, `tools/browser_supervisor.py`, `tools/browser_cdp_tool.py` | unknown | none | drop for v1 — large surface; revisit only if a named workflow needs it | — |
+| web search/extract | `tools/web_tools.py`, `tools/web_tools_extract.py`, `tools/web_result_cache.py` | unknown | none | later — likely needed for research workflows | F5 |
+| vision (image analysis) | `tools/vision_tools.py`, `tools/vision_tools_image_prep.py` | unknown | none | later — pair with image input A10 | A10 |
+| image/video generation | `tools/image_generation_tool.py`, `tools/video_generation_tool.py` | unknown | none | drop — no inventory evidence | — |
+| TTS / transcription (voice) | `tools/tts_tool.py`, `tools/transcription_tools.py`, `tools/voice_mode.py`, `tools/wake_word.py` | unknown | none | drop | — |
+| memory (persistent notes + user profile) | `tools/memory_tool.py`, `agent/memory_manager.py` | yes (MEMORY/USER import, D3) | none — only per-session note (`internal/engine/conversation.go` `runMemory`) | keep-v1 — cross-session memory is D3 | D3 |
+| skills (catalog + selection) | `tools/skills_tool.py`, `tools/skills_hub*.py`, `agent/skill_*.py` | yes (skill catalog + selection, D3) | partial — one explicitly selected `SKILL.md` frozen per turn (`cmd/arclet/skill.go`); no catalog/hub/install | keep-v1 — selection done; catalog later | D3 |
+| delegation (subagents) | `tools/delegate_tool.py`, `tools/async_delegation.py`, `agent/subagent_lifecycle.py` | unknown | none | later — engine.Spawn (A8); T3 keeps its own delegation | A8 |
+| code execution (Python + tool calls) | `tools/code_execution_tool.py`, `tools/code_kernel.py` | unknown | none | drop — requires sandbox (S6, late) | C9 |
+| cronjob manage (in-chat scheduling) | `tools/cronjob_tools.py` | yes (cron/scheduler workflows) | partial — durable one-shot+cron prompts (`internal/engine/schedule.go`, B7 W1); no in-chat job management | keep-v1 — B7 in flight; in-chat manage later | B7 |
+| messaging send | `tools/send_message_tool.py`, `tools/send_message_targets.py`, `tools/bot_mode_dm.py` | yes (messaging identity/threading contracts) | none | later — B6 one channel after core | B6 |
+| MCP client (consume MCP servers) | `tools/mcp_tool.py` + `tools/mcp_tool_*.py`, `tools/mcp_oauth.py` | yes (editor MCP via ACP, D4) | none | keep-v1 — one stdio server per D4 | D4 |
+| session search | `tools/session_search_tool.py` | yes (P9: imported history searchable) | none | later — after D1 import | D1 |
+| todo planning | `tools/todo_tool.py` | unknown | none | drop | — |
+| clarify (ask user) | `tools/clarify_tool.py`, `tools/clarify_gateway.py` | unknown | none | drop for v1 | — |
+| kanban boards | `tools/kanban_tools.py` | unknown | none | drop — orchestration layer, not agent core | — |
+| computer use | `tools/computer_use_tool.py`, `tools/computer_use/` | unknown | none | drop | — |
+| discord/feishu/x read tools, connections, desktop UI, catalog | `tools/discord_tool.py`, `tools/feishu_doc_tool.py`, `tools/x_search_tool.py`, `tools/desktop_ui.py` | unknown | none | drop | — |
