@@ -33,7 +33,7 @@ type Snapshot struct {
 }
 
 type Summary struct {
-	Sessions, Messages, Titles, Parents, Tools, SkippedSessions, SkippedMessages, Rewound int
+	Sessions, Messages, Titles, Parents, Tools, SkippedSessions, SkippedMessages, Rewound, ModelOnly int
 }
 
 type session struct {
@@ -142,23 +142,33 @@ func (s *Snapshot) readSessions(ctx context.Context, db *sql.DB) error {
 }
 
 func (s *Snapshot) readMessages(ctx context.Context, db *sql.DB) error {
-	// Older stores have no soft-deletion columns; every row was active.
-	var hasActive, hasCompacted int
-	if err := db.QueryRowContext(ctx, `SELECT count(*) FILTER (WHERE name='active'), count(*) FILTER (WHERE name='compacted')
-		FROM pragma_table_info('messages')`).Scan(&hasActive, &hasCompacted); err != nil {
+	// Older stores lack later columns: every row was active, uncompacted and
+	// user-visible. Summary, hidden and model-only rows are Hermes scaffolding
+	// (compaction summaries carry operator instructions); they never replay.
+	columns := map[string]string{"active": "1", "compacted": "0", "_compressed_summary": "0", "display_kind": "NULL", "display_metadata": "NULL"}
+	names, err := db.QueryContext(ctx, `SELECT name FROM pragma_table_info('messages')`)
+	if err != nil {
 		return errSchema
 	}
-	active, compacted := "1", "0"
-	if hasActive != 0 {
-		active = "active"
+	for names.Next() {
+		var name string
+		if names.Scan(&name) != nil {
+			names.Close()
+			return errSchema
+		}
+		if _, ok := columns[name]; ok {
+			columns[name] = `"` + name + `"`
+		}
 	}
-	if hasCompacted != 0 {
-		compacted = "compacted"
+	if names.Close() != nil || names.Err() != nil {
+		return errSchema
 	}
 	query := fmt.Sprintf(`SELECT id, %s, %s, %s, %s,
-		CASE WHEN typeof(timestamp) IN ('integer','real') THEN timestamp END, %s, %s
+		CASE WHEN typeof(timestamp) IN ('integer','real') THEN timestamp END, %s, %s,
+		coalesce(%s, 0) <> 0 OR coalesce(%s, '') = 'hidden', %s
 		FROM messages ORDER BY id LIMIT %d`, text("session_id", 256), text("role", 32), text("content", maxText),
-		text("tool_calls", maxText), active, compacted, maxMessages+1)
+		text("tool_calls", maxText), columns["active"], columns["compacted"], columns["_compressed_summary"],
+		columns["display_kind"], text(columns["display_metadata"], maxText), maxMessages+1)
 	rows, err := db.QueryContext(ctx, query)
 	if err != nil {
 		return errSchema
@@ -172,13 +182,19 @@ func (s *Snapshot) readMessages(ctx context.Context, db *sql.DB) error {
 		var m message
 		var id, raw, calls string
 		var a, c int
-		if rows.Scan(&m.ID, &id, &m.Role, &raw, &calls, &m.Timestamp, &a, &c) != nil ||
+		var scaffold bool
+		var meta string
+		if rows.Scan(&m.ID, &id, &m.Role, &raw, &calls, &m.Timestamp, &a, &c, &scaffold, &meta) != nil ||
 			m.ID <= 0 || s.sessions[id] == nil || !finite(m.Timestamp) || a < 0 || a > 1 || c < 0 || c > 1 {
 			s.SkippedMessages++
 			continue
 		}
 		if a == 0 && c == 0 {
 			s.Rewound++
+			continue
+		}
+		if scaffold || modelOnly(meta) {
+			s.ModelOnly++
 			continue
 		}
 		tool, ok := m.decode(raw, calls)
@@ -202,6 +218,30 @@ func (s *Snapshot) readMessages(ctx context.Context, db *sql.DB) error {
 		return errSchema
 	}
 	return nil
+}
+
+// modelOnly mirrors Hermes's display filter: metadata may carry one extra
+// string layer. Unreadable metadata is treated as model-only (fail closed).
+func modelOnly(meta string) bool {
+	if meta == "" {
+		return false
+	}
+	var v any = meta
+	for range 3 {
+		text, ok := v.(string)
+		if !ok {
+			break
+		}
+		if json.Unmarshal([]byte(text), &v) != nil {
+			return true
+		}
+	}
+	obj, ok := v.(map[string]any)
+	if !ok {
+		return v != nil
+	}
+	flag, present := obj["model_only"]
+	return present && flag != nil && flag != false && flag != float64(0) && flag != ""
 }
 
 func (m *message) decode(raw, calls string) (tool, ok bool) {
@@ -231,7 +271,7 @@ func (m *message) decode(raw, calls string) (tool, ok bool) {
 			}
 			var texts []string
 			for _, p := range parts {
-				if p.Type == "text" {
+				if p.Type == "text" || strings.HasSuffix(p.Type, "_text") {
 					texts = append(texts, p.Text)
 				}
 			}

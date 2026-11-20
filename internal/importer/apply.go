@@ -4,10 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"maps"
 	"slices"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -78,7 +80,11 @@ func (s *Snapshot) Apply(ctx context.Context, pool *pgxpool.Pool) (sessions, mes
 			if collision {
 				return sessions, messages, errors.New("Hermes destination ID is already used by an unrelated session")
 			}
-			return sessions, messages, errors.New("cannot commit Hermes session to PostgreSQL; rerun the same import to reconcile")
+			var pgErr *pgconn.PgError
+			if errors.As(err, &pgErr) {
+				return sessions, messages, fmt.Errorf("cannot commit Hermes session to PostgreSQL (SQLSTATE %s); rerun the same import to reconcile", pgErr.Code)
+			}
+			return sessions, messages, errors.New("cannot commit Hermes session to PostgreSQL (connection or transaction failure); rerun the same import to reconcile")
 		}
 		sessions += addedSessions
 		messages += addedMessages
