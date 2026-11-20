@@ -53,3 +53,41 @@ Toolsets are declared in `toolsets.py` (`TOOLSETS`); implementations live under 
 | kanban boards | `tools/kanban_tools.py` | unknown | none | drop — orchestration layer, not agent core | — |
 | computer use | `tools/computer_use_tool.py`, `tools/computer_use/` | unknown | none | drop | — |
 | discord/feishu/x read tools, connections, desktop UI, catalog | `tools/discord_tool.py`, `tools/feishu_doc_tool.py`, `tools/x_search_tool.py`, `tools/desktop_ui.py` | unknown | none | drop | — |
+
+## 3. Front doors
+
+| capability | Hermes source path | Terminus uses it? | Arclet status | proposal | backlog ID |
+|---|---|---|---|---|---|
+| CLI chat loop (owner-socket interactive) | `cli.py`, `hermes_cli/main.py`, `hermes_cli/cli_stream_mixin.py`, `hermes_cli/cli_session_mixin.py` | yes (talk/leave/reopen workflow) | partial — owner Unix-socket CLI (`cmd/arclet/main.go`) | keep-v1 — baseline already proven | — |
+| TUI | `ui-tui/` (Ink/React), `tui_gateway/` | yes | partial — basic TUI (`cmd/arclet/tui.go`); picker/markdown/streaming/multiline missing | keep-v1 | B4 |
+| ACP stdio server | `acp_adapter/server.py`, `acp_adapter/session.py`, `acp_adapter/permissions.py`, `acp_adapter/edit_approval.py` | yes (T3 Code; fork contracts pinned) | partial — stdio text pilot (`cmd/arclet/acp.go`); load/permission/edit-approval missing | keep-v1 | B1/B2 |
+| ACP gateway-hosted mode + stdio relay | `acp_adapter/gateway_server.py`, `acp_adapter/relay.py`, `gateway/session_acp_lifecycle.py` | yes (hosted connections) | none | later — only after stdio B2 is proven | B2 |
+| Editor MCP over ACP | `acp_adapter/mcp_tunnel.py` (fork), `gateway/session_local_mcp.py` | yes (tool authority bound to session) | none | keep-v1 after A1 | B3 |
+| Web UI + web server | `web/` (React/Vite), `hermes_cli/web_server*.py`, `gateway/webapp_listener.py` | unknown (inventory defers web attach) | none | later | B5 |
+| API server platform | `gateway/platforms/api_server*.py`, `gateway/run_api.py` | unknown | none | drop for v1 | — |
+| Desktop app | `hermes_cli/main_desktop.py`, `hermes_cli/desktop_*.py` | unknown | none | drop | — |
+| Platform adapter: discord | `plugins/platforms/discord/`, `gateway/platforms/base.py` | candidate (operator alert channel) | none | later — B6 first channel | B6 |
+| Platform adapter: email | `plugins/platforms/email/` | candidate (operator alert channel) | none | later — B6 | B6 |
+| Platform adapter: a2a | `plugins/platforms/a2a/` | unknown | none | drop | — |
+| Platform adapter: bluebubbles | `plugins/platforms/bluebubbles/` | unknown | none | drop | — |
+| Platform adapter: buzz | `plugins/platforms/buzz/` | unknown | none | drop | — |
+| Platform adapter: dingtalk | `plugins/platforms/dingtalk/` | unknown | none | drop | — |
+| Platform adapter: feishu | `plugins/platforms/feishu/` | unknown | none | drop | — |
+| Platform adapter: google_chat | `plugins/platforms/google_chat/` | unknown | none | drop | — |
+| Platform adapter: irc | `plugins/platforms/irc/` | unknown | none | drop | — |
+| Platform adapter: line | `plugins/platforms/line/` | unknown | none | drop | — |
+| Platform adapter: matrix | `plugins/platforms/matrix/` | unknown | none | drop | — |
+| Platform adapter: mattermost | `plugins/platforms/mattermost/` | unknown | none | drop | — |
+| Platform adapter: ntfy | `plugins/platforms/ntfy/` | unknown | none | drop | — |
+| Platform adapter: photon | `plugins/platforms/photon/` | unknown | none | drop | — |
+| Platform adapter: qqbot | `plugins/platforms/qqbot/` | unknown | none | drop | — |
+| Platform adapter: raft | `plugins/platforms/raft/` | unknown | none | drop | — |
+| Platform adapter: signal | `plugins/platforms/signal/` | unknown | none | drop | — |
+| Platform adapter: simplex | `plugins/platforms/simplex/` | unknown | none | drop | — |
+| Platform adapter: slack | `plugins/platforms/slack/` | unknown | none | drop | — |
+| Platform adapter: sms | `plugins/platforms/sms/` | unknown | none | drop | — |
+| Platform adapter: teams | `plugins/platforms/teams/` | unknown | none | drop | — |
+| Platform adapter: telegram | `plugins/platforms/telegram/` | unknown | none | drop | — |
+| Platform adapter: wecom | `plugins/platforms/wecom/` | unknown | none | drop | — |
+| Platform adapter: weixin | `plugins/platforms/weixin/` | unknown | none | drop | — |
+| Platform adapter: whatsapp | `plugins/platforms/whatsapp/`, `whatsapp_cloud/` | unknown | none | drop | — |
