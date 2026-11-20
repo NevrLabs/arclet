@@ -173,8 +173,8 @@ class Soak:
                 raise
 
     def post(self, session, request, prompt):
-        assert self.http('POST', f'/session/{session}', 202, {'request': request, 'prompt': prompt}) == {
-            'request': request, 'state': 'accepted'}
+        ack = self.http('POST', f'/session/{session}', 202, {'request': request, 'prompt': prompt})
+        assert ack['request'] == request and ack['state'] == 'accepted', ack
         self.expected[prompt] = (session, request, False)
 
     def snapshot(self, final=False):
@@ -219,6 +219,33 @@ class Soak:
             assert not pending, ('work did not settle', sorted(pending))
         self.checks += 1
         return rows, pending
+
+    def chat(self, session, prompt):
+        assert self.cli('chat', session, prompt=prompt + '\n').endswith(f'Arclet: {ANSWER}\n> ')
+        # The scriptable client chooses its own request ID. Read it by the
+        # unique fixture prompt, then require that same ID on every snapshot.
+        request = self.sql(f"""SELECT s.request_id FROM arclet_core.submission s
+            JOIN arclet_core.task t ON t.id=s.task_id
+            WHERE s.session_id='{session}' AND t.input #>> '{{}}'='{prompt}'""")
+        assert len(request) == 32 and all(c in '0123456789abcdef' for c in request), (prompt, request)
+        self.expected[prompt] = (session, request, False)
+
+    def schedule(self, session, prompt):
+        at = int(time.time()) + 1
+        output = self.cli('schedule', 'add', '-session', session, '-name', prompt,
+                          '-at', time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(at)), prompt)
+        schedule_id = int(output.split()[2])
+        self.expected[prompt] = (session, f'sched-{schedule_id}-{at}', True)
+
+    def cancel_stream(self, session, request, prompt):
+        def streaming():
+            with self.provider.lock:
+                return prompt in self.provider.started
+
+        until(streaming, 5, f'{prompt} first provider chunk')
+        result = self.http('POST', f'/session/{session}/{request}/cancel')
+        assert result['request'] == request and result['state'] == 'cancelled' and not result.get('text'), result
+        self.cancelled.add(prompt)
 
     def warmup(self):
         prompt, session, request = 'soak-crash-0', 'warmup', 'crash-0'
