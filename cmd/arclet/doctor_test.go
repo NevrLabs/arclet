@@ -98,14 +98,16 @@ func pinDoctorEnv(t *testing.T, home string) {
 	t.Setenv("ARCLET_ALLOW_PLAINTEXT_SECRET", "")
 }
 
-// doctorHome creates a mode-0700 install home (t.TempDir alone does not
-// satisfy the private-directory rule everywhere).
+// doctorHome creates a short, mode-0700 install home. t.TempDir paths are
+// long enough to exceed the 104-byte macOS sun_path limit once "gateway.sock"
+// is appended, and its per-test subdirectory is created 0777&~umask, not 0700.
 func doctorHome(t *testing.T) string {
 	t.Helper()
-	home := filepath.Join(t.TempDir(), "home")
-	if err := os.Mkdir(home, 0o700); err != nil {
+	home, err := os.MkdirTemp("", "d")
+	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { os.RemoveAll(home) })
 	return home
 }
 
