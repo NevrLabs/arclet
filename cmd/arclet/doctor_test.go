@@ -421,12 +421,17 @@ func TestStatusHandlerCounts(t *testing.T) {
 
 func TestStatusPrint(t *testing.T) {
 	var out bytes.Buffer
-	printStatus(&out, statusReport{
-		Runtime: "abc123", UptimeSeconds: 90, Sessions: 3,
-		Tasks:           map[string]int{"ready": 1, "done": 7},
-		OldestReadySecs: 45, RunningAttempts: 1,
-		EnabledSchedules: 2, NextSchedule: "2026-11-21T10:00:00Z",
-	})
+	rep := statusReport{
+		Runtime:          "abc123",
+		UptimeSeconds:    90,
+		Sessions:         3,
+		Tasks:            map[string]int{"ready": 1, "done": 7},
+		OldestReadySecs:  45,
+		RunningAttempts:  1,
+		EnabledSchedules: 2,
+		NextSchedule:     "2026-11-21T10:00:00Z",
+	}
+	printStatus(&out, rep)
 	want := strings.Join([]string{
 		"runtime    abc123",
 		"uptime     1m30s",

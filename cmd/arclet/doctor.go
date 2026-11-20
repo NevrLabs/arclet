@@ -136,7 +136,7 @@ func doctorChecks(ctx context.Context) []check {
 	client, name, err := providerCheck()
 	info := ""
 	if err == nil {
-		scheme, _ := strings.Cut(client.Endpoint, ":")
+		scheme, _, _ := strings.Cut(client.Endpoint, ":")
 		info = scheme + " endpoint, model " + client.Model
 	}
 	add("provider", info, err)
