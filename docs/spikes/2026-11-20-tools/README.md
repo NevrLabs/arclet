@@ -23,3 +23,7 @@ Base `spike/s1-engine` @ `2c1bd3e`. All runs on the MacBook through `scripts/mac
 - Linux runtime (macOS only). `O_NONBLOCK`/`os.Root` behavior on Linux is expected to match but was not run.
 - Clients: TUI/ACP show a tool turn as pending until its final answer; intermediate assistant text of a tool step is written to `live` like any stream (relevant to the stream lane's deltas).
 - Tool traffic of earlier turns is not replayed into later turns' context (only the final answers).
+
+## Merged onto wave-1 base (`66b5bd1`)
+
+Only conflict: `preview-smoke.py` (stream Stop section and tool round trip both kept). [merged-66b5bd1.log](merged-66b5bd1.log): full MacBook gate exit 0, 81 top-level / 162 subtests PASS, 3 skips, 0 FAIL, 15 smoke PASS, no vulnerabilities. sha256 `6d75008fce46a1b5bf369f042ead7794e9c6ddf996c9051c0fd8bae4ea8a6802`
