@@ -27,6 +27,7 @@ import (
 	"github.com/NevrLabs/arclet/internal/openai"
 	"github.com/NevrLabs/arclet/internal/secrets"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 type turn struct {
@@ -53,7 +54,7 @@ func main() {
 }
 
 func run(ctx context.Context, args []string, in io.Reader, out io.Writer) error {
-	usage := errors.New("usage: arclet init | serve | secrets set NAME | sessions [after] | chat [session] | history [session [request]] | tui [session] | cancel SESSION REQUEST | schedule add|list|pause|resume|rm | import hermes --from PATH [--apply] | acp")
+	usage := errors.New("usage: arclet init | serve | doctor | status | secrets set NAME | sessions [after] | chat [session] | history [session [request]] | tui [session] | cancel SESSION REQUEST | schedule add|list|pause|resume|rm | import hermes --from PATH [--apply] | acp")
 	if len(args) > 0 && args[0] == "import" {
 		return importHermes(ctx, args[1:], out)
 	}
@@ -67,6 +68,17 @@ func run(ctx context.Context, args []string, in io.Reader, out io.Writer) error 
 	}
 	if len(args) > 0 && args[0] == "schedule" {
 		return runSchedule(ctx, args[1:], out)
+	}
+	if len(args) == 1 && args[0] == "doctor" {
+		return runDoctor(ctx, out)
+	}
+	if len(args) == 1 && args[0] == "status" {
+		client, err := gatewayClient()
+		if err != nil {
+			return err
+		}
+		defer client.CloseIdleConnections()
+		return runStatus(ctx, client, out)
 	}
 	if len(args) > 0 && args[0] == "sessions" {
 		if len(args) > 2 {
@@ -243,7 +255,8 @@ func show(out io.Writer, t turn) {
 	}
 }
 
-func socketPath(create bool) (string, error) {
+// resolveHome returns the validated install home: ARCLET_HOME or ~/.arclet.
+func resolveHome() (string, error) {
 	home := os.Getenv("ARCLET_HOME")
 	if home == "" {
 		dir, err := os.UserHomeDir()
@@ -255,7 +268,14 @@ func socketPath(create bool) (string, error) {
 	if !filepath.IsAbs(home) {
 		return "", errors.New("ARCLET_HOME must be an absolute directory")
 	}
-	home = filepath.Clean(home)
+	return filepath.Clean(home), nil
+}
+
+func socketPath(create bool) (string, error) {
+	home, err := resolveHome()
+	if err != nil {
+		return "", err
+	}
 	if create {
 		if err := os.Mkdir(home, 0700); err != nil && !errors.Is(err, os.ErrExist) {
 			return "", err
@@ -289,10 +309,9 @@ func databaseCommand(ctx context.Context, cmd, name string, in io.Reader) error 
 		return errors.New("cannot connect to PostgreSQL")
 	}
 	// Live cursors count Unicode code points in PostgreSQL substr(); that
-	// holds only for a UTF-8 database.
-	var encoding string
-	if err := pool.QueryRow(ctx, `SHOW server_encoding`).Scan(&encoding); err != nil || encoding != "UTF8" {
-		return errors.New("Arclet requires a UTF8-encoded PostgreSQL database")
+	// holds only for a UTF-8 database. Shared with arclet doctor.
+	if _, err := encodingCheck(ctx, pool); err != nil {
+		return err
 	}
 	path, err := socketPath(cmd != "secrets")
 	if err != nil {
@@ -321,16 +340,8 @@ func databaseCommand(ctx context.Context, cmd, name string, in io.Reader) error 
 		}
 		return nil
 	}
-	var exists bool
-	if err := pool.QueryRow(ctx, `SELECT to_regclass('arclet_core.task') IS NOT NULL`).Scan(&exists); err != nil || !exists {
-		return errors.New("Arclet schema unavailable; initialize the database first")
-	}
-	// ponytail: one probe per schema block until versioned migrations (A7).
-	if err := pool.QueryRow(ctx, `SELECT to_regclass('arclet_core.schedule') IS NOT NULL`).Scan(&exists); err != nil || !exists {
-		return errors.New("Arclet schema predates schedules; apply the `-- lane: sched` block of internal/engine/schema.sql (docs/plans/schedules.md)")
-	}
-	if err := pool.QueryRow(ctx, `SELECT to_regclass('arclet_core.hermes_message') IS NOT NULL`).Scan(&exists); err != nil || !exists {
-		return errors.New("Arclet schema predates the Hermes archive; apply the `-- lane: import` block of internal/engine/schema.sql (docs/plans/hermes-import.md)")
+	if err := schemaCheck(ctx, pool); err != nil {
+		return err
 	}
 	if cmd == "secrets" {
 		if f, ok := in.(*os.File); ok {
@@ -351,24 +362,12 @@ func databaseCommand(ctx context.Context, cmd, name string, in io.Reader) error 
 		defer clear(token)
 		return secrets.Set(ctx, pool, key, name, token)
 	}
-	client := openai.Client{Endpoint: os.Getenv("ARCLET_ENDPOINT"), Model: os.Getenv("ARCLET_MODEL")}
-	if client.Endpoint == "" || strings.TrimSpace(client.Model) == "" {
-		return errors.New("set ARCLET_ENDPOINT and ARCLET_MODEL")
-	}
-	needsCredential, err := openai.RequiresCredential(client.Endpoint)
+	client, name, err := providerCheck()
 	if err != nil {
 		return err
 	}
-	name = os.Getenv("ARCLET_PROVIDER_SECRET")
 	var model engine.Model = client
 	if name != "" {
-		scheme, _, _ := strings.Cut(client.Endpoint, ":")
-		if strings.EqualFold(scheme, "http") && os.Getenv("ARCLET_ALLOW_PLAINTEXT_SECRET") != "1" {
-			return errors.New("provider secret over loopback HTTP requires ARCLET_ALLOW_PLAINTEXT_SECRET=1; prefer HTTPS")
-		}
-		if !validID(name) {
-			return errors.New("invalid ARCLET_PROVIDER_SECRET name")
-		}
 		key, err := secrets.ReadKey(home)
 		if err != nil {
 			return err
@@ -386,10 +385,66 @@ func databaseCommand(ctx context.Context, cmd, name string, in io.Reader) error 
 			call.APIKey = token
 			return call.Open(ctx, input)
 		})
-	} else if needsCredential {
-		return errors.New("set ARCLET_PROVIDER_SECRET for a remote endpoint")
 	}
 	return serve(ctx, &engine.Engine{Pool: pool, Runtime: newID(), Lim: lim, Model: model})
+}
+
+// encodingCheck verifies the server encoding (shared with doctor).
+func encodingCheck(ctx context.Context, pool *pgxpool.Pool) (string, error) {
+	var encoding string
+	if err := pool.QueryRow(ctx, `SHOW server_encoding`).Scan(&encoding); err != nil || encoding != "UTF8" {
+		return "", errors.New("Arclet requires a UTF8-encoded PostgreSQL database")
+	}
+	return encoding, nil
+}
+
+// schemaCheck refuses a schema the gateway cannot serve (shared with doctor).
+// The A7 migrations lane replaces these per-table probes with schema_version.
+func schemaCheck(ctx context.Context, pool *pgxpool.Pool) error {
+	var exists bool
+	if err := pool.QueryRow(ctx, `SELECT to_regclass('arclet_core.task') IS NOT NULL`).Scan(&exists); err != nil || !exists {
+		return errors.New("Arclet schema unavailable; initialize the database first")
+	}
+	var present int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM pg_attribute
+		WHERE attrelid = 'arclet_core.task'::regclass AND attname = 'created_at' AND NOT attisdropped`).Scan(&present); err != nil || present == 0 {
+		return errors.New("Arclet schema predates status reporting; apply the `-- lane: doctor` block of internal/engine/schema.sql")
+	}
+	// ponytail: one probe per schema block until versioned migrations (A7).
+	if err := pool.QueryRow(ctx, `SELECT to_regclass('arclet_core.schedule') IS NOT NULL`).Scan(&exists); err != nil || !exists {
+		return errors.New("Arclet schema predates schedules; apply the `-- lane: sched` block of internal/engine/schema.sql (docs/plans/schedules.md)")
+	}
+	if err := pool.QueryRow(ctx, `SELECT to_regclass('arclet_core.hermes_message') IS NOT NULL`).Scan(&exists); err != nil || !exists {
+		return errors.New("Arclet schema predates the Hermes archive; apply the `-- lane: import` block of internal/engine/schema.sql (docs/plans/hermes-import.md)")
+	}
+	return nil
+}
+
+// providerCheck validates ARCLET_ENDPOINT/ARCLET_MODEL and the
+// plaintext-secret rule shared by serve and doctor. It returns the configured
+// client and credential name ("" if none).
+func providerCheck() (openai.Client, string, error) {
+	client := openai.Client{Endpoint: os.Getenv("ARCLET_ENDPOINT"), Model: os.Getenv("ARCLET_MODEL")}
+	if client.Endpoint == "" || strings.TrimSpace(client.Model) == "" {
+		return client, "", errors.New("set ARCLET_ENDPOINT and ARCLET_MODEL")
+	}
+	needsCredential, err := openai.RequiresCredential(client.Endpoint)
+	if err != nil {
+		return client, "", err
+	}
+	name := os.Getenv("ARCLET_PROVIDER_SECRET")
+	if name != "" {
+		scheme, _, _ := strings.Cut(client.Endpoint, ":")
+		if strings.EqualFold(scheme, "http") && os.Getenv("ARCLET_ALLOW_PLAINTEXT_SECRET") != "1" {
+			return client, "", errors.New("provider secret over loopback HTTP requires ARCLET_ALLOW_PLAINTEXT_SECRET=1; prefer HTTPS")
+		}
+		if !validID(name) {
+			return client, "", errors.New("invalid ARCLET_PROVIDER_SECRET name")
+		}
+	} else if needsCredential {
+		return client, "", errors.New("set ARCLET_PROVIDER_SECRET for a remote endpoint")
+	}
+	return client, name, nil
 }
 
 func privateSecretInput(info os.FileInfo) bool {
@@ -482,6 +537,10 @@ func serve(ctx context.Context, e *engine.Engine) error {
 	})
 	mux.HandleFunc("GET /sessions", func(w http.ResponseWriter, r *http.Request) {
 		readSessions(w, r, e)
+	})
+	start := time.Now()
+	mux.HandleFunc("GET /status", func(w http.ResponseWriter, r *http.Request) {
+		writeStatus(w, r, e, start)
 	})
 	mux.HandleFunc("GET /session/{session}", func(w http.ResponseWriter, r *http.Request) {
 		readTurns(w, r, e, false)

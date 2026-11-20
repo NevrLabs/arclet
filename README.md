@@ -26,6 +26,12 @@ Arclet is a Go agent runtime with PostgreSQL-backed sessions. The local preview 
 
 To use one local skill, put `$ARCLET_HOME/skills/<name>/SKILL.md` in place (default home: `~/.arclet`) and set `ARCLET_SKILL=<name>` before starting `serve`. Use a trusted file with YAML frontmatter and a Markdown body, at most 8 KiB. Arclet sends the file as model instructions; it does not run commands from it. Edits apply to new turns after restart, not previously accepted turns. Skill text is retained with the turn in PostgreSQL and backups; never put secrets in it.
 
+## Check the installation
+
+`./arclet doctor` works offline (the gateway check only probes the socket) and prints one line per check with an actionable fix: `ARCLET_HOME` (exists, mode 0700, owned by you), the secret key (validated through the same reader the gateway uses; never printed), `ARCLET_DSN` (reported by transport type only — unix socket, loopback TCP, or remote TCP with its sslmode; the DSN itself is never shown), database reachability, UTF8 server encoding, schema presence, the provider endpoint/model and the loopback plaintext-secret rule, the stored provider credential (decrypted only to confirm it resolves), and the gateway socket. It exits 1 when any check fails. Run it before `init`, after `init`, and whenever `serve` refuses to start.
+
+`./arclet status` needs a running gateway and prints aligned counts only: runtime id, uptime, session count, tasks by state, the age of the oldest ready task, running attempts, and enabled schedules with their next fire time. It never prints prompts, history text or secrets.
+
 - [ADR 0001: arclet core](docs/adr/0001-arclet-core.md)
 - [First-use acceptance gates](docs/plans/first-usable-agent.md)
 

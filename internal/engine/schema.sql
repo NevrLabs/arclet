@@ -150,5 +150,9 @@ CREATE INDEX hermes_message_replay ON arclet_core.hermes_message (session_id, so
 CREATE INDEX task_history ON arclet_core.task (session_id, kind, id);
 ALTER TABLE arclet_core.submission ADD CONSTRAINT submission_request_id_format
   CHECK (request_id COLLATE "C" ~ '^[A-Za-z0-9_-]{1,64}$');
+
+-- lane: doctor (C4 `arclet status`): task creation time for queue-age reporting.
+ALTER TABLE task ADD COLUMN created_at timestamptz NOT NULL DEFAULT clock_timestamp();
+
 -- Do not leave the initialization connection on the DDL search path.
 SET search_path = pg_catalog;

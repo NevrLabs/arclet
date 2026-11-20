@@ -1,0 +1,319 @@
+package main
+
+// C4: `arclet doctor` prints one actionable OK/FAIL line per install check and
+// exits nonzero when something needs fixing; the gateway's GET /status feeds
+// `arclet status` with counts only. Neither command prints DSN, key or token
+// material: doctor shows the DSN's transport type, and decrypts a stored
+// provider secret only to discard it.
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/netip"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/NevrLabs/arclet/internal/engine"
+	"github.com/NevrLabs/arclet/internal/secrets"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+var errSkipped = errors.New("skipped: fix the failures above")
+
+type check struct {
+	name string
+	info string // detail on an OK line; never secret material
+	err  error  // nil = OK
+}
+
+func runDoctor(ctx context.Context, out io.Writer) error {
+	failed := false
+	for _, c := range doctorChecks(ctx) {
+		if c.err != nil {
+			failed = true
+			fmt.Fprintf(out, "FAIL  %s: %v\n", c.name, c.err)
+			continue
+		}
+		if c.info != "" {
+			fmt.Fprintf(out, "OK    %s %s\n", c.name, c.info)
+		} else {
+			fmt.Fprintf(out, "OK    %s\n", c.name)
+		}
+	}
+	if failed {
+		return errors.New("arclet doctor: fix the FAIL lines above, then run it again")
+	}
+	return nil
+}
+
+// doctorChecks runs every probe once. Checks that cannot run because an
+// earlier one failed carry errSkipped so the output always has one line per
+// check. The ARCLET_DSN, key and token material never reach info or err text:
+// errors from the DSN or secrets paths are replaced by fixed wordings.
+func doctorChecks(ctx context.Context) []check {
+	cs := make([]check, 0, 9)
+	add := func(name, info string, err error) { cs = append(cs, check{name: name, info: info, err: err}) }
+	var key []byte
+	defer func() {
+		if key != nil {
+			clear(key)
+		}
+	}()
+
+	// ARCLET_HOME: the same validation the gateway client applies.
+	path, err := socketPath(false)
+	home := ""
+	switch {
+	case err == nil:
+		home = filepath.Dir(path)
+		add("ARCLET_HOME", home+" (mode 0700, owned by you)", nil)
+	case errors.Is(err, os.ErrNotExist):
+		add("ARCLET_HOME", "", errors.New("ARCLET_HOME is missing; run arclet init"))
+	default:
+		add("ARCLET_HOME", "", err)
+	}
+	if home == "" {
+		add("secret key", "", errSkipped)
+		add("gateway", "", errSkipped)
+	} else if read, keyErr := secrets.ReadKey(home); keyErr != nil {
+		if _, statErr := os.Stat(filepath.Join(home, "keys", "secret.key")); errors.Is(statErr, os.ErrNotExist) {
+			keyErr = fmt.Errorf("secret key is missing; run arclet init (%v)", keyErr)
+		}
+		add("secret key", "", keyErr)
+	} else {
+		key = read
+		add("secret key", "keys/secret.key (mode 0600)", nil)
+	}
+
+	// ARCLET_DSN: set, parseable, and described by transport type only.
+	dsn := os.Getenv("ARCLET_DSN")
+	var pool *pgxpool.Pool
+	if dsn == "" {
+		add("ARCLET_DSN", "", errors.New("not set; set ARCLET_DSN to a dedicated PostgreSQL 18 database"))
+	} else if _, err := pgxpool.ParseConfig(dsn); err != nil {
+		add("ARCLET_DSN", "", errors.New("cannot parse ARCLET_DSN; supply a valid PostgreSQL connection string"))
+	} else {
+		add("ARCLET_DSN", dsnKind(dsn), nil)
+		pool, err = engine.Connect(ctx, dsn, engine.DefaultLimits)
+		switch {
+		case errors.Is(err, engine.ErrInsecureTransport):
+			add("database", "", err)
+		case err != nil:
+			add("database", "", errors.New("invalid database configuration"))
+		default:
+			pingCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+			pingErr := pool.Ping(pingCtx)
+			cancel()
+			if pingErr != nil {
+				pool.Close()
+				pool = nil
+				add("database", "", errors.New("cannot connect to PostgreSQL; check the server and ARCLET_DSN"))
+			} else {
+				add("database", "reachable", nil)
+			}
+		}
+	}
+	if pool == nil {
+		add("server encoding", "", errSkipped)
+		add("schema", "", errSkipped)
+	} else {
+		defer pool.Close()
+		encoding, encErr := encodingCheck(ctx, pool)
+		add("server encoding", encoding, encErr)
+		add("schema", "arclet_core present", schemaCheck(ctx, pool))
+	}
+
+	// Provider endpoint/model and the plaintext-secret rule (shared with serve).
+	client, name, err := providerCheck()
+	info := ""
+	if err == nil {
+		scheme, _ := strings.Cut(client.Endpoint, ":")
+		info = scheme + " endpoint, model " + client.Model
+	}
+	add("provider", info, err)
+
+	// The stored provider secret must decrypt; the value is discarded.
+	switch {
+	case name == "":
+		add("provider secret", "not set", nil)
+	case pool == nil || key == nil:
+		add("provider secret", "", errSkipped)
+	default:
+		if _, err := secrets.Resolve(ctx, pool, key, name); err != nil {
+			add("provider secret", "", fmt.Errorf("cannot resolve the %s credential; store it again with arclet secrets set %s", name, name))
+		} else {
+			add("provider secret", name+" resolves", nil)
+		}
+	}
+
+	// Gateway: socket present and answering GET /sessions.
+	if home != "" {
+		add("gateway", "", gatewayCheck(path))
+	}
+	return cs
+}
+
+func gatewayCheck(path string) error {
+	info, err := os.Lstat(path)
+	switch {
+	case err != nil:
+		return errors.New("gateway socket missing; start the gateway with arclet serve")
+	case info.Mode()&os.ModeSocket == 0:
+		return errors.New("gateway socket path is occupied by a non-socket; remove it and start arclet serve")
+	}
+	client, err := gatewayClient()
+	if err != nil {
+		return err
+	}
+	defer client.CloseIdleConnections()
+	resp, err := client.Get("http://arclet/sessions")
+	if err != nil {
+		return errors.New("gateway socket did not answer; restart arclet serve")
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("gateway answered HTTP %d; restart arclet serve", resp.StatusCode)
+	}
+	return nil
+}
+
+// dsnKind classifies a DSN for display without echoing any of its text.
+func dsnKind(dsn string) string {
+	cfg, err := pgxpool.ParseConfig(dsn)
+	if err != nil {
+		return "unparseable"
+	}
+	c := cfg.ConnConfig
+	network, _ := pgconn.NetworkAddress(c.Host, c.Port)
+	ip, isIP := netip.ParseAddr(c.Host)
+	switch {
+	case network == "unix":
+		return "unix socket"
+	case strings.EqualFold(c.Host, "localhost") || (isIP == nil && ip.Unmap().IsLoopback()):
+		return "loopback TCP"
+	case c.TLSConfig != nil && !c.TLSConfig.InsecureSkipVerify:
+		return "remote TCP, sslmode=verify-full"
+	case c.TLSConfig != nil:
+		return "remote TCP, sslmode=verify-ca"
+	default:
+		return "remote TCP, no TLS"
+	}
+}
+
+// statusReport carries counts only: no prompts, text or secrets.
+type statusReport struct {
+	Runtime          string         `json:"runtime"`
+	UptimeSeconds    float64        `json:"uptime_seconds"`
+	Sessions         int            `json:"sessions"`
+	Tasks            map[string]int `json:"tasks"`
+	OldestReadySecs  float64        `json:"oldest_ready_seconds"` // -1 when nothing is ready
+	RunningAttempts  int            `json:"running_attempts"`
+	EnabledSchedules int            `json:"enabled_schedules"`
+	NextSchedule     string         `json:"next_schedule,omitempty"` // RFC3339, UTC
+}
+
+var taskStates = [...]string{"ready", "running", "sleeping", "waiting", "done", "faulted"}
+
+var statusSQL = func() string {
+	filters := make([]string, len(taskStates))
+	for i, state := range taskStates {
+		filters[i] = fmt.Sprintf("count(*) FILTER (WHERE state = '%s')", state)
+	}
+	return `SELECT
+  (SELECT count(*) FROM arclet_core.session),
+  (SELECT count(*) FROM arclet_core.attempt WHERE state = 'running'),
+  (SELECT coalesce(extract(epoch FROM clock_timestamp() - min(created_at)), -1)
+     FROM arclet_core.task WHERE state = 'ready'),
+  (SELECT count(*) FROM arclet_core.schedule WHERE enabled),
+  (SELECT min(next_run_at) FROM arclet_core.schedule WHERE enabled),
+  ` + strings.Join(filters, ", ") + `
+  FROM arclet_core.task`
+}()
+
+func writeStatus(w http.ResponseWriter, r *http.Request, e *engine.Engine, start time.Time) {
+	var sessions, attempts, schedules int
+	var oldestReady float64
+	var next sql.NullTime
+	var counts [len(taskStates)]int
+	dest := []any{&sessions, &attempts, &oldestReady, &schedules, &next}
+	for i := range counts {
+		dest = append(dest, &counts[i])
+	}
+	if err := e.Pool.QueryRow(r.Context(), statusSQL).Scan(dest...); err != nil {
+		http.Error(w, "cannot read status", http.StatusServiceUnavailable)
+		return
+	}
+	rep := statusReport{
+		Runtime:          e.Runtime,
+		UptimeSeconds:    time.Since(start).Seconds(),
+		Sessions:         sessions,
+		Tasks:            map[string]int{},
+		OldestReadySecs:  oldestReady,
+		RunningAttempts:  attempts,
+		EnabledSchedules: schedules,
+	}
+	for i, state := range taskStates {
+		if counts[i] > 0 {
+			rep.Tasks[state] = counts[i]
+		}
+	}
+	if next.Valid {
+		rep.NextSchedule = next.Time.UTC().Format(time.RFC3339)
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(rep)
+}
+
+func runStatus(ctx context.Context, client *http.Client, out io.Writer) error {
+	var rep statusReport
+	if err := exchange(ctx, client, http.MethodGet, "http://arclet/status", nil, &rep); err != nil {
+		return err
+	}
+	printStatus(out, rep)
+	return nil
+}
+
+func printStatus(out io.Writer, rep statusReport) {
+	states := make([]string, 0, len(taskStates))
+	for _, state := range taskStates {
+		if n := rep.Tasks[state]; n > 0 {
+			states = append(states, fmt.Sprintf("%s %d", state, n))
+		}
+	}
+	tasks := "none"
+	if len(states) > 0 {
+		tasks = strings.Join(states, ", ")
+	}
+	ready := "none"
+	if rep.OldestReadySecs >= 0 {
+		ready = humanAge(rep.OldestReadySecs)
+	}
+	schedules := fmt.Sprintf("%d enabled", rep.EnabledSchedules)
+	if rep.NextSchedule != "" {
+		schedules += ", next " + rep.NextSchedule
+	}
+	for _, row := range [][2]string{
+		{"runtime", rep.Runtime},
+		{"uptime", humanAge(rep.UptimeSeconds)},
+		{"sessions", strconv.Itoa(rep.Sessions)},
+		{"tasks", tasks},
+		{"ready age", ready},
+		{"attempts", fmt.Sprintf("%d running", rep.RunningAttempts)},
+		{"schedules", schedules},
+	} {
+		fmt.Fprintf(out, "%-10s %s\n", row[0], row[1])
+	}
+}
+
+func humanAge(seconds float64) string {
+	return time.Duration(seconds * float64(time.Second)).Round(time.Second).String()
+}

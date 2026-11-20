@@ -17,6 +17,16 @@ For PostgreSQL over non-loopback TCP, set `sslmode=verify-full` (preferred)
 or `sslmode=verify-ca` with a trusted database CA. Unix sockets and loopback
 TCP do not require TLS.
 
+Run `~/.local/bin/arclet doctor` after provisioning and again whenever the
+gateway refuses to start: it prints one OK/FAIL line per check (install
+directory, secret key, DSN transport type, database, encoding, schema,
+provider endpoint and stored credential, gateway socket) with a fix, and
+exits 1 when anything fails. It never prints the DSN, key or token values.
+While the service runs, `~/.local/bin/arclet status` prints counts only
+(sessions, tasks by state, oldest ready task age, running attempts, enabled
+schedules and the next fire time, runtime id, uptime) — no prompts or
+secrets.
+
 If `ARCLET_PROVIDER_SECRET` names a stored credential, use HTTPS. The gateway
 refuses to start with that credential on a loopback HTTP endpoint unless the
 service environment explicitly sets `ARCLET_ALLOW_PLAINTEXT_SECRET=1`.
