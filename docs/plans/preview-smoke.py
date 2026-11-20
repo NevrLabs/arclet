@@ -454,6 +454,66 @@ def hermes_import(binary, env, cli, query, provider):
     print('PASS: Hermes dry-run, historical apply, stable rerun, unchanged source and bounded continuation')
 
 
+def backup_drill(binary, env, query, home):
+    """Lane backup (C6): pg_dump backup + rehearsed restore drill on a populated DB."""
+    sessions = query('SELECT count(*) FROM arclet_core.session')
+    tasks = query('SELECT count(*) FROM arclet_core.task')
+    have_secrets = query('SELECT count(*) FROM arclet_core.secrets') != '0'
+    bdir = Path(home) / 'backups'
+    backup = subprocess.run([binary, 'backup', '--out', str(bdir)], env=env,
+                            text=True, capture_output=True, timeout=30)
+    assert backup.returncode == 0, f'backup failed: {backup.stderr}'
+    dumps = sorted(bdir.glob('arclet-*.dump'))
+    assert len(dumps) == 1, dumps
+    dump = dumps[0]
+    assert re.fullmatch(r'arclet-\d{8}T\d{6}Z\.dump', dump.name), dump.name
+    manifest = json.loads(dump.with_suffix('.json').read_text())
+    assert manifest['file'] == dump.name and manifest['bytes'] == dump.stat().st_size
+    assert manifest['sha256'] == sha256(dump.read_bytes()).hexdigest()
+    assert bdir.stat().st_mode & 0o777 == 0o700, oct(bdir.stat().st_mode)
+    assert dump.stat().st_mode & 0o777 == 0o600, oct(dump.stat().st_mode)
+    assert not (bdir / 'secret.key').exists(), 'the key must not be copied by default'
+    loose = Path(home) / 'loose-backups'
+    loose.mkdir(mode=0o755)
+    refused = subprocess.run([binary, 'backup', '--out', str(loose)], env=env,
+                             text=True, capture_output=True, timeout=5)
+    assert refused.returncode != 0 and '0700' in refused.stderr, 'loose backup directory accepted'
+    assert not any(loose.iterdir())
+    loose.rmdir()
+    drill = subprocess.run([binary, 'restore-drill', '--from', str(dump)], env=env,
+                           text=True, capture_output=True, timeout=60)
+    assert drill.returncode == 0, f'restore drill failed: {drill.stderr}'
+    assert f'{sessions} sessions' in drill.stdout and f'{tasks} tasks' in drill.stdout, drill.stdout
+    assert 'checksum ok' in drill.stdout and 'live database was not modified' in drill.stdout, drill.stdout
+    if have_secrets:
+        assert 'decrypts a stored secret' in drill.stdout, drill.stdout
+    bad = bdir / 'corrupt.dump'
+    data = bytearray(dump.read_bytes())
+    data[-1] ^= 0xff
+    bad.write_bytes(data)
+    bad.chmod(0o600)
+    lie = json.loads(dump.with_suffix('.json').read_text())
+    lie['file'] = 'corrupt.dump'
+    # First with a manifest that does not describe the dump: refused before
+    # any database work.
+    (bdir / 'corrupt.json').write_text(json.dumps(lie))
+    corrupt = subprocess.run([binary, 'restore-drill', '--from', str(bad)], env=env,
+                             text=True, capture_output=True, timeout=10)
+    assert corrupt.returncode != 0 and 'checksum' in corrupt.stderr, corrupt.stderr
+    # Then with a lying manifest that does match: pg_restore itself must fail.
+    lie['sha256'] = sha256(bad.read_bytes()).hexdigest()
+    (bdir / 'corrupt.json').write_text(json.dumps(lie))
+    lying = subprocess.run([binary, 'restore-drill', '--from', str(bad)], env=env,
+                           text=True, capture_output=True, timeout=60)
+    assert lying.returncode != 0 and 'pg_restore' in lying.stderr, lying.stderr
+    bad.unlink()
+    (bdir / 'corrupt.json').unlink()
+    assert query("SELECT count(*) FROM pg_database WHERE datname LIKE 'arclet_drill_%'") == '0', 'scratch database left behind'
+    assert query('SELECT count(*) FROM arclet_core.session') == sessions, 'the live database changed during the drill'
+    assert query('SELECT count(*) FROM arclet_core.task') == tasks, 'the live database changed during the drill'
+    print('PASS: backup and restore drill matched live counts, refused corrupted dumps, and left the live database untouched')
+
+
 def smoke(binary, home, provider):
     env = dict(os.environ, ARCLET_HOME=home, ARCLET_MODEL='fixture',
                ARCLET_PROVIDER_SECRET='fixture', ARCLET_ENDPOINT=f'http://127.0.0.1:{provider.server_port}/chat')
@@ -743,6 +803,7 @@ def smoke(binary, home, provider):
                                          text=True, capture_output=True, timeout=5)
                 assert missing.returncode != 0 and 'HTTP 404' in missing.stderr
                 assert provider.stall_calls == 2
+                backup_drill(binary, env, query, home)
                 if output := os.environ.get('ARCLET_TEST_TUI_CAPTURE'):
                     Path(output + '.pending').write_bytes(pending_capture)
             else:

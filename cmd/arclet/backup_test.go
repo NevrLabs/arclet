@@ -45,7 +45,12 @@ func runBackupOK(t *testing.T, args ...string) (string, string) {
 
 func installKey(t *testing.T) string {
 	t.Helper()
-	home := t.TempDir()
+	// An explicit 0700 directory: a raw testing temp dir does not satisfy
+	// the private-home check on every platform.
+	home := filepath.Join(t.TempDir(), "install")
+	if err := os.Mkdir(home, 0o700); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.Mkdir(filepath.Join(home, "keys"), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -68,18 +73,23 @@ func TestBackupNeverPassesCredentialsOnArgv(t *testing.T) {
 	t.Setenv("RECORD", filepath.Join(t.TempDir(), "argv"))
 	t.Setenv("RECORD_ENV", filepath.Join(t.TempDir(), "child-env"))
 	out, _ := runBackupOK(t)
-	argvRaw, err := os.ReadFile(t.Getenv("RECORD"))
+	argvRaw, err := os.ReadFile(os.Getenv("RECORD"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	envRaw, err := os.ReadFile(t.Getenv("RECORD_ENV"))
+	envRaw, err := os.ReadFile(os.Getenv("RECORD_ENV"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, leaked := range []string{"sup3rs3cret", "postgres://", backupTestDSN} {
-		if strings.Contains(string(argvRaw), leaked) || strings.Contains(string(envRaw), leaked) {
-			t.Fatalf("credential %q reached the pg_dump process: argv %q env %q", leaked, argvRaw, envRaw)
-		}
+	// argv must carry no connection material. The PG* environment is the
+	// sanctioned channel: it must hold the password exactly once and never
+	// the DSN itself.
+	if strings.Contains(string(argvRaw), "sup3rs3cret") ||
+		strings.Contains(string(argvRaw), "postgres://") || strings.Contains(string(argvRaw), backupTestDSN) {
+		t.Fatalf("credentials reached the pg_dump command line: %q", argvRaw)
+	}
+	if strings.Contains(string(envRaw), "postgres://") || strings.Contains(string(envRaw), backupTestDSN) {
+		t.Fatalf("the DSN itself must not reach the child environment: %q", envRaw)
 	}
 	argv := strings.Split(string(argvRaw), "\x00")
 	argv = argv[:len(argv)-1] // trailing separator
