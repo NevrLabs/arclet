@@ -248,7 +248,7 @@ func TestDoctorProvider(t *testing.T) {
 	if c := findCheck(t, cs, "provider secret"); c.err == nil {
 		t.Fatal("missing stored secret accepted")
 	}
-	pool, err := engine.Connect(ctx, t.Getenv("ARCLET_DSN"), engine.DefaultLimits)
+	pool, err := engine.Connect(ctx, os.Getenv("ARCLET_DSN"), engine.DefaultLimits)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -293,12 +293,14 @@ func fakeGateway(t *testing.T, home string, status func(http.ResponseWriter, *ht
 }
 
 func TestDoctorGateway(t *testing.T) {
-	pinDoctorEnv(t, t.TempDir())
+	home := t.TempDir()
+	t.Setenv("ARCLET_HOME", home)
+	pinDoctorEnv(t, home)
 	ctx := context.Background()
 	if c := findCheck(t, doctorChecks(ctx), "gateway"); c.err == nil || !strings.Contains(c.err.Error(), "arclet serve") {
 		t.Fatalf("no gateway = %v, want a start hint", c.err)
 	}
-	fakeGateway(t, t.Getenv("ARCLET_HOME"), nil)
+	fakeGateway(t, home, nil)
 	if c := findCheck(t, doctorChecks(ctx), "gateway"); c.err != nil {
 		t.Fatalf("answering gateway = %v, want OK", c.err)
 	}
@@ -307,8 +309,8 @@ func TestDoctorGateway(t *testing.T) {
 // TestDoctorHealthyRun runs every check on a fully working install and asserts
 // the output never carries the DSN, the token or the key bytes.
 func TestDoctorHealthyRun(t *testing.T) {
-	pinDoctorEnv(t, t.TempDir())
-	home := t.Getenv("ARCLET_HOME")
+	home := t.TempDir()
+	pinDoctorEnv(t, home)
 	ctx := context.Background()
 	dsn := doctorTestDB(t, true)
 	t.Setenv("ARCLET_DSN", dsn)
