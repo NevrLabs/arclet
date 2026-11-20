@@ -81,6 +81,8 @@ def main():
     runner = Path(a.runner).read_text()
     if a.red:
         runner = ''.join(l for l in runner.splitlines(True) if not l.startswith(('go vet ', 'go test ')))
+    head = subprocess.run(['git', 'rev-parse', 'HEAD'], capture_output=True, text=True).stdout.strip() or 'unknown'
+    dirty = subprocess.run(['git', 'status', '--porcelain', '--untracked-files=no'], capture_output=True, text=True).stdout.strip()
     paths = ['cmd', 'internal', 'go.mod', 'go.sum', *sorted(map(str, Path('docs/plans').glob('*.py'))), *a.include]
     skip = lambda t: None if '__pycache__' in t.name or t.name.endswith('.pyc') else t
     buf = io.BytesIO()
@@ -101,8 +103,10 @@ def main():
     if q is None or q.returncode != 0:
         sys.exit('transfer failed')
     argv = ' '.join(shlex.quote(x) for x in a.args)
-    cmd = (f'cd {ws} && /usr/bin/python3 -c {shlex.quote(LOCK)} /bin/bash {ws}/gate.sh {ws} {argv} '
-           f'> {ws}/receipt.log 2>&1; rc=$?; echo $rc > {ws}/exit; exit $rc')
+    origin = f'checkout {head}' + (' (with uncommitted changes)' if dirty else '')
+    cmd = (f'cd {ws} && echo {shlex.quote(origin)} > {ws}/receipt.log && '
+           f'/usr/bin/python3 -c {shlex.quote(LOCK)} /bin/bash {ws}/gate.sh {ws} {argv} '
+           f'>> {ws}/receipt.log 2>&1; rc=$?; echo "exit=$rc" >> {ws}/receipt.log; echo $rc > {ws}/exit; exit $rc')
     q = remote(cmd, a.timeout)
     if q is None:
         sys.exit(f'local wait expired; the job may still be running. Later: '
