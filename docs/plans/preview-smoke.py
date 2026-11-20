@@ -490,6 +490,9 @@ def smoke(binary, home, provider):
     blocked = subprocess.run([binary, 'init'], env=env, capture_output=True, timeout=5)
     assert blocked.returncode != 0 and query("SELECT to_regnamespace('arclet_core') IS NULL") == 't'
     keys.rmdir()
+    pre = subprocess.run([binary, 'doctor'], env=env, text=True, capture_output=True, timeout=15)
+    assert pre.returncode == 1 and 'FAIL' in pre.stdout and 'arclet init' in pre.stdout, pre.stdout + pre.stderr
+    assert env['ARCLET_DSN'] not in pre.stdout + pre.stderr, 'doctor leaked the DSN before init'
     cli('init')
     rotate_token()
     for opt_in in ('', 'true'):
@@ -697,6 +700,17 @@ def smoke(binary, home, provider):
                                          capture_output=True, timeout=5)
                 assert missing.returncode != 0 and '404' in missing.stderr
                 print('PASS: schedule fired once into history; add/list/pause/rm lifecycle held')
+                clean = subprocess.run([binary, 'doctor'], env=env, text=True, capture_output=True, timeout=20)
+                assert clean.returncode == 0 and 'FAIL' not in clean.stdout, clean.stdout + clean.stderr
+                keyhex = (Path(home) / 'keys' / 'secret.key').read_bytes().hex()
+                for secret in (env['ARCLET_DSN'], provider.fixture_token, keyhex):
+                    assert secret not in clean.stdout, 'doctor leaked secret material'
+                report = cli('status')
+                assert 'runtime' in report and 'uptime' in report and 'sessions' in report and 'schedules' in report
+                for secret in (env['ARCLET_DSN'], provider.fixture_token, keyhex):
+                    assert secret not in report, 'status leaked secret material'
+                assert 'sched-ping' not in report and 'sched-demo' not in report, 'status leaked prompt or session text'
+                print('PASS: doctor OK after init; status prints aligned counts with no prompts or secrets')
                 if output := os.environ.get('ARCLET_TEST_TUI_CAPTURE'):
                     Path(output).write_bytes(capture)
                 assert submit(path, '/remember blue')[0] == 202
