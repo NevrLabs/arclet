@@ -79,8 +79,13 @@ def main():
         return fetch(a.fetch, out, None)
 
     runner = Path(a.runner).read_text()
+    gate_path = Path('scripts/gate.sh')
+    gate = gate_path.read_text() if gate_path.exists() else None
     if a.red:
-        runner = ''.join(l for l in runner.splitlines(True) if not l.startswith(('go vet ', 'go test ')))
+        strip = lambda t: ''.join(l for l in t.splitlines(True) if not l.startswith(('go vet ', 'go test ')))
+        runner = strip(runner)
+        if gate is not None:
+            gate = strip(gate)  # the vet/test lines live in the shared gate script
     head = subprocess.run(['git', 'rev-parse', 'HEAD'], capture_output=True, text=True).stdout.strip() or 'unknown'
     dirty = subprocess.run(['git', 'status', '--porcelain', '--untracked-files=no'], capture_output=True, text=True).stdout.strip()
     fixtures = sorted(map(str, Path('docs/spikes').glob('*/*.sql')))  # smoke fixtures (e.g. Hermes schema)
@@ -91,6 +96,11 @@ def main():
     with tarfile.open(fileobj=buf, mode='w:gz') as tar:
         for p in paths:
             tar.add(p, filter=skip)
+        if gate is not None:  # shared portable gate, used by the runner and CI
+            gdata = gate.encode()
+            ginfo = tarfile.TarInfo('scripts/gate.sh')
+            ginfo.size, ginfo.mode = len(gdata), 0o700
+            tar.addfile(ginfo, io.BytesIO(gdata))
         data = runner.encode()
         info = tarfile.TarInfo('gate.sh')
         info.size, info.mode = len(data), 0o700

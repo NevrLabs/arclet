@@ -1,0 +1,39 @@
+#!/bin/bash
+# Portable Arclet gate: one disposable PostgreSQL 18 cluster on a Unix socket,
+# then the full check chain. Shared by the MacBook runner
+# (docs/spikes/2026-11-19-local-preview/run-fixture.sh, via
+# scripts/macbook-gate.py) and CI (.github/workflows/ci.yml).
+#
+# Usage: gate.sh WORKSPACE PGBIN
+#   WORKSPACE  checkout/workspace root holding cmd/ internal/ go.mod docs/plans/
+#   PGBIN      directory with initdb, pg_ctl and psql from PostgreSQL 18
+#
+# Lines starting with "go vet " / "go test " are stripped by
+# scripts/macbook-gate.py --red; keep that format if you move them.
+set -euo pipefail
+WS=$1
+PGB=$2
+HASH="sha256sum"; command -v shasum >/dev/null 2>&1 && HASH="shasum -a 256"
+# Use a patched toolchain for both the scan and the binaries it gates.
+export GOTOOLCHAIN=go1.26.11
+cd "$WS"
+D=$(mktemp -d "${TMPDIR:-/tmp}/apg.XXXXXX")
+cleanup() { if "$PGB/pg_ctl" -D "$D/data" -m fast -w stop >/dev/null 2>&1 || [[ ! -f "$D/data/postmaster.pid" ]]; then rm -rf "$D"; fi; }
+trap cleanup EXIT
+mkdir "$D/sock"
+"$PGB/initdb" -D "$D/data" -U arclet -A trust --no-sync >/dev/null
+"$PGB/pg_ctl" -D "$D/data" -l "$D/pg.log" -w -o "-k $D/sock -c listen_addresses='' -p 54329" start
+export ARCLET_TEST_DSN="postgres://arclet@/postgres?host=$D/sock&port=54329&sslmode=disable"
+export ARCLET_DSN=$ARCLET_TEST_DSN
+export ARCLET_TEST_PSQL="$PGB/psql"
+find cmd internal -type f | sort | xargs $HASH
+$HASH "$0" scripts/gate.sh go.mod go.sum docs/plans/preview-smoke.py docs/plans/tui-smoke.py docs/spikes/2026-11-20-import/hermes-schema.sql
+if [[ -n $(gofmt -l cmd internal) ]]; then gofmt -d cmd internal; exit 1; fi
+go mod verify
+go version
+go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
+go vet ./...
+go test -v -count=1 -timeout 4m ./...
+go build -o "$D/arclet" ./cmd/arclet
+"$D/arclet" version
+ARCLET_TEST_TUI_CAPTURE="$PWD/tui.capture" python3 docs/plans/preview-smoke.py "$D/arclet"

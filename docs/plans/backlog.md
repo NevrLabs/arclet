@@ -42,10 +42,10 @@ Status key: **open** · **W1**/**W2** (in flight in that wave) · **done (W1)** 
 | C4 | `arclet doctor` / `status` / health endpoint; structured logs | Reports DB, socket, provider, key, pending work | open |
 | C5 | Managed PG bundle with pgvector + pg_trgm (S3 full) | S3 pass conditions | open |
 | C6 | Backups: scheduled `pg_dump`, separate key backup, restore drill command | Restore drill on a scratch cluster | open |
-| C7 | Release: reproducible builds, checksums, signing, install script, `arclet version` | Verified install from artifacts on Linux and macOS | open |
+| C7 | Release: reproducible builds, checksums, signing, install script, `arclet version` | Verified install from artifacts on Linux and macOS | partial (W2): `arclet version` shipped (BuildInfo, no new deps); builds/checksums/signing/install still open |
 | C8 | Self-update keeper (S4) | S4 pass conditions | open (late) |
 | C9 | Tool sandbox (S6) before any managed/untrusted use | S6 pass conditions | open (late) |
-| C10 | CI on GitHub (fork-safe runners) mirroring the MacBook gate | Green on PR head | open |
+| C10 | CI on GitHub (fork-safe runners) mirroring the MacBook gate | Green on PR head | W2: `.github/workflows/ci.yml` runs the shared `scripts/gate.sh` on ubuntu-latest amd64; in review |
 
 ## D. Continuity and parity with Hermes/Terminus
 

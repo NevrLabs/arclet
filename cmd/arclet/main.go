@@ -16,6 +16,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime/debug"
 	"strconv"
 	"strings"
 	"syscall"
@@ -53,7 +54,11 @@ func main() {
 }
 
 func run(ctx context.Context, args []string, in io.Reader, out io.Writer) error {
-	usage := errors.New("usage: arclet init | serve | secrets set NAME | sessions [after] | chat [session] | history [session [request]] | tui [session] | cancel SESSION REQUEST | schedule add|list|pause|resume|rm | import hermes --from PATH [--apply] | acp")
+	usage := errors.New("usage: arclet init | serve | version | secrets set NAME | sessions [after] | chat [session] | history [session [request]] | tui [session] | cancel SESSION REQUEST | schedule add|list|pause|resume|rm | import hermes --from PATH [--apply] | acp")
+	if len(args) == 1 && args[0] == "version" {
+		bi, _ := debug.ReadBuildInfo()
+		return runVersion(out, bi)
+	}
 	if len(args) > 0 && args[0] == "import" {
 		return importHermes(ctx, args[1:], out)
 	}

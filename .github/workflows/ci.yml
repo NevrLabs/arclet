@@ -1,0 +1,56 @@
+# CI gate for Arclet (backlog C10): mirrors the MacBook gate on a native
+# linux/amd64 GitHub runner — the first native amd64 evidence for backlog C1.
+#
+# The checks themselves live in scripts/gate.sh, the same portable script the
+# MacBook runner (docs/spikes/2026-11-19-local-preview/run-fixture.sh) uses,
+# so CI and the MacBook gate can never drift.
+#
+# PostgreSQL 18 comes from the PGDG apt repo rather than a postgres:18 service
+# container on purpose: the gate boots its own disposable cluster with
+# initdb/pg_ctl on a private Unix-socket directory, exactly as it does on the
+# MacBook, and the tests need a Unix-socket or loopback DSN. No secrets are
+# required; the token a pull_request run gets is read-only via `permissions`.
+name: ci
+on:
+  pull_request:
+    branches: [spike/s1-engine, main]
+  push:
+    branches: [spike/s1-engine]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: 1.26.11
+      - name: Install PostgreSQL 18 (PGDG apt repo)
+        run: |
+          sudo install -d /usr/share/postgresql-common/pgdg
+          sudo curl -fsSL https://www.postgresql.org/media/keys/ACCC4CF8.asc \
+            -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc
+          . /etc/os-release
+          echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt $VERSION_CODENAME-pgdg main" |
+            sudo tee /etc/apt/sources.list.d/pgdg.list >/dev/null
+          sudo apt-get update
+          sudo apt-get install -y postgresql-18
+      - name: Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)
+        run: |
+          set -o pipefail
+          bash scripts/gate.sh "$PWD" /usr/lib/postgresql/18/bin 2>&1 | tee receipt.log
+      - name: Upload gate receipt
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: receipt
+          path: receipt.log
+          if-no-files-found: error
