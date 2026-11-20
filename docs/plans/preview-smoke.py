@@ -260,7 +260,8 @@ def acp_load_smoke(binary, home, cli, provider):
              [(user, 'hermes-continue'), (agent, 'violet')]),
         ):
             loaded, updates = call(request, 'session/load', {'sessionId': target, 'cwd': home, 'mcpServers': []})
-            assert loaded.get('result') == {}, f'ACP failed to load {target}: {loaded}'
+            assert loaded.get('result', {}).get('_meta') == {'arclet.dev/loadedSession': target}, loaded
+            assert len({update['update']['messageId'] for update in updates}) == len(expected)
             assert all(update['sessionId'] == target and update['update']['content']['type'] == 'text'
                        for update in updates)
             assert [(update['update']['sessionUpdate'], update['update']['content']['text'])

@@ -501,6 +501,9 @@ func serve(ctx context.Context, e *engine.Engine) error {
 		}
 		readTurns(w, r, e, true)
 	})
+	mux.HandleFunc("GET /session/{session}/history/page", func(w http.ResponseWriter, r *http.Request) {
+		readHistoryPage(w, r, e)
+	})
 	mux.HandleFunc("GET /session/{session}/{request}/live", func(w http.ResponseWriter, r *http.Request) {
 		readLive(w, r, e)
 	})
@@ -629,6 +632,80 @@ func readTurns(w http.ResponseWriter, r *http.Request, e *engine.Engine, one boo
 		turns[i], turns[j] = turns[j], turns[i]
 	}
 	_ = json.NewEncoder(w).Encode(turns)
+}
+
+const historyPageSize = 8
+
+type historyPage struct {
+	Turns      []turn `json:"turns"`
+	NextCursor string `json:"nextCursor,omitempty"`
+}
+
+// Archive source IDs sort before native task IDs, regardless of timestamps.
+func parseHistoryCursor(cursor string) (native bool, id int64, ok bool) {
+	if cursor == "" {
+		return false, 0, true
+	}
+	kind, raw, _ := strings.Cut(cursor, ":")
+	id, err := strconv.ParseInt(raw, 10, 64)
+	return kind == "native", id, (kind == "archive" || kind == "native") && err == nil && id > 0 && strconv.FormatInt(id, 10) == raw
+}
+
+// readHistoryPage leaves the CLI's recent and exact-ID history routes intact.
+func readHistoryPage(w http.ResponseWriter, r *http.Request, e *engine.Engine) {
+	session := r.PathValue("session")
+	query, err := url.ParseQuery(r.URL.RawQuery)
+	native, after, valid := parseHistoryCursor(query.Get("after"))
+	if err != nil || !validID(session) || !valid || len(query["after"]) > 1 {
+		http.Error(w, "invalid session or history cursor", http.StatusBadRequest)
+		return
+	}
+	var exists bool
+	if err := e.Pool.QueryRow(r.Context(), `SELECT EXISTS (SELECT 1 FROM arclet_core.session WHERE id=$1)`, session).Scan(&exists); err != nil {
+		http.Error(w, "cannot read session", http.StatusServiceUnavailable)
+		return
+	}
+	if !exists {
+		http.NotFound(w, r)
+		return
+	}
+	rows, err := e.Pool.Query(r.Context(), `
+		(SELECT false AS native, source_id AS id, 'hermes:' || source_id, '', 'done', 'Hermes ' || role || ': ' || body, ''
+		 FROM arclet_core.hermes_message WHERE session_id=$1 AND NOT $2::bool AND source_id>$3
+		 ORDER BY source_id LIMIT $6)
+		UNION ALL
+		(SELECT true, t.id, s.request_id, `+turnPromptSQL+`, `+turnStateSQL+`, `+turnTextSQL+`,
+		        left(coalesce(t.result->>'error', ''), 65536)
+		 FROM arclet_core.task t JOIN arclet_core.submission s ON s.session_id=t.session_id AND s.task_id=t.id
+		 WHERE t.session_id=$1 AND t.kind IN ($4, $5) AND t.id>CASE WHEN $2 THEN $3 ELSE 0 END
+		 ORDER BY t.id LIMIT $6)
+		ORDER BY native, id LIMIT $6`, session, native, after, engine.TurnKind, engine.MemoryKind, historyPageSize+1)
+	if err != nil {
+		http.Error(w, "cannot read session", http.StatusServiceUnavailable)
+		return
+	}
+	page := historyPage{Turns: make([]turn, 0, historyPageSize)}
+	var cursor string
+	var t turn
+	_, err = pgx.ForEachRow(rows, []any{&native, &after, &t.Request, &t.Prompt, &t.State, &t.Text, &t.Error}, func() error {
+		if len(page.Turns) == historyPageSize {
+			page.NextCursor = cursor
+			return nil
+		}
+		kind := "archive"
+		if native {
+			kind = "native"
+		}
+		cursor = kind + ":" + strconv.FormatInt(after, 10)
+		page.Turns = append(page.Turns, t)
+		return nil
+	})
+	if err != nil {
+		http.Error(w, "cannot read session", http.StatusServiceUnavailable)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(page)
 }
 
 // ponytail: clients poll at a fixed interval instead of ADR P2's in-process

@@ -9,9 +9,11 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 	"unicode/utf8"
 
 	"github.com/NevrLabs/arclet/internal/engine"
@@ -22,6 +24,7 @@ const (
 	maxACPSessions   = 128
 	maxACPFrameBytes = 128 * 1024 // Includes the newline.
 	acpTurnMetaKey   = "arclet.dev/turn"
+	acpLoadMetaKey   = "arclet.dev/loadedSession"
 )
 
 type acpTurnRef struct {
@@ -43,7 +46,8 @@ type acpPilot struct {
 }
 
 type acpSession struct {
-	request  string // empty = idle; otherwise active or unresolved
+	loading  bool   // replay in progress, until the load response is written
+	request  string // empty = no active or unresolved turn
 	arrival  uint64 // wire order of the last reserved prompt
 	received uint64 // most recent prompt frame, possibly not dispatched yet
 	stopAt   uint64 // wire order of the specific prompt that Stop targeted
@@ -136,7 +140,7 @@ func (s *acpStreams) Read(p []byte) (int, error) {
 			continue
 		}
 		switch envelope.Method {
-		case acp.AgentMethodInitialize, acp.AgentMethodSessionNew, acp.AgentMethodSessionPrompt:
+		case acp.AgentMethodInitialize, acp.AgentMethodSessionNew, acp.AgentMethodSessionLoad, acp.AgentMethodSessionList, acp.AgentMethodSessionPrompt:
 			if len(envelope.ID) == 0 || envelope.Version != "2.0" || !strings.ContainsRune(`"-0123456789`, rune(envelope.ID[0])) {
 				continue
 			}
@@ -188,14 +192,17 @@ func (s *acpStreams) Write(p []byte) (int, error) {
 		return 0, err
 	}
 	// The pinned SDK writes one complete message per call and has no
-	// response-written callback. Only a terminal reply carries this marker.
+	// response-written callback. Only our responses carry these markers.
 	var message struct {
 		Result acp.PromptResponse `json:"result"`
 	}
 	var ref acpTurnRef
-	terminal := json.Unmarshal(p, &message) == nil && (message.Result.StopReason == acp.StopReasonEndTurn || message.Result.StopReason == acp.StopReasonCancelled) &&
+	var loaded acp.SessionId
+	decoded := json.Unmarshal(p, &message) == nil
+	terminal := decoded && (message.Result.StopReason == acp.StopReasonEndTurn || message.Result.StopReason == acp.StopReasonCancelled) &&
 		json.Unmarshal(message.Result.Meta[acpTurnMetaKey], &ref) == nil && ref.Request != ""
-	if terminal {
+	load := decoded && json.Unmarshal(message.Result.Meta[acpLoadMetaKey], &loaded) == nil && loaded != ""
+	if terminal || load {
 		s.pilot.replyMu.Lock()
 		defer s.pilot.replyMu.Unlock()
 	}
@@ -207,10 +214,14 @@ func (s *acpStreams) Write(p []byte) (int, error) {
 		s.stop(errors.New("ACP output write failed"))
 		return n, err
 	}
-	if terminal {
+	if terminal || load {
 		s.pilot.mu.Lock()
-		if state := s.pilot.sessions[ref.Session]; state != nil && state.request == ref.Request {
-			state.request, state.posted, state.stopped = "", nil, nil
+		if terminal {
+			if state := s.pilot.sessions[ref.Session]; state != nil && state.request == ref.Request {
+				state.request, state.posted, state.stopped = "", nil, nil
+			}
+		} else if state := s.pilot.sessions[loaded]; state != nil {
+			state.loading = false
 		}
 		s.pilot.mu.Unlock()
 	}
@@ -219,7 +230,7 @@ func (s *acpStreams) Write(p []byte) (int, error) {
 
 func (a *acpPilot) handle(ctx context.Context, method string, params json.RawMessage) (any, *acp.RequestError) {
 	switch method {
-	case acp.AgentMethodInitialize, acp.AgentMethodSessionNew, acp.AgentMethodSessionPrompt:
+	case acp.AgentMethodInitialize, acp.AgentMethodSessionNew, acp.AgentMethodSessionLoad, acp.AgentMethodSessionList, acp.AgentMethodSessionPrompt:
 	default:
 		return nil, acp.NewMethodNotFound(method)
 	}
@@ -241,9 +252,20 @@ func (a *acpPilot) handle(ctx context.Context, method string, params json.RawMes
 		a.mu.Lock()
 		a.initialized = true
 		a.mu.Unlock()
-		return acp.InitializeResponse{ProtocolVersion: acp.ProtocolVersionNumber, AuthMethods: []acp.AuthMethod{}}, nil
+		return acp.InitializeResponse{
+			ProtocolVersion: acp.ProtocolVersionNumber,
+			AuthMethods:     []acp.AuthMethod{},
+			AgentCapabilities: acp.AgentCapabilities{
+				LoadSession:         true,
+				SessionCapabilities: acp.SessionCapabilities{List: &acp.SessionListCapabilities{}},
+			},
+		}, nil
 	case acp.AgentMethodSessionNew:
 		return a.newSession(params)
+	case acp.AgentMethodSessionLoad:
+		return a.loadSession(ctx, params)
+	case acp.AgentMethodSessionList:
+		return a.listSessions(ctx, params)
 	default:
 		return a.prompt(ctx, params)
 	}
@@ -271,6 +293,172 @@ func (a *acpPilot) newSession(params json.RawMessage) (any, *acp.RequestError) {
 	id := acp.SessionId(newID())
 	a.sessions[id] = &acpSession{}
 	return acp.NewSessionResponse{SessionId: id}, nil
+}
+
+func (a *acpPilot) loadSession(ctx context.Context, params json.RawMessage) (any, *acp.RequestError) {
+	// As in session/new, do not decode offered MCP descriptors.
+	var req struct {
+		SessionID    acp.SessionId    `json:"sessionId"`
+		Cwd          string           `json:"cwd"`
+		SystemPrompt *json.RawMessage `json:"systemPrompt"`
+	}
+	if json.Unmarshal(params, &req) != nil || !validID(string(req.SessionID)) || !filepath.IsAbs(req.Cwd) {
+		return nil, acp.NewInvalidParams("valid sessionId and absolute cwd required")
+	}
+	if req.SystemPrompt != nil {
+		return nil, acp.NewInvalidParams("system prompt overrides are not supported")
+	}
+	result := acp.LoadSessionResponse{Meta: acp.Meta{}}
+	a.mu.Lock()
+	if a.sessions[req.SessionID] != nil {
+		a.mu.Unlock()
+		return nil, acp.NewInvalidRequest("ACP session already open or loading")
+	}
+	if len(a.sessions) >= maxACPSessions || a.ctx.Err() != nil || ctx.Err() != nil {
+		a.mu.Unlock()
+		return nil, acp.NewInvalidRequest("ACP session limit reached or connection ended")
+	}
+	state := &acpSession{loading: true}
+	a.sessions[req.SessionID] = state
+	a.mu.Unlock()
+
+	// A partial replay cannot be retracted. Do not replay it again on the
+	// same connection; a fresh connection starts with a clean transcript.
+	keep := false
+	defer func() {
+		if !keep {
+			a.mu.Lock()
+			delete(a.sessions, req.SessionID)
+			a.mu.Unlock()
+		}
+	}()
+	work, stop := context.WithTimeout(ctx, 30*time.Second)
+	defer stop()
+	unhook := context.AfterFunc(a.ctx, stop)
+	defer unhook()
+	base := "http://arclet/session/" + string(req.SessionID) + "/history/page"
+	for cursor := ""; ; {
+		endpoint := base
+		if cursor != "" {
+			endpoint += "?after=" + url.QueryEscape(cursor)
+		}
+		var page historyPage
+		if err := exchange(work, a.client, http.MethodGet, endpoint, nil, &page); err != nil {
+			if cursor == "" && errors.Is(err, gatewayStatus(http.StatusNotFound)) {
+				return nil, acp.NewRequestError(-32002, "Resource not found", nil)
+			}
+			return nil, acp.NewInternalError("Cannot read session history; reopen on a fresh connection")
+		}
+		native, id, _ := parseHistoryCursor(cursor)
+		nextNative, nextID, valid := parseHistoryCursor(page.NextCursor)
+		if page.Turns == nil || len(page.Turns) > historyPageSize || !valid || (page.NextCursor != "" &&
+			(len(page.Turns) != historyPageSize || native && !nextNative || native == nextNative && nextID <= id)) {
+			return nil, acp.NewInternalError("Invalid session history page")
+		}
+		for _, t := range page.Turns {
+			if !t.terminal() && result.Meta[acpTurnMetaKey] == nil {
+				if !validID(t.Request) {
+					return nil, acp.NewInternalError("Invalid pending request ID in session history")
+				}
+				a.mu.Lock()
+				state.request = t.Request
+				a.mu.Unlock()
+				result.Meta[acpTurnMetaKey], _ = json.Marshal(acpTurnRef{Session: req.SessionID, Request: t.Request})
+				keep = true
+			}
+		}
+		for _, t := range page.Turns {
+			keep = true
+			if err := a.replayTurn(work, req.SessionID, t); err != nil {
+				return nil, acp.NewInternalError("Session history replay interrupted; reopen on a fresh connection")
+			}
+		}
+		if page.NextCursor == "" {
+			break
+		}
+		cursor = page.NextCursor
+	}
+	keep = true
+	result.Meta[acpLoadMetaKey], _ = json.Marshal(req.SessionID)
+	return result, nil
+}
+
+func (a *acpPilot) replayTurn(ctx context.Context, session acp.SessionId, t turn) error {
+	send := func(text string, user bool) error {
+		return acpTextChunks(text, func(chunk string) error {
+			var update acp.SessionUpdate
+			if user {
+				update = acp.UpdateUserMessageText(chunk)
+				update.UserMessageChunk.MessageId = acp.Ptr(acp.MessageId("user:" + t.Request))
+			} else {
+				update = acp.UpdateAgentMessageText(chunk)
+				update.AgentMessageChunk.MessageId = acp.Ptr(acp.MessageId("agent:" + t.Request))
+			}
+			return a.sessionUpdate(ctx, session, update)
+		})
+	}
+	if line, ok := hermesLine(t); ok {
+		return send(line, false)
+	}
+	if err := send(display(t.Prompt), true); err != nil {
+		return err
+	}
+	if t.terminal() && t.Error != "" {
+		return send("[Arclet error] "+display(t.Error), false)
+	}
+	if t.State == "done" {
+		return send(display(t.Text), false)
+	}
+	return nil
+}
+
+func (a *acpPilot) listSessions(ctx context.Context, params json.RawMessage) (any, *acp.RequestError) {
+	var req acp.ListSessionsRequest
+	if (len(params) != 0 && json.Unmarshal(params, &req) != nil) ||
+		(req.Cwd != nil && !filepath.IsAbs(*req.Cwd)) || (req.Cursor != nil && !validID(*req.Cursor)) || req.Archived != nil {
+		return nil, acp.NewInvalidParams("expected an absolute cwd and valid cursor; archive filtering is not supported")
+	}
+	// Arclet history is install-wide, not bound to a workspace. Report the
+	// requested cwd as display context only, not as filesystem authority.
+	cwd, after := string(filepath.Separator), ""
+	if req.Cwd != nil {
+		cwd = *req.Cwd
+	}
+	if req.Cursor != nil {
+		after = *req.Cursor
+	}
+	read := func(after string) ([]string, error) {
+		var ids []string
+		err := exchange(ctx, a.client, http.MethodGet, "http://arclet/sessions?after="+url.QueryEscape(after), nil, &ids)
+		if len(ids) > sessionPageSize {
+			return nil, errors.New("invalid session list")
+		}
+		for _, id := range ids {
+			if !validID(id) || id == after {
+				return nil, errors.New("invalid session ID")
+			}
+		}
+		return ids, err
+	}
+	ids, err := read(after)
+	if err != nil {
+		return nil, acp.NewInternalError("Cannot list gateway sessions")
+	}
+	result := acp.ListSessionsResponse{Sessions: make([]acp.SessionInfo, 0, len(ids))}
+	for _, id := range ids {
+		result.Sessions = append(result.Sessions, acp.SessionInfo{SessionId: acp.SessionId(id), Cwd: cwd})
+	}
+	if len(ids) == sessionPageSize {
+		last := ids[len(ids)-1]
+		next, err := read(last)
+		if err != nil {
+			return nil, acp.NewInternalError("Cannot list gateway sessions")
+		}
+		if len(next) != 0 {
+			result.NextCursor = &last
+		}
+	}
+	return result, nil
 }
 
 func (a *acpPilot) prompt(ctx context.Context, params json.RawMessage) (any, *acp.RequestError) {
@@ -352,7 +540,7 @@ func (a *acpPilot) markStop(params json.RawMessage) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if state := a.sessions[req.SessionId]; a.initialized && state != nil {
-		if state.request != "" {
+		if state.request != "" && state.posted != nil {
 			a.startStop(req.SessionId, state)
 		}
 		// A newer prompt frame may not have been reserved yet: either its
@@ -390,10 +578,12 @@ func (a *acpPilot) stopResult(session acp.SessionId) <-chan acpStopResult {
 	return a.sessions[session].stopped
 }
 
+func (a *acpPilot) sessionUpdate(ctx context.Context, session acp.SessionId, update acp.SessionUpdate) error {
+	return a.conn.SendNotification(ctx, acp.ClientMethodSessionUpdate, acp.SessionNotification{SessionId: session, Update: update})
+}
+
 func (a *acpPilot) stream(ctx context.Context, session acp.SessionId, base, request string) (turn, error) {
-	update := func(u acp.SessionUpdate) error {
-		return a.conn.SendNotification(ctx, acp.ClientMethodSessionUpdate, acp.SessionNotification{SessionId: session, Update: u})
-	}
+	update := func(u acp.SessionUpdate) error { return a.sessionUpdate(ctx, session, u) }
 	var cursor liveCursor
 	for {
 		var live liveTurn
@@ -474,6 +664,9 @@ func (a *acpPilot) reserveTurn(ctx context.Context, session acp.SessionId, arriv
 	}
 	if state.request != "" {
 		return "", acpTurnError("Session has an active or unresolved turn", session, state.request)
+	}
+	if state.loading {
+		return "", acp.NewInvalidRequest("Session history has not finished loading")
 	}
 	if arrival <= state.arrival {
 		return "", acp.NewInvalidRequest("ACP prompt arrived before the last admitted prompt")

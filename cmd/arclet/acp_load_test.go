@@ -25,7 +25,7 @@ func TestACPLoadReplayAndContinue(t *testing.T) {
 	]}`))
 	p.load(3, session)
 	frames := p.until(3)
-	if !bytes.Contains(frames[0], []byte(`"result":{}`)) {
+	if !bytes.Contains(frames[0], []byte(`"arclet.dev/loadedSession":`)) {
 		t.Fatalf("session/load failed: %s", frames[0])
 	}
 	want := []string{
@@ -67,7 +67,7 @@ func TestACPLoadUnknownDoesNotOpenSession(t *testing.T) {
 		t.Fatalf("unknown session was opened: %q", frames)
 	}
 	p.load(5, "known")
-	if frames := p.until(5); len(frames) != 1 || !bytes.Contains(frames[0], []byte(`"result":{}`)) {
+	if frames := p.until(5); len(frames) != 1 || !bytes.Contains(frames[0], []byte(`"arclet.dev/loadedSession":`)) {
 		t.Fatalf("known session with empty history must load: %q", frames)
 	}
 	g.mu.Lock()
@@ -87,7 +87,7 @@ func TestACPLoadUnresolvedBlocksPrompt(t *testing.T) {
 	]}`))
 	p.load(3, "busy")
 	frames := p.until(3)
-	if !bytes.Contains(frames[0], []byte(`"_meta":{"arclet.dev/turn":{"sessionId":"busy","requestId":"pending-id"}}`)) {
+	if !bytes.Contains(frames[0], []byte(`"arclet.dev/turn":{"sessionId":"busy","requestId":"pending-id"}`)) {
 		t.Fatalf("load must surface original recovery ID: %q", frames[0])
 	}
 	want := []string{"user_message_chunk:admitted prompt", "user_message_chunk:cancelled prompt"}
