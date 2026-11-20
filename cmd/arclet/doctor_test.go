@@ -98,6 +98,17 @@ func pinDoctorEnv(t *testing.T, home string) {
 	t.Setenv("ARCLET_ALLOW_PLAINTEXT_SECRET", "")
 }
 
+// doctorHome creates a mode-0700 install home (t.TempDir alone does not
+// satisfy the private-directory rule everywhere).
+func doctorHome(t *testing.T) string {
+	t.Helper()
+	home := filepath.Join(t.TempDir(), "home")
+	if err := os.Mkdir(home, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return home
+}
+
 func TestDoctorHome(t *testing.T) {
 	ctx := context.Background()
 	t.Setenv("ARCLET_DSN", "")
@@ -121,7 +132,7 @@ func TestDoctorHome(t *testing.T) {
 	if c := findCheck(t, doctorChecks(ctx), "ARCLET_HOME"); c.err == nil || !strings.Contains(c.err.Error(), "0700") {
 		t.Fatalf("loose home = %v, want a 0700 fix", c.err)
 	}
-	private := t.TempDir() // t.TempDir is mode 0700.
+	private := doctorHome(t)
 	t.Setenv("ARCLET_HOME", private)
 	if c := findCheck(t, doctorChecks(ctx), "ARCLET_HOME"); c.err != nil {
 		t.Fatalf("private home = %v, want OK", c.err)
@@ -129,12 +140,12 @@ func TestDoctorHome(t *testing.T) {
 }
 
 func TestDoctorKey(t *testing.T) {
-	pinDoctorEnv(t, t.TempDir())
+	pinDoctorEnv(t, doctorHome(t))
 	ctx := context.Background()
 	if c := findCheck(t, doctorChecks(ctx), "secret key"); c.err == nil || !strings.Contains(c.err.Error(), "missing") {
 		t.Fatalf("absent key = %v, want missing", c.err)
 	}
-	dir := filepath.Join(t.TempDir(), "keys")
+	dir := filepath.Join(doctorHome(t), "keys")
 	if err := os.Mkdir(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -151,7 +162,7 @@ func TestDoctorKey(t *testing.T) {
 	if c := findCheck(t, doctorChecks(ctx), "secret key"); c.err != nil {
 		t.Fatalf("mode-0600 key = %v, want OK", c.err)
 	}
-	home := t.TempDir()
+	home := doctorHome(t)
 	t.Setenv("ARCLET_HOME", home)
 	if err := secrets.InitKey(home); err != nil {
 		t.Fatal(err)
@@ -162,7 +173,7 @@ func TestDoctorKey(t *testing.T) {
 }
 
 func TestDoctorDSN(t *testing.T) {
-	home := t.TempDir()
+	home := doctorHome(t)
 	pinDoctorEnv(t, home)
 	ctx := context.Background()
 	if c := findCheck(t, doctorChecks(ctx), "ARCLET_DSN"); c.err == nil || !strings.Contains(c.err.Error(), "set ARCLET_DSN") {
@@ -191,7 +202,7 @@ func TestDoctorDSN(t *testing.T) {
 }
 
 func TestDoctorDatabase(t *testing.T) {
-	pinDoctorEnv(t, t.TempDir())
+	pinDoctorEnv(t, doctorHome(t))
 	ctx := context.Background()
 	t.Setenv("ARCLET_DSN", doctorTestDB(t, false))
 	cs := doctorChecks(ctx)
@@ -226,7 +237,7 @@ func TestDoctorProvider(t *testing.T) {
 	pinDoctorEnv(t, t.TempDir())
 	ctx := context.Background()
 	t.Setenv("ARCLET_DSN", doctorTestDB(t, true))
-	home := t.TempDir()
+	home := doctorHome(t)
 	t.Setenv("ARCLET_HOME", home)
 	if err := secrets.InitKey(home); err != nil {
 		t.Fatal(err)
@@ -293,7 +304,7 @@ func fakeGateway(t *testing.T, home string, status func(http.ResponseWriter, *ht
 }
 
 func TestDoctorGateway(t *testing.T) {
-	home := t.TempDir()
+	home := doctorHome(t)
 	t.Setenv("ARCLET_HOME", home)
 	pinDoctorEnv(t, home)
 	ctx := context.Background()
@@ -309,7 +320,7 @@ func TestDoctorGateway(t *testing.T) {
 // TestDoctorHealthyRun runs every check on a fully working install and asserts
 // the output never carries the DSN, the token or the key bytes.
 func TestDoctorHealthyRun(t *testing.T) {
-	home := t.TempDir()
+	home := doctorHome(t)
 	pinDoctorEnv(t, home)
 	ctx := context.Background()
 	dsn := doctorTestDB(t, true)
@@ -457,7 +468,7 @@ func TestStatusPrint(t *testing.T) {
 // TestStatusCommandNeverLeaks runs `arclet status` against a gateway whose
 // /status payload also carries fields the report must never print.
 func TestStatusCommandNeverLeaks(t *testing.T) {
-	home := t.TempDir()
+	home := doctorHome(t)
 	t.Setenv("ARCLET_HOME", home)
 	payload, err := json.Marshal(statusReport{
 		Runtime: "abc123", UptimeSeconds: 5, Sessions: 1,
