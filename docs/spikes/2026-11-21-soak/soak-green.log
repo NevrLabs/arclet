@@ -1,0 +1,251 @@
+checkout 63a300cef4700d7c8a8e3155c78a91e4ef7c7c1f
+waiting for server to start.... done
+server started
+f2111666edd6b824c888c79bae291b891138c064648550649d2ae6b2ed6c39cf  cmd/arclet/acp_stop_test.go
+3ac0a3ac48f27a64ea92851791f6ffdf018eb8fd9c4fec706b7de9248158587a  cmd/arclet/acp_test.go
+f4cf40508ffecb6a9fe3db9ca42f84b69e705e99235c828c45387f93424d7d9b  cmd/arclet/acp.go
+de729e0b5dee520cfce03e0bcd4f09bd642af63adff131f77b75efd640cc9d44  cmd/arclet/hardening_test.go
+dd5cd8d5abc05c02765a52945852c74b41225f8edf02ab1b81a2337e03bc59f4  cmd/arclet/import.go
+2e43aa53f342f67564eabf90c15caa7169819baa56c3ba954a26f1719dc4525f  cmd/arclet/main_test.go
+1c0d0be5520d67899c1a1022ec2b38a6dab03156e5fdd086e17efd3f7f5a5951  cmd/arclet/main.go
+83b040594a61f899321e6ce3901f8308beed0a9a775648bb5cce7841c7cddc42  cmd/arclet/schedule.go
+8c4cd215408d6100ff081701ba06c5fbdb3854a8fc9f179e6ea28345686b6e46  cmd/arclet/skill_test.go
+a81397355db244dfb7ba204de434b618c086ce3893844b6e22c0a27b1a7c4215  cmd/arclet/skill.go
+70d2fdb97a7d03d4e3717b7c68da00ca93397174d1a10bdfb2e1a5b797689dac  cmd/arclet/tui_test.go
+2c521eb40a0e7a358092ad97df936c5eb4343c06db9392adcc1609c397a8c96e  cmd/arclet/tui.go
+173637414d9107674d1d3f37a1128d8c3690cd698dd2054f748cb23df52ca89a  internal/engine/cancel_test.go
+e8072f405f926996c676bafa6dc91859d4778a87af7d237a307eb032126eefc5  internal/engine/conversation_test.go
+cdec8488c99dfbb5f7c1f96761e5aa40de13860138607314c9fcdf7ef5ba576b  internal/engine/conversation.go
+3747db4fa243e57948d2dc13516b3c032c60a96af4d4bd0764d60985b6b21258  internal/engine/engine_test.go
+1f9a75e99c81db91db7c4e466a0b76527d457a37d65f563c530a2b9aaef2aec9  internal/engine/engine.go
+521e9faab93973d78c3e8503cfe3c2978b1b06de7b6bb9cea5873233226537ea  internal/engine/hardening_test.go
+9656e22f3bbb8ffbc5817cd5c07ad88d0e11efdb91e4d6655e074a0e27614d20  internal/engine/helpers_test.go
+c2a8b3838c6cecf9ba3948406969e982770a9e1f65b8018ebdadb11ecd13432e  internal/engine/run.go
+d96771ce5b92f8f337f38b07b68e185892cd07b2a0da4b67b4f791a6127d189b  internal/engine/s2_test.go
+c39415e9447263d0d31b68f704302574915e4196d0a3af135c37b3308c6a4c74  internal/engine/schedule_fix_test.go
+69f2e1ba67df311a3cb4359ce9ad702e1f0ffc841385cc0198092e49d81f9180  internal/engine/schedule_test.go
+a8ce30f95196a3209cb12d691f6a5e7dcce45eb9fee3f429dbe0727a85e43644  internal/engine/schedule.go
+0a4e9e12b5783a824c8340765181d840591b695f2f99c898564714618d3054cf  internal/engine/schema.sql
+b9b125637cb80f5e2eb9143ef39a5f3c53d746f30439f754756cef685618dc4a  internal/importer/apply.go
+426edbdc9d3c86841f521192315980e8e048cc97e6ec2074825616f3931ce99f  internal/importer/hermes_test.go
+0128ccccd6ec47923c8bf73a7bd906e7af86504ac7d2c62deb77fb2a4113ee7b  internal/importer/hermes.go
+080c3aecfb80c8eecee81974f1fce2d84d0e3f62bda6ddc5572df2277cb13f8d  internal/openai/client_test.go
+80d9c138d89492e36b6a480c01e4f66097112e57dd751d2f47eb3ac647f81956  internal/openai/client.go
+ea3f9c9e67d97f753c01fa5dda16da30ee91f4d455f9d29b150358f3bcfa977d  internal/secrets/store_test.go
+c8bd58e4e31096b1a80802ec4a69afe63722f3b3b931705174a1e099abd60ccf  internal/secrets/store.go
+692d4d70df30e85e334fec7e9b36c6d98cdb227511367798eff106a1ca2401cf  /Users/rpw/work/arclet-gate.DegPUI/gate.sh
+7530fdd7e3fe4562a0c8271179e5e3f9c26c980157b588d9aa6f558b7ba59d3f  go.mod
+c8b1d7068d2717a1204b290103f58b97af19684d21bca1b0f45c8c552812ad26  go.sum
+483ed39ea46261ecb7058ab624a299e531db44474ae1f1612fa12deb32c3e490  docs/plans/soak.py
+e805e937376cf3d3cc8fa87e5752a62eac0e92d304d0ee8e4d3e8486a3263c10  docs/plans/preview-smoke.py
+go version go1.26.11 darwin/arm64
+psql (PostgreSQL) 18.7
+8820d9a0b48ac091c11939135d27e351172c89635187664b662b5925e47384df  /Users/rpw/work/ar.jHC4Bd/arclet
+seed=66 requested_random_kills=200 oracle_red=False
+PASS: SIGKILL after a committed checkpoint; natural lease takeover replayed exactly one attempt
+iteration=1 delay_ms=154.2 request=direct-1 session=direct-0 running=[]
+iteration=2 delay_ms=358.4 request=direct-2 session=direct-1 running=[]
+iteration=3 delay_ms=130.1 request=direct-3 session=direct-2 running=[]
+iteration=4 delay_ms=60.9 request=direct-4 session=direct-4 running=[]
+iteration=5 delay_ms=99.2 request=direct-5 session=direct-3 running=[]
+iteration=6 delay_ms=75.0 request=direct-6 session=direct-4 running=[]
+iteration=7 delay_ms=49.9 request=direct-7 session=direct-5 running=['soak-direct-6']
+iteration=8 delay_ms=333.1 request=direct-8 session=direct-2 running=[]
+iteration=9 delay_ms=333.1 request=direct-9 session=direct-3 running=[]
+iteration=10 delay_ms=294.6 request=direct-10 session=direct-3 running=['soak-direct-10']
+iteration=11 delay_ms=247.2 request=direct-11 session=direct-0 running=['soak-direct-11']
+iteration=12 delay_ms=441.3 request=direct-12 session=direct-3 running=[]
+iteration=13 delay_ms=30.3 request=direct-13 session=direct-2 running=[]
+iteration=14 delay_ms=325.3 request=direct-14 session=direct-0 running=[]
+iteration=15 delay_ms=221.2 request=direct-15 session=direct-5 running=['soak-direct-15']
+iteration=16 delay_ms=108.4 request=direct-16 session=direct-4 running=[]
+iteration=17 delay_ms=279.7 request=direct-17 session=direct-2 running=['soak-direct-17']
+iteration=18 delay_ms=106.6 request=direct-18 session=direct-2 running=[]
+iteration=19 delay_ms=105.7 request=direct-19 session=direct-0 running=[]
+iteration=20 delay_ms=437.2 request=direct-20 session=direct-2 running=[]
+iteration=21 delay_ms=361.3 request=direct-21 session=direct-2 running=['soak-schedule-21']
+iteration=22 delay_ms=53.3 request=direct-22 session=direct-3 running=[]
+iteration=23 delay_ms=193.5 request=direct-23 session=direct-0 running=[]
+iteration=24 delay_ms=282.6 request=direct-24 session=direct-0 running=[]
+iteration=25 delay_ms=223.7 request=direct-25 session=direct-2 running=[]
+iteration=26 delay_ms=44.3 request=direct-26 session=direct-3 running=['soak-direct-26']
+iteration=27 delay_ms=261.1 request=direct-27 session=direct-3 running=[]
+iteration=28 delay_ms=338.1 request=direct-28 session=direct-0 running=[]
+iteration=29 delay_ms=203.2 request=direct-29 session=direct-4 running=['soak-direct-29']
+iteration=30 delay_ms=373.6 request=direct-30 session=direct-3 running=[]
+iteration=31 delay_ms=400.0 request=direct-31 session=direct-2 running=[]
+iteration=32 delay_ms=435.4 request=direct-32 session=direct-5 running=['soak-schedule-31']
+iteration=33 delay_ms=21.9 request=direct-33 session=direct-1 running=[]
+iteration=34 delay_ms=368.6 request=direct-34 session=direct-2 running=[]
+iteration=35 delay_ms=141.6 request=direct-35 session=direct-0 running=[]
+iteration=36 delay_ms=270.3 request=direct-36 session=direct-2 running=['soak-direct-36']
+iteration=37 delay_ms=166.0 request=direct-37 session=direct-3 running=[]
+iteration=38 delay_ms=242.2 request=direct-38 session=direct-4 running=[]
+iteration=39 delay_ms=338.0 request=direct-39 session=direct-1 running=[]
+iteration=40 delay_ms=392.4 request=direct-40 session=direct-2 running=[]
+iteration=41 delay_ms=45.9 request=direct-41 session=direct-2 running=[]
+iteration=42 delay_ms=365.6 request=direct-42 session=direct-2 running=[]
+iteration=43 delay_ms=191.1 request=direct-43 session=direct-0 running=['soak-direct-43']
+iteration=44 delay_ms=355.6 request=direct-44 session=direct-1 running=[]
+iteration=45 delay_ms=309.8 request=direct-45 session=direct-4 running=[]
+iteration=46 delay_ms=436.9 request=direct-46 session=direct-5 running=[]
+iteration=47 delay_ms=63.5 request=direct-47 session=direct-5 running=[]
+iteration=48 delay_ms=63.0 request=direct-48 session=direct-3 running=[]
+iteration=49 delay_ms=149.9 request=direct-49 session=direct-0 running=[]
+iteration=50 delay_ms=412.2 request=direct-50 session=direct-3 running=[]
+iteration=51 delay_ms=120.2 request=direct-51 session=direct-4 running=['soak-direct-51']
+iteration=52 delay_ms=353.4 request=direct-52 session=direct-5 running=['soak-schedule-51']
+iteration=53 delay_ms=355.1 request=direct-53 session=direct-3 running=[]
+iteration=54 delay_ms=94.8 request=direct-54 session=direct-0 running=[]
+iteration=55 delay_ms=226.9 request=direct-55 session=direct-4 running=[]
+iteration=56 delay_ms=280.2 request=direct-56 session=direct-1 running=['soak-direct-56']
+iteration=57 delay_ms=206.6 request=direct-57 session=direct-2 running=['soak-direct-57']
+iteration=58 delay_ms=135.7 request=direct-58 session=direct-1 running=[]
+iteration=59 delay_ms=168.3 request=direct-59 session=direct-0 running=['soak-direct-59']
+iteration=60 delay_ms=192.5 request=direct-60 session=direct-1 running=[]
+iteration=61 delay_ms=111.1 request=direct-61 session=direct-5 running=['soak-direct-61']
+iteration=62 delay_ms=265.2 request=direct-62 session=direct-1 running=[]
+iteration=63 delay_ms=355.0 request=direct-63 session=direct-0 running=[]
+iteration=64 delay_ms=272.6 request=direct-64 session=direct-0 running=[]
+iteration=65 delay_ms=256.8 request=direct-65 session=direct-0 running=[]
+iteration=66 delay_ms=274.3 request=direct-66 session=direct-1 running=[]
+iteration=67 delay_ms=340.8 request=direct-67 session=direct-2 running=[]
+iteration=68 delay_ms=182.2 request=direct-68 session=direct-4 running=[]
+iteration=69 delay_ms=317.6 request=direct-69 session=direct-1 running=[]
+iteration=70 delay_ms=155.9 request=direct-70 session=direct-0 running=[]
+iteration=71 delay_ms=316.8 request=direct-71 session=direct-2 running=[]
+iteration=72 delay_ms=425.1 request=direct-72 session=direct-2 running=[]
+iteration=73 delay_ms=55.4 request=direct-73 session=direct-5 running=[]
+iteration=74 delay_ms=228.6 request=direct-74 session=direct-5 running=[]
+iteration=75 delay_ms=176.1 request=direct-75 session=direct-5 running=[]
+iteration=76 delay_ms=60.9 request=direct-76 session=direct-5 running=[]
+iteration=77 delay_ms=108.9 request=direct-77 session=direct-1 running=[]
+iteration=78 delay_ms=435.0 request=direct-78 session=direct-3 running=[]
+iteration=79 delay_ms=175.7 request=direct-79 session=direct-2 running=['soak-direct-79']
+iteration=80 delay_ms=126.8 request=direct-80 session=direct-4 running=[]
+iteration=81 delay_ms=194.6 request=direct-81 session=direct-4 running=['soak-direct-81']
+iteration=82 delay_ms=345.6 request=direct-82 session=direct-5 running=[]
+iteration=83 delay_ms=73.2 request=direct-83 session=direct-3 running=[]
+iteration=84 delay_ms=325.6 request=direct-84 session=direct-2 running=[]
+iteration=85 delay_ms=430.3 request=direct-85 session=direct-5 running=[]
+iteration=86 delay_ms=103.5 request=direct-86 session=direct-1 running=[]
+iteration=87 delay_ms=395.0 request=direct-87 session=direct-1 running=[]
+iteration=88 delay_ms=160.1 request=direct-88 session=direct-4 running=[]
+iteration=89 delay_ms=324.9 request=direct-89 session=direct-5 running=[]
+iteration=90 delay_ms=81.6 request=direct-90 session=direct-2 running=[]
+iteration=91 delay_ms=47.1 request=direct-91 session=direct-2 running=[]
+iteration=92 delay_ms=347.3 request=direct-92 session=direct-3 running=[]
+iteration=93 delay_ms=208.4 request=direct-93 session=direct-5 running=['soak-direct-93']
+iteration=94 delay_ms=254.3 request=direct-94 session=direct-2 running=[]
+iteration=95 delay_ms=185.9 request=direct-95 session=direct-5 running=[]
+iteration=96 delay_ms=242.7 request=direct-96 session=direct-5 running=[]
+iteration=97 delay_ms=372.3 request=direct-97 session=direct-4 running=[]
+iteration=98 delay_ms=446.6 request=direct-98 session=direct-5 running=[]
+iteration=99 delay_ms=339.5 request=direct-99 session=direct-3 running=[]
+iteration=100 delay_ms=38.5 request=direct-100 session=direct-4 running=[]
+iteration=101 delay_ms=248.0 request=direct-101 session=direct-1 running=[]
+iteration=102 delay_ms=212.8 request=direct-102 session=direct-4 running=['soak-direct-102']
+iteration=103 delay_ms=298.2 request=direct-103 session=direct-0 running=[]
+iteration=104 delay_ms=77.7 request=direct-104 session=direct-5 running=[]
+iteration=105 delay_ms=156.5 request=direct-105 session=direct-3 running=['soak-direct-105']
+iteration=106 delay_ms=311.1 request=direct-106 session=direct-2 running=[]
+iteration=107 delay_ms=188.0 request=direct-107 session=direct-3 running=[]
+iteration=108 delay_ms=55.0 request=direct-108 session=direct-3 running=[]
+iteration=109 delay_ms=225.2 request=direct-109 session=direct-2 running=['soak-direct-109']
+iteration=110 delay_ms=144.3 request=direct-110 session=direct-2 running=[]
+iteration=111 delay_ms=66.8 request=direct-111 session=direct-0 running=[]
+iteration=112 delay_ms=431.2 request=direct-112 session=direct-0 running=['soak-schedule-111']
+iteration=113 delay_ms=347.0 request=direct-113 session=direct-2 running=[]
+iteration=114 delay_ms=244.2 request=direct-114 session=direct-3 running=[]
+iteration=115 delay_ms=28.8 request=direct-115 session=direct-5 running=[]
+iteration=116 delay_ms=24.1 request=direct-116 session=direct-2 running=['soak-direct-115']
+iteration=117 delay_ms=286.4 request=direct-117 session=direct-4 running=[]
+iteration=118 delay_ms=299.7 request=direct-118 session=direct-2 running=[]
+iteration=119 delay_ms=97.7 request=direct-119 session=direct-4 running=[]
+iteration=120 delay_ms=188.4 request=direct-120 session=direct-5 running=[]
+iteration=121 delay_ms=152.6 request=direct-121 session=direct-1 running=['soak-direct-121']
+iteration=122 delay_ms=397.9 request=direct-122 session=direct-2 running=[]
+iteration=123 delay_ms=373.8 request=direct-123 session=direct-4 running=[]
+iteration=124 delay_ms=339.2 request=direct-124 session=direct-3 running=[]
+iteration=125 delay_ms=433.4 request=direct-125 session=direct-1 running=[]
+iteration=126 delay_ms=380.6 request=direct-126 session=direct-4 running=[]
+iteration=127 delay_ms=289.5 request=direct-127 session=direct-0 running=[]
+iteration=128 delay_ms=297.7 request=direct-128 session=direct-5 running=[]
+iteration=129 delay_ms=448.5 request=direct-129 session=direct-0 running=[]
+iteration=130 delay_ms=434.2 request=direct-130 session=direct-5 running=[]
+iteration=131 delay_ms=389.0 request=direct-131 session=direct-1 running=['soak-schedule-131']
+iteration=132 delay_ms=77.8 request=direct-132 session=direct-1 running=[]
+iteration=133 delay_ms=129.6 request=direct-133 session=direct-5 running=[]
+iteration=134 delay_ms=427.7 request=direct-134 session=direct-4 running=[]
+iteration=135 delay_ms=423.9 request=direct-135 session=direct-1 running=[]
+iteration=136 delay_ms=23.1 request=direct-136 session=direct-3 running=[]
+iteration=137 delay_ms=272.7 request=direct-137 session=direct-2 running=[]
+iteration=138 delay_ms=294.5 request=direct-138 session=direct-0 running=[]
+iteration=139 delay_ms=376.8 request=direct-139 session=direct-4 running=[]
+iteration=140 delay_ms=71.2 request=direct-140 session=direct-3 running=[]
+iteration=141 delay_ms=251.7 request=direct-141 session=direct-2 running=[]
+iteration=142 delay_ms=295.4 request=direct-142 session=direct-2 running=['soak-direct-142']
+iteration=143 delay_ms=158.8 request=direct-143 session=direct-3 running=['soak-direct-143']
+iteration=144 delay_ms=22.6 request=direct-144 session=direct-1 running=[]
+iteration=145 delay_ms=92.9 request=direct-145 session=direct-1 running=['soak-direct-145']
+iteration=146 delay_ms=318.0 request=direct-146 session=direct-1 running=[]
+iteration=147 delay_ms=85.9 request=direct-147 session=direct-3 running=[]
+iteration=148 delay_ms=229.1 request=direct-148 session=direct-4 running=['soak-direct-148']
+iteration=149 delay_ms=299.2 request=direct-149 session=direct-0 running=[]
+iteration=150 delay_ms=310.7 request=direct-150 session=direct-1 running=[]
+iteration=151 delay_ms=157.4 request=direct-151 session=direct-0 running=[]
+iteration=152 delay_ms=33.3 request=direct-152 session=direct-4 running=['soak-direct-151']
+iteration=153 delay_ms=253.1 request=direct-153 session=direct-0 running=['soak-direct-153']
+iteration=154 delay_ms=70.8 request=direct-154 session=direct-3 running=[]
+iteration=155 delay_ms=25.5 request=direct-155 session=direct-2 running=['soak-direct-154']
+iteration=156 delay_ms=147.0 request=direct-156 session=direct-5 running=[]
+iteration=157 delay_ms=311.2 request=direct-157 session=direct-0 running=[]
+iteration=158 delay_ms=21.1 request=direct-158 session=direct-1 running=[]
+iteration=159 delay_ms=443.0 request=direct-159 session=direct-3 running=[]
+iteration=160 delay_ms=39.7 request=direct-160 session=direct-2 running=[]
+iteration=161 delay_ms=72.7 request=direct-161 session=direct-2 running=[]
+iteration=162 delay_ms=78.2 request=direct-162 session=direct-4 running=['soak-schedule-161']
+iteration=163 delay_ms=309.6 request=direct-163 session=direct-0 running=[]
+iteration=164 delay_ms=230.8 request=direct-164 session=direct-3 running=[]
+iteration=165 delay_ms=154.9 request=direct-165 session=direct-3 running=[]
+iteration=166 delay_ms=69.9 request=direct-166 session=direct-3 running=[]
+iteration=167 delay_ms=228.6 request=direct-167 session=direct-0 running=['soak-direct-167']
+iteration=168 delay_ms=220.9 request=direct-168 session=direct-4 running=['soak-direct-168']
+iteration=169 delay_ms=406.6 request=direct-169 session=direct-0 running=[]
+iteration=170 delay_ms=323.5 request=direct-170 session=direct-3 running=[]
+iteration=171 delay_ms=172.3 request=direct-171 session=direct-4 running=[]
+iteration=172 delay_ms=333.7 request=direct-172 session=direct-4 running=[]
+iteration=173 delay_ms=240.1 request=direct-173 session=direct-4 running=[]
+iteration=174 delay_ms=270.4 request=direct-174 session=direct-4 running=[]
+iteration=175 delay_ms=29.7 request=direct-175 session=direct-2 running=[]
+iteration=176 delay_ms=217.8 request=direct-176 session=direct-4 running=['soak-direct-176']
+iteration=177 delay_ms=447.9 request=direct-177 session=direct-1 running=[]
+iteration=178 delay_ms=315.4 request=direct-178 session=direct-1 running=[]
+iteration=179 delay_ms=146.9 request=direct-179 session=direct-1 running=['soak-direct-179']
+iteration=180 delay_ms=156.1 request=direct-180 session=direct-4 running=[]
+iteration=181 delay_ms=284.7 request=direct-181 session=direct-4 running=[]
+iteration=182 delay_ms=361.3 request=direct-182 session=direct-1 running=[]
+iteration=183 delay_ms=326.7 request=direct-183 session=direct-5 running=[]
+iteration=184 delay_ms=156.6 request=direct-184 session=direct-0 running=['soak-direct-184']
+iteration=185 delay_ms=140.4 request=direct-185 session=direct-5 running=[]
+iteration=186 delay_ms=428.3 request=direct-186 session=direct-5 running=[]
+iteration=187 delay_ms=446.1 request=direct-187 session=direct-5 running=[]
+iteration=188 delay_ms=130.4 request=direct-188 session=direct-1 running=[]
+iteration=189 delay_ms=220.7 request=direct-189 session=direct-1 running=[]
+iteration=190 delay_ms=373.9 request=direct-190 session=direct-1 running=[]
+iteration=191 delay_ms=314.1 request=direct-191 session=direct-4 running=[]
+iteration=192 delay_ms=273.6 request=direct-192 session=direct-4 running=[]
+iteration=193 delay_ms=285.0 request=direct-193 session=direct-4 running=[]
+iteration=194 delay_ms=157.2 request=direct-194 session=direct-1 running=[]
+iteration=195 delay_ms=184.9 request=direct-195 session=direct-1 running=[]
+iteration=196 delay_ms=265.2 request=direct-196 session=direct-2 running=['soak-direct-196']
+iteration=197 delay_ms=435.8 request=direct-197 session=direct-4 running=[]
+iteration=198 delay_ms=305.0 request=direct-198 session=direct-3 running=[]
+iteration=199 delay_ms=313.0 request=direct-199 session=direct-2 running=[]
+iteration=200 delay_ms=151.1 request=direct-200 session=direct-3 running=['soak-direct-200']
+PASS: seed=66 random_kills=200 prekill_running=42 prekill_idle=158 sessions=30 admissions=241 direct_ids=211 cli_ids=10 schedule_ids=20 done=231 cancelled=10 faulted=0 interruptions=45 provider_calls=286 attempts=286 violations=0
+seed=66 kills=201 restarts=201 snapshots=3156
+real 339.35
+user 27.35
+sys 29.41
+exit=0
