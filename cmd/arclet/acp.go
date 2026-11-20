@@ -145,10 +145,14 @@ func (s *acpStreams) Read(p []byte) (int, error) {
 		case acp.AgentMethodSessionCancel:
 			// Capture the exact target at ingress, not when an SDK handler
 			// happens to run. A delayed notification must not Stop the next prompt.
-			if envelope.Version == "2.0" && len(envelope.ID) == 0 {
-				s.pilot.markStop(envelope.Params)
+			if len(envelope.ID) == 0 {
+				if envelope.Version == "2.0" {
+					s.pilot.markStop(envelope.Params)
+				}
+				continue // ACP session/cancel is a notification.
 			}
-			continue // ACP session/cancel is a notification.
+			// The request form falls through so the SDK answers it with an
+			// error instead of leaving the client waiting.
 		case acp.AgentMethodSessionPrompt:
 			var params struct {
 				SessionID acp.SessionId   `json:"sessionId"`
@@ -350,8 +354,12 @@ func (a *acpPilot) markStop(params json.RawMessage) {
 	if state := a.sessions[req.SessionId]; a.initialized && state != nil {
 		if state.request != "" {
 			a.startStop(req.SessionId, state)
-		} else {
-			state.stopAt = state.received // prompt may not have entered its handler yet
+		}
+		// A newer prompt frame may not have been reserved yet: either its
+		// handler has not run, or the previous terminal reply is still being
+		// written. Stop targets that newest prompt when it is reserved.
+		if state.received > state.arrival {
+			state.stopAt = state.received
 		}
 	}
 }
@@ -441,8 +449,11 @@ func (a *acpPilot) stream(ctx context.Context, session acp.SessionId, base, requ
 func acpTextChunks(text string, send func(string) error) error {
 	for text != "" {
 		i := min(len(text), 4096)
-		for i < len(text) && !utf8.RuneStart(text[i]) {
+		for i < len(text) && i > 0 && !utf8.RuneStart(text[i]) {
 			i--
+		}
+		if i == 0 { // invalid UTF-8 prefix; never loop on an empty chunk
+			i = min(len(text), 4096)
 		}
 		if err := send(text[:i]); err != nil {
 			return err

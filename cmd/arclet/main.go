@@ -288,6 +288,12 @@ func databaseCommand(ctx context.Context, cmd, name string, in io.Reader) error 
 	if err := pool.Ping(ctx); err != nil {
 		return errors.New("cannot connect to PostgreSQL")
 	}
+	// Live cursors count Unicode code points in PostgreSQL substr(); that
+	// holds only for a UTF-8 database.
+	var encoding string
+	if err := pool.QueryRow(ctx, `SHOW server_encoding`).Scan(&encoding); err != nil || encoding != "UTF8" {
+		return errors.New("Arclet requires a UTF8-encoded PostgreSQL database")
+	}
 	path, err := socketPath(cmd != "secrets")
 	if err != nil {
 		return err
@@ -622,6 +628,8 @@ func readTurns(w http.ResponseWriter, r *http.Request, e *engine.Engine, one boo
 	_ = json.NewEncoder(w).Encode(turns)
 }
 
+// ponytail: clients poll at a fixed interval instead of ADR P2's in-process
+// push plus NOTIFY; add a server-sent stream when many clients watch at once.
 const livePoll = 250 * time.Millisecond
 
 // liveCursor keeps only the first attempt shown. On a retry, wait for the
