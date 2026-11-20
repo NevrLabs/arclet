@@ -91,3 +91,20 @@ Toolsets are declared in `toolsets.py` (`TOOLSETS`); implementations live under 
 | Platform adapter: wecom | `plugins/platforms/wecom/` | unknown | none | drop | — |
 | Platform adapter: weixin | `plugins/platforms/weixin/` | unknown | none | drop | — |
 | Platform adapter: whatsapp | `plugins/platforms/whatsapp/`, `whatsapp_cloud/` | unknown | none | drop | — |
+
+## 4. Persistence & memory
+
+| capability | Hermes source path | Terminus uses it? | Arclet status | proposal | backlog ID |
+|---|---|---|---|---|---|
+| Session store (profile-scoped SQLite/WAL) | `hermes_state.py`, `hermes_state_sessions.py`, `hermes_state_schema.py`, `hermes_state_messages.py` | yes (history import D1) | partial — PostgreSQL admission/turn store (`internal/engine/schema.sql`); importer in flight (`internal/importer/hermes.go`) | keep-v1 | D1 |
+| Session search (FTS + recall tool) | `hermes_state_fts.py`, `hermes_state_search.py`, `tools/session_search_tool.py` | yes (P9: imported history searchable) | none | later — FTS over imported sessions after D1 | F6 |
+| Session listing/discovery | `hermes_state_session_list.py`, `gateway/session_listing.py`, `gateway/session_discovery.py` | yes (reopen workflow) | partial — cursor-based session ID listing (`cmd/arclet/main.go`) | keep-v1 | — |
+| Memory files (MEMORY/USER) | `agent/memory_manager.py`, `tools/memory_tool.py`, `hermes_cli/memory_setup.py` | yes (D2/D3 import) | partial — per-session note only (`internal/engine/conversation.go`); no cross-session files | keep-v1 | D3 |
+| SOUL / personality | `hermes_cli/default_soul.py`, `hermes_cli/personality.py` | yes (D2 import) | none | later — static system prompt first | D2 |
+| Honcho / external memory providers | `agent/memory_provider.py`, `agent/agent_init_memory_provider.py`, `plugins/memory/` (byterover, retaindb) | unknown (inventory: operator must identify worth carrying) | none | drop — revisit only if operator names a provider | — |
+| Skills store (bundled + optional + hub) | `skills/`, `optional-skills/`, `agent/skill_bundles.py`, `tools/skill_lock.py`, `tools/skills_hub*.py` | yes (skill catalog + selection) | partial — one operator-selected `SKILL.md` per turn (`cmd/arclet/skill.go`); no store/hub | keep-v1 — selection first; catalog later | D3 |
+| Profiles (multiple isolated agent homes) | `hermes_cli/profiles.py`, `hermes_cli/profiles_config.py`, `hermes_cli/profile_provision.py` | yes (other profiles stay on Hermes) | none — single-owner design | later — out of v1 scope by design | — |
+| Secrets vault (keychain, credential files) | `agent/vault_store.py`, `agent/vault_keychain.py`, `tools/credential_files.py`, `hermes_cli/secrets_cli.py` | yes (C2: P9 secret, never printed) | partial — named encrypted provider secret (`internal/secrets/store.go`) | keep-v1 — store exists; add MCP/cron secret classes with those features | C2 |
+| Session checkpoints/undo | `tools/checkpoint_manager.py`, `tools/checkpoint_refs.py` | unknown | none | drop | — |
+| Session export (md/html) | `hermes_cli/session_export.py`, `hermes_cli/session_export_html.py` | unknown | none | drop | — |
+| History import from Hermes | — (consumer side) | yes (D1 W1) | partial — snapshot reader + apply (`internal/importer/hermes.go`, `apply.go`, `cmd/arclet/import.go`) | keep-v1 | D1/D2 |
