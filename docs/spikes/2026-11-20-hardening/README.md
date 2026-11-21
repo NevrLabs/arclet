@@ -26,7 +26,7 @@ Base: `integration/w1` at `b1bdaf1d368e3c5369fad0d6e70cd5627ff7350c`. Findings: 
 
 ## Replay
 
-Run from the checkout root. Replay RED at `9e17811` and GREEN at the lane head. To replay the module upgrade, use the module runner from this lane with the pre-upgrade `go.mod` and `go.sum` from `9e17811` in a disposable checkout. `gate.sh` in a receipt is the transferred runner (custom in RED and module update; otherwise byte-for-byte `run-fixture.sh`). Pick fresh output paths when replaying.
+Use disposable checkouts: replay RED at `9e17811` and GREEN at `9f3710b`, not on a newer branch. RED rewrites a command in that revision's self-contained `run-fixture.sh`; it does not work with the later shared-gate wrapper. To replay the module upgrade, use the module runner from this lane with the pre-upgrade `go.mod` and `go.sum` from `9e17811`. `gate.sh` in these historical receipts is the transferred runner (custom in RED and module update; otherwise byte-for-byte `run-fixture.sh`). Pick fresh output paths when replaying.
 
 ```sh
 D=docs/spikes/2026-11-20-hardening

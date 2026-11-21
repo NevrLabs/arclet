@@ -4,7 +4,7 @@
 # (docs/spikes/2026-11-19-local-preview/run-fixture.sh, via
 # scripts/macbook-gate.py) and CI (.github/workflows/ci.yml).
 #
-# Usage: gate.sh WORKSPACE PGBIN
+# Usage: gate.sh WORKSPACE PGBIN [FOCUSED_COMMAND ...]
 #   WORKSPACE  checkout/workspace root holding cmd/ internal/ go.mod docs/plans/
 #   PGBIN      directory with initdb, pg_ctl and psql from PostgreSQL 18
 #
@@ -13,6 +13,7 @@
 set -euo pipefail
 WS=$1
 PGB=$2
+shift 2
 HASH="sha256sum"; command -v shasum >/dev/null 2>&1 && HASH="shasum -a 256"
 # Use a patched toolchain for both the scan and the binaries it gates.
 export GOTOOLCHAIN=go1.26.11
@@ -27,7 +28,12 @@ export ARCLET_TEST_DSN="postgres://arclet@/postgres?host=$D/sock&port=54329&sslm
 export ARCLET_DSN=$ARCLET_TEST_DSN
 export ARCLET_TEST_PSQL="$PGB/psql"
 find cmd internal -type f | sort | xargs $HASH
-$HASH "$0" scripts/gate.sh go.mod go.sum docs/plans/preview-smoke.py docs/plans/tui-smoke.py docs/spikes/2026-11-20-import/hermes-schema.sql
+if [[ -n ${ARCLET_GATE_RUNNER:-} ]]; then $HASH "$ARCLET_GATE_RUNNER"; fi
+$HASH scripts/gate.sh go.mod go.sum docs/plans/preview-smoke.py docs/plans/tui-smoke.py docs/spikes/2026-11-20-import/hermes-schema.sql
+if (( $# > 0 )); then
+  "$@"
+  exit
+fi
 if [[ -n $(gofmt -l cmd internal) ]]; then gofmt -d cmd internal; exit 1; fi
 go mod verify
 go version

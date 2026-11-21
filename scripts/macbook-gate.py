@@ -2,7 +2,8 @@
 """Run an Arclet gate on the MacBook under the shared verification lock.
 
 Run from a checkout root (any worktree). Ships cmd/, internal/, go.mod, go.sum,
-docs/plans/*.py and any --include paths into a fresh private MacBook workspace,
+docs/plans/*.py, SQL fixtures, the shared gate if present, and any --include
+paths into a fresh private MacBook workspace,
 runs the runner script there under ~/.cache/hermes-verification.lock, and copies
 the receipt back to --out after checking its hash and scanning for credentials.
 

@@ -86,14 +86,24 @@ smoke PASS lines as prior lanes' receipts).
   (upload step success) carries the same log for every future run, including
   failures (`if: always()`).
 
+## Review follow-up
+
+- CI-01: [MacBook GREEN](ci-review-green.log) pins the transferred wrapper (`gate.sh`) and `scripts/gate.sh` once each. All 41 pins match: 68 top-level passes, 142 subtest passes, two expected skips, 14 smoke passes, clean vulnerability scan, exit 0. SHA-256 `b0e2329ab4b778203530a34dedbf85d94ed757c57225b620cb92137c6933942f`.
+- CI-02: the [before-fix focused invocation](ci-review-red.log) incorrectly exited 0 after the full suite and 14 smoke checks. The [fixed focused invocation](ci-review-focused.log) runs only `TestCancelAdmission` (four subtests), no preview smoke, exit 0. The hardening RED replay remains pinned to its historical revision.
+- CI-03: the workflow writes its receipt under `$RUNNER_TEMP` and requires `arclet version` to report the actual checkout revision as `clean`. The [MacBook Git fixture](check-version-stamp.sh) reproduced `dirty` with the receipt inside the checkout and `clean` at the same revision with the receipt outside ([log](ci-review-version-stamp.log)). This is not a GitHub Actions run.
+- CI-04: the workflow does not persist checkout credentials and requires the sole primary key to match the [published PGDG signing fingerprint](https://www.postgresql.org/download/linux/ubuntu/) before installing it.
+- The launcher change stays with the wrapper. The [post-refactor `--red` check](ci-review-red-mode.log) pins the shared script with only vet/test lines removed, runs no Go tests, and retains the build, vulnerability scan and all 14 smoke checks. This verifies the mode's scope, not a product failure.
+
+Local checks of the workflow shell confirmed that a dirty stamp fails, a nonzero gate exit survives `tee`, and a fingerprint mismatch stops before key installation or APT. These checks used stand-ins for the gate and system writes; they do not exercise GitHub Actions or artifact upload.
+
 ## What is not verified
 
 - CI green-on-PR-head: verified — run 44745479834, success, 175 s. The
   `main` trigger only fires after integration merges there.
 - amd64 evidence covers compile + test + smoke in CI; C1's "full turn,
   restart, recovery on Linux amd64" runtime matrix is still open.
-- `--red` on the refactored runner was not exercised on the MacBook (no RED
-  via `--red` in this lane; the stripping logic change is reviewed by eye).
+- The review follow-up's clean VCS stamp and failure-path artifact upload
+  have not been exercised on GitHub Actions.
 - Fork-safe runners: the workflow assumes GitHub-hosted runners; no fork-PR
   path was tested (repo is private, workflow needs no secrets, so fork PRs
   would run with read-only token by default — unverified).

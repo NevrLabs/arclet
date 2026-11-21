@@ -30,14 +30,25 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: 1.26.11
       - name: Install PostgreSQL 18 (PGDG apt repo)
+        shell: bash
         run: |
           sudo install -d /usr/share/postgresql-common/pgdg
-          sudo curl -fsSL https://www.postgresql.org/media/keys/ACCC4CF8.asc \
-            -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc
+          key="$RUNNER_TEMP/pgdg.asc"
+          curl -fsSL https://www.postgresql.org/media/keys/ACCC4CF8.asc -o "$key"
+          # Pin the sole primary key to the fingerprint published on postgresql.org/download/linux/ubuntu/.
+          fingerprint=$(gpg --batch --show-keys --with-colons "$key" |
+            awk -F: '$1 == "pub" { primary = 1 } $1 == "fpr" && primary { print $10; primary = 0 }')
+          if [[ "$fingerprint" != B97B0AFCAA1A47F044F244A07FCC7D46ACCC4CF8 ]]; then
+            echo 'Unexpected PostgreSQL APT signing key fingerprint' >&2
+            exit 1
+          fi
+          sudo install -m 0644 "$key" /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc
           . /etc/os-release
           echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt $VERSION_CODENAME-pgdg main" |
             sudo tee /etc/apt/sources.list.d/pgdg.list >/dev/null
@@ -46,11 +57,14 @@ jobs:
       - name: Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)
         run: |
           set -o pipefail
-          bash scripts/gate.sh "$PWD" /usr/lib/postgresql/18/bin 2>&1 | tee receipt.log
+          receipt="$RUNNER_TEMP/arclet-receipt.log"
+          bash scripts/gate.sh "$PWD" /usr/lib/postgresql/18/bin 2>&1 | tee "$receipt"
+          revision=$(git rev-parse HEAD)
+          grep -E "^arclet [^[:space:]]+ rev $revision clean$" "$receipt"
       - name: Upload gate receipt
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: receipt
-          path: receipt.log
+          path: ${{ runner.temp }}/arclet-receipt.log
           if-no-files-found: error
