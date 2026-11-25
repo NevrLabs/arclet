@@ -1,0 +1,13 @@
+Good "arclet-release" signature for arclet-release with ED25519 key SHA256:z67Srtzo3ejt34psA+NMkanIXE8yKHio8f0eXvfgxFI
+Installed Arclet 0.1.0 at /home/rpw/.local/bin/arclet. Provision PostgreSQL 18 and configure Arclet separately; see /home/rpw/.local/share/arclet/docs/install.md.
+== installed
+-rwxr-xr-x 1 rpw rpw 18694270 Nov 25 22:21 /home/rpw/.local/bin/arclet
+arclet (devel) rev unknown clean
+/home/rpw/.local/bin/arclet: ELF 64-bit LSB executable, x86-64, version 1 (SYSV), statically linked, stripped
+== reinstall no-op
+Arclet 0.1.0 already installed (verified).
+unchanged: 17459202 1795620103
+
+--- stderr ---
+
+exit=0

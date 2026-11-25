@@ -191,8 +191,8 @@ class Soak:
         assert self.sql("SELECT to_regnamespace('arclet_core') IS NULL") == 't', 'fixture database must be empty'
         self.cli('init')  # Applies the current migrations and initializes the private install key.
         versions = self.sql('SELECT string_agg(version::text, \',\' ORDER BY version) FROM arclet_core.schema_version')
-        assert versions == ','.join(map(str, range(1, 13))), ('expected migrations 0001–0012', versions)
-        print('schema migrations=0001..0012')
+        assert versions == ','.join(map(str, range(1, 15))), ('expected migrations 0001–0014', versions)
+        print('schema migrations=0001..0014')
         self.cli('secrets', 'set', 'fixture', '--origin', self.env['ARCLET_ENDPOINT'].removesuffix('/chat'),
                  prompt=provider.fixture_token + '\n')  # SR-07: provider secrets bind to an origin
 

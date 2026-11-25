@@ -1278,7 +1278,7 @@ func (l *Lease) compactionBatch(ctx context.Context, tx pgx.Tx, in compactInput)
 		return nil, "", "", err
 	}
 	for _, pair := range pairs {
-		if refusal := pair.checkRoute(l.e.InputProfile); refusal != nil {
+		if refusal := pair.checkRoute(l.e.turnInputProfile()); refusal != nil {
 			return nil, "", refusal.Reason, nil
 		}
 	}
@@ -1295,15 +1295,15 @@ func validSummary(text string) bool {
 
 // readSummary never checkpoints live text. Plain Model readers use the Model
 // EOF contract; framed adapters must additionally confirm a normal text finish.
-func (l *Lease) readSummary(ctx context.Context, request json.RawMessage, policy contextPolicy) (string, string) {
+func (l *Lease) readSummary(ctx context.Context, opener Model, request json.RawMessage, policy contextPolicy) (string, string) {
 	mctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
 	stop := context.AfterFunc(l.drainCtx, cancel)
 	defer stop()
-	if l.draining.Load() || l.e.Model == nil {
+	if l.draining.Load() || opener == nil {
 		return "", "summary_incomplete"
 	}
-	st, err := l.e.Model.Open(mctx, request)
+	st, err := opener.Open(mctx, request)
 	if errors.Is(err, ErrContextBudget) {
 		return "", "context_budget_exceeded"
 	}
@@ -1366,22 +1366,28 @@ func (l *Lease) runCompaction(ctx context.Context, t *task) error {
 	var current bool
 	var pairs []historyPair
 	var prior, reason string
+	var opener Model
 	err := l.Commit(ctx, func(tx pgx.Tx) error {
 		var err error
 		current, err = l.lockCompaction(ctx, tx, t, in)
 		if err != nil || !current {
 			return err
 		}
-		pairs, prior, reason, err = l.compactionBatch(ctx, tx, in)
-		if err != nil || reason != "" {
-			return err
-		}
 		var input json.RawMessage
 		if err := tx.QueryRow(ctx, `SELECT input FROM arclet_core.task WHERE id=$1`, in.Root).Scan(&input); err != nil {
 			return err
 		}
+		opener, err = l.e.turnModel(input)
+		if err != nil {
+			reason = err.Error()
+			return nil
+		}
+		pairs, prior, reason, err = l.compactionBatch(ctx, tx, in)
+		if err != nil || reason != "" {
+			return err
+		}
 		_, rootPolicy, valid := decodeTurn(input)
-		if !valid || rootPolicy != policy {
+		if !valid || rootPolicy != policy || l.e.ModelRegistry != nil && !policy.Explicit {
 			reason = "context_budget_exceeded"
 		}
 		return nil
@@ -1396,7 +1402,7 @@ func (l *Lease) runCompaction(ctx context.Context, t *task) error {
 		if err != nil || !policy.valid() || estimate > policy.Tokens {
 			reason = "context_budget_exceeded"
 		} else {
-			text, reason = l.readSummary(modelContext(ctx, policy, l.e.InputProfile, request, messages), request, policy)
+			text, reason = l.readSummary(modelContext(ctx, policy, l.e.turnInputProfile(), request, messages), opener, request, policy)
 		}
 	}
 	if ctx.Err() != nil {
@@ -1437,6 +1443,9 @@ func (l *Lease) settleCompaction(ctx context.Context, t *task, in compactInput, 
 		}
 		wake := compactWake{Failure: reason}
 		result := map[string]string{"error": "context_compaction_failed"}
+		if reason == ErrPinnedModelUnavailable.Error() {
+			result["error"] = reason
+		}
 		if reason == "" {
 			wake.Revision = in.Predecessor + 1
 			charge := summaryCharge(summaryMessage(text))
@@ -1690,20 +1699,35 @@ func (l *Lease) runSubagent(ctx context.Context, t *task) error {
 		return l.settleSubagent(ctx, t, json.RawMessage(`{"error":"restart_limit"}`), true)
 	}
 	var phase int
+	var rootInput json.RawMessage
 	err := l.Commit(ctx, func(tx pgx.Tx) error {
 		var err error
 		phase, err = l.lockSubagent(ctx, tx, t, false)
-		return err
+		if err != nil || phase == 0 {
+			return err
+		}
+		return tx.QueryRow(ctx, `SELECT input FROM arclet_core.task WHERE id=$1`, *t.parent).Scan(&rootInput)
 	})
 	if err != nil || phase == 0 {
 		return err
 	}
+	opener, pinErr := l.e.turnModel(rootInput)
 	var fields map[string]json.RawMessage
 	var prompt string
 	result := map[string]string{"error": "child_invalid_input"}
-	if json.Unmarshal(t.input, &fields) == nil && len(fields) == 2 && fields["wait_phase"] != nil &&
+	if pinErr != nil {
+		result["error"] = pinErr.Error()
+	} else if json.Unmarshal(t.input, &fields) == nil && len(fields) == 2 && fields["wait_phase"] != nil &&
 		json.Unmarshal(fields["prompt"], &prompt) == nil && len(prompt) <= MaxPromptBytes && validSubagentText(prompt) {
-		result = l.readSubagent(ctx, prompt)
+		mctx := ctx
+		if l.e.ModelRegistry != nil {
+			_, policy, valid := decodeTurn(rootInput)
+			if !valid || !policy.Explicit {
+				policy = contextPolicy{} // readSubagent's preflight will refuse
+			}
+			mctx = context.WithValue(ctx, contextBudgetKey{}, policy)
+		}
+		result = l.readSubagent(mctx, opener, prompt)
 	}
 	if ctx.Err() != nil {
 		return context.Cause(ctx)
@@ -1714,20 +1738,27 @@ func (l *Lease) runSubagent(ctx context.Context, t *task) error {
 	return l.finish(ctx, t, Done(result), nil)
 }
 
-func (l *Lease) readSubagent(ctx context.Context, prompt string) map[string]string {
+func (l *Lease) readSubagent(ctx context.Context, opener Model, prompt string) map[string]string {
 	mctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
 	stop := context.AfterFunc(l.drainCtx, cancel)
 	defer stop()
 	incomplete := map[string]string{"error": "child_incomplete"}
-	if l.draining.Load() || mctx.Err() != nil || l.e.Model == nil {
+	if l.draining.Load() || mctx.Err() != nil || opener == nil {
 		return incomplete
 	}
-	request := mustJSON(map[string]any{"messages": []message{
+	messages := []message{
 		{Role: "system", Content: "Complete the given work brief and return only the result as text."},
 		{Role: "user", Content: prompt},
-	}})
-	stream, err := l.e.Model.Open(mctx, request)
+	}
+	if err := RecheckModelContext(ctx, messages, []any(nil)); err != nil {
+		return map[string]string{"error": ErrContextBudget.Error()}
+	}
+	request := mustJSON(map[string]any{"messages": messages})
+	stream, err := opener.Open(mctx, request)
+	if errors.Is(err, ErrContextBudget) {
+		return map[string]string{"error": ErrContextBudget.Error()}
+	}
 	if err != nil {
 		return incomplete
 	}
@@ -1779,18 +1810,21 @@ type ToolCaller interface {
 }
 
 func (l *Lease) runModel(ctx context.Context, t *task) error {
-	return l.streamModel(ctx, t, t.input, nil)
+	if l.e.ModelRegistry != nil {
+		return l.finish(ctx, t, Done(map[string]string{"error": ErrPinnedModelUnavailable.Error()}), nil)
+	}
+	return l.streamModel(ctx, l.e.Model, t, t.input, nil)
 }
 
 // streamModel streams one model call. Checkpoint commits run in the background so
 // that the read-stop and cancel deadlines are enforced by timers, never by the
 // storage operation they bound. A completed stream with tool calls ends the
 // attempt by letting onCalls(text, calls) settle it; without onCalls they are an error result.
-func (l *Lease) streamModel(ctx context.Context, t *task, input json.RawMessage, onCalls func(string, json.RawMessage) error) error {
+func (l *Lease) streamModel(ctx context.Context, opener Model, t *task, input json.RawMessage, onCalls func(string, json.RawMessage) error) error {
 	lim := l.e.Lim
 	mctx, cancelModel := context.WithCancel(ctx)
 	defer cancelModel()
-	st, err := l.e.Model.Open(mctx, input)
+	st, err := opener.Open(mctx, input)
 	if err != nil {
 		if _, budgeted := ctx.Value(contextBudgetKey{}).(contextPolicy); budgeted && errors.Is(err, ErrContextBudget) {
 			return l.refuseContext(ctx, t, "context_budget_exceeded", "adapter", nil)

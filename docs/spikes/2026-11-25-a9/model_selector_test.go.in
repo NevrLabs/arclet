@@ -1,0 +1,302 @@
+package engine_test
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"slices"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/NevrLabs/arclet/internal/engine"
+	"github.com/NevrLabs/arclet/internal/openai"
+)
+
+const (
+	a9Session   = "a9-switch"
+	a9ProviderA = "origin-a"
+	a9ProviderB = "origin-b"
+	a9ModelA    = "Mock-A:v1"
+	a9ModelB    = "mock-b/v2"
+	a9Prompt1   = "a9-current-turn-one"
+	a9Prompt2   = "a9-current-turn-two"
+	a9Probe     = "a9-probe-b"
+	a9Answer    = "a9-committed-answer"
+	a9Prefix    = "/v1"
+	a9ChatPath  = a9Prefix + "/chat/completions"
+)
+
+// Bound by the GREEN-only file. It installs the production registry and
+// returns a call to the production setter; it never handles a model open.
+var a9ConfigureNamed func(*testing.T, context.Context, *engine.Engine, string, string) func(context.Context) error
+
+func TestA9ModelSelector(t *testing.T) {
+	args := flag.Args()
+	if len(args) != 1 || (args[0] != "red" && args[0] != "green") {
+		t.Fatal("setup: expected exactly one fixture mode argument: red or green")
+	}
+	green := args[0] == "green"
+	if green != (a9ConfigureNamed != nil) {
+		t.Fatal("setup: mode and staged registry binding disagree")
+	}
+
+	a, b := a9NewRecorder(t), a9NewRecorder(t)
+	if a.server.Listener.Addr().(*net.TCPAddr).Port == b.server.Listener.Addr().(*net.TCPAddr).Port {
+		t.Fatal("setup: origin A and B must listen on distinct loopback ports")
+	}
+	a9CheckB(t, b)
+
+	e, reader := a9NewEngine(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	var switchModel func(context.Context) error
+	if green {
+		switchModel = a9ConfigureNamed(t, ctx, e, a.server.URL+a9Prefix, b.server.URL+a9Prefix)
+	} else {
+		e.Model = openai.Client{Endpoint: a.server.URL + a9ChatPath, Model: a9ModelA}
+	}
+	a9Must(t, "create selector session", e.CreateSession(ctx, a9Session))
+
+	a9DriveTurn(t, e, reader, "turn 1", "a9-req-one", a9Prompt1)
+	selectionCtx, stopSelection := context.WithTimeout(t.Context(), 15*time.Second)
+	defer stopSelection()
+	if green {
+		a9Must(t, "set model B between turns", switchModel(selectionCtx))
+	}
+	a9CheckSelection(t, selectionCtx, reader, green)
+	a9DriveTurn(t, e, reader, "turn 2", "a9-req-two", a9Prompt2)
+
+	// The B probe was the first capture. Exclude exactly that one request,
+	// not any later request that happens to carry the same marker.
+	gotA, gotB := a.requests(), b.requests()[1:]
+	t.Run("session_model_switch", func(t *testing.T) {
+		wantA := []a9Request{{Prompt: a9Prompt1, Model: a9ModelA}}
+		wantB := []a9Request{{Prompt: a9Prompt2, Model: a9ModelB}}
+		if !slices.Equal(gotA, wantA) || !slices.Equal(gotB, wantB) {
+			t.Fatalf("session model switch must send turn 1 to origin A and turn 2 to origin B exactly once each: want A=%d %+v B=%d %+v; got A=%d %+v B=%d %+v",
+				len(wantA), wantA, len(wantB), wantB, len(gotA), gotA, len(gotB), gotB)
+		}
+	})
+}
+
+type a9Request struct {
+	Prompt string
+	Model  string
+}
+
+type a9Recorder struct {
+	server *httptest.Server
+	mu     sync.Mutex
+	calls  []a9Request
+}
+
+func a9NewRecorder(t *testing.T) *a9Recorder {
+	t.Helper()
+	r := &a9Recorder{}
+	r.server = httptest.NewServer(http.HandlerFunc(r.serve))
+	t.Cleanup(r.server.Close)
+	return r
+}
+
+func (r *a9Recorder) serve(w http.ResponseWriter, req *http.Request) {
+	var body struct {
+		Model    string `json:"model"`
+		Stream   bool   `json:"stream"`
+		Messages []struct {
+			Role    string `json:"role"`
+			Content string `json:"content"`
+		} `json:"messages"`
+		Tools []json.RawMessage `json:"tools"`
+	}
+	err := json.NewDecoder(http.MaxBytesReader(w, req.Body, 64<<10)).Decode(&body)
+	call := a9Request{Prompt: "<unexpected>", Model: "<unexpected>"}
+	if err == nil {
+		switch body.Model {
+		case a9ModelA, a9ModelB:
+			call.Model = body.Model
+		}
+		// Use the last message, not a substring anywhere in replayed history.
+		if n := len(body.Messages); n > 0 && body.Messages[n-1].Role == "user" {
+			switch body.Messages[n-1].Content {
+			case a9Prompt1, a9Prompt2, a9Probe:
+				call.Prompt = body.Messages[n-1].Content
+			}
+		}
+	}
+	r.mu.Lock()
+	r.calls = append(r.calls, call)
+	r.mu.Unlock()
+	if err != nil || req.Method != http.MethodPost || req.URL.Path != a9ChatPath ||
+		req.Header.Get("Authorization") != "" || !body.Stream || len(body.Tools) != 0 {
+		http.Error(w, "unexpected fixture request", http.StatusBadRequest)
+		return
+	}
+	// Neither origin enforces its expected model or prompt. Even a misroute
+	// can commit an answer, leaving the pairing check to the routing oracle.
+	w.Header().Set("Content-Type", "text/event-stream")
+	_, _ = io.WriteString(w, "data: "+`{"choices":[{"index":0,"delta":{"content":"a9-committed-answer"}}]}`+"\n\n"+
+		"data: "+`{"choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}`+"\n\ndata: [DONE]\n\n")
+}
+
+func (r *a9Recorder) requests() []a9Request {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return slices.Clone(r.calls)
+}
+
+func a9CheckB(t *testing.T, b *a9Recorder) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	client := openai.Client{Endpoint: b.server.URL + a9ChatPath, Model: a9ModelB}
+	stream, err := client.Open(ctx, json.RawMessage(`{"messages":[{"role":"user","content":"a9-probe-b"}]}`))
+	a9Must(t, "origin B probe open", err)
+	defer stream.Close()
+	answer, err := io.ReadAll(stream)
+	a9Must(t, "origin B probe read to [DONE]", err)
+	finish, ok := stream.(interface{ FinishedText() bool })
+	textOK, finishOK := string(answer) == a9Answer, ok && finish.FinishedText()
+	want := []a9Request{{Prompt: a9Probe, Model: a9ModelB}}
+	got := b.requests()
+	if !textOK || !finishOK || !slices.Equal(got, want) {
+		t.Fatalf("setup: origin B probe want text match=true normal finish=true requests=%+v; got text match=%t normal finish=%t requests=%+v",
+			want, textOK, finishOK, got)
+	}
+	t.Log("control: origin B captured its separate keyless probe and returned normal text")
+}
+
+func a9NewEngine(t *testing.T) (*engine.Engine, *pgx.Conn) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	adminDSN := os.Getenv("ARCLET_TEST_DSN")
+	if adminDSN == "" {
+		t.Fatal("setup: ARCLET_TEST_DSN must name the disposable PostgreSQL 18 cluster")
+	}
+	admin, err := pgx.Connect(ctx, adminDSN)
+	a9Must(t, "connect to disposable cluster", err)
+	name := fmt.Sprintf("a9_%d_%d", os.Getpid(), time.Now().UnixNano())
+	created := false
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		defer admin.Close(ctx)
+		if created {
+			if _, err := admin.Exec(ctx, "DROP DATABASE "+name+" WITH (FORCE)"); err != nil {
+				t.Errorf("cleanup: drop fixture database failed (%T)", err)
+			}
+		}
+	})
+	_, err = admin.Exec(ctx, "CREATE DATABASE "+name)
+	a9Must(t, "create fixture database", err)
+	created = true
+	dsn, err := engine.WithDatabase(adminDSN, name)
+	a9Must(t, "select fixture database", err)
+	pool, err := engine.Connect(ctx, dsn, engine.DefaultLimits)
+	a9Must(t, "connect engine pool", err)
+	t.Cleanup(pool.Close)
+	_, err = engine.Migrate(ctx, pool, false, nil)
+	a9Must(t, "apply shipping migrations", err)
+	reader, err := pgx.Connect(ctx, dsn)
+	a9Must(t, "connect independent database reader", err)
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if err := reader.Close(ctx); err != nil {
+			t.Errorf("cleanup: close independent database reader failed (%T)", err)
+		}
+	})
+	return &engine.Engine{Pool: pool, Runtime: "a9-runtime", Lim: engine.DefaultLimits}, reader
+}
+
+func a9DriveTurn(t *testing.T, e *engine.Engine, reader *pgx.Conn, stage, requestID, prompt string) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	id, inserted, err := e.SubmitTurnOnce(ctx, a9Session, requestID, prompt, "")
+	a9Must(t, stage+" SubmitTurnOnce", err)
+	if !inserted || id <= 0 {
+		t.Fatalf("setup: %s want fresh receipt with positive task ID; got inserted=%t id=%d", stage, inserted, id)
+	}
+	var admissions int
+	err = reader.QueryRow(ctx, `SELECT count(*) FROM arclet_core.submission s
+		JOIN arclet_core.task t ON t.id=s.task_id AND t.session_id=s.session_id
+		WHERE s.session_id=$1 AND s.request_id=$2 AND t.id=$3 AND t.kind='turn'
+		  AND t.parent_id IS NULL AND t.state='ready' AND t.input->>'prompt'=$4`, a9Session, requestID, id, prompt).Scan(&admissions)
+	a9Must(t, stage+" read committed admission", err)
+	if admissions != 1 {
+		t.Fatalf("setup: %s committed matching admissions for task %d: want 1, got %d", stage, id, admissions)
+	}
+
+	lease, err := e.Acquire(ctx, a9Session)
+	a9Must(t, stage+" acquire lease", err)
+	driveErr := lease.Drive(ctx)
+	releaseCtx, stopRelease := context.WithTimeout(t.Context(), 5*time.Second)
+	releaseErr := lease.Release(releaseCtx)
+	stopRelease()
+	a9Must(t, stage+" lease Drive (provider stream and settlement)", driveErr)
+	a9Must(t, stage+" release lease", releaseErr)
+
+	var done, resultOK bool
+	var answers, matchingOutbox int
+	err = reader.QueryRow(ctx, `SELECT t.state='done', coalesce(t.result=jsonb_build_object('text',$3::text), false),
+		(SELECT count(*) FROM arclet_core.entry a WHERE a.task_id=t.id AND a.session_id=t.session_id AND a.kind='answer'),
+		(SELECT count(*) FROM arclet_core.entry a JOIN arclet_core.outbox o ON o.entry_id=a.id
+		 WHERE a.task_id=t.id AND a.session_id=t.session_id AND a.kind='answer' AND a.body=jsonb_build_object('text',$3::text))
+		FROM arclet_core.task t WHERE t.id=$1 AND t.session_id=$2`, id, a9Session, a9Answer).Scan(&done, &resultOK, &answers, &matchingOutbox)
+	a9Must(t, stage+" read committed answer", err)
+	if !done || !resultOK || answers != 1 || matchingOutbox != 1 {
+		t.Fatalf("setup: %s task %d want done=true result match=true answers=1 matching answer outbox=1; got done=%t result match=%t answers=%d matching answer outbox=%d",
+			stage, id, done, resultOK, answers, matchingOutbox)
+	}
+	t.Logf("control: %s committed admission and answer verified for task %d", stage, id)
+}
+
+func a9CheckSelection(t *testing.T, ctx context.Context, reader *pgx.Conn, green bool) {
+	t.Helper()
+	var present bool
+	err := reader.QueryRow(ctx, `SELECT to_regclass('arclet_core.session_model') IS NOT NULL`).Scan(&present)
+	a9Must(t, "check session_model catalog", err)
+	if present != green {
+		t.Fatalf("setup: session_model catalog presence: want %t, got %t", green, present)
+	}
+	if !present {
+		t.Log("control: session_model relation confirmed absent in RED; selection rows=0")
+		return
+	}
+	var rows, matching int
+	err = reader.QueryRow(ctx, `SELECT count(*), count(*) FILTER (WHERE provider_id=$2 AND model_id=$3)
+		FROM arclet_core.session_model WHERE session_id=$1`, a9Session, a9ProviderB, a9ModelB).Scan(&rows, &matching)
+	a9Must(t, "read committed selection after setter", err)
+	if rows != 1 || matching != 1 {
+		t.Fatalf("setup: committed selection for %s: want rows=1 matching %s/%s=1; got rows=%d matching=%d",
+			a9Session, a9ProviderB, a9ModelB, rows, matching)
+	}
+	t.Logf("control: committed selection %s/%s read back before turn 2", a9ProviderB, a9ModelB)
+}
+
+func a9Must(t *testing.T, stage string, err error) {
+	t.Helper()
+	if err == nil {
+		return
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("setup: %s timed out", stage)
+	}
+	var dbErr interface{ SQLState() string }
+	if errors.As(err, &dbErr) {
+		t.Fatalf("setup: %s failed (SQLSTATE %s)", stage, dbErr.SQLState())
+	}
+	// Driver errors can include the DSN. Never print raw errors here.
+	t.Fatalf("setup: %s failed (%T)", stage, err)
+}

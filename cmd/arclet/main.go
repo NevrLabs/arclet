@@ -32,7 +32,6 @@ import (
 	"github.com/NevrLabs/arclet/internal/secrets"
 	"github.com/NevrLabs/arclet/internal/tools"
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"golang.org/x/sys/unix"
 )
@@ -63,7 +62,7 @@ func main() {
 }
 
 func run(ctx context.Context, args []string, in io.Reader, out io.Writer) error {
-	usage := errors.New("usage: arclet init | migrate [--plan] | serve | doctor | status | version | secrets list | secrets set NAME --origin URL | secrets rebind NAME --origin URL | sessions [after] | chat [session] | history [session [request]] | " + searchUsage + " | tui [session] | cancel SESSION REQUEST | schedule add|list|pause|resume|rm | import hermes --from PATH [--apply] | import definitions --from DIR [--apply] | memory list|show ID|rm ID|adopt|activate ID | skill list|show SESSION|set SESSION NAME|clear SESSION|inherit SESSION | backup --out DIR [--keep N] | restore-drill --from FILE | acp")
+	usage := errors.New("usage: arclet init | migrate [--plan] | serve | doctor | status | version | secrets list | secrets set NAME --origin URL | secrets rebind NAME --origin URL | sessions [after] | chat [session] | history [session [request]] | " + searchUsage + " | tui [session] | cancel SESSION REQUEST | schedule add|list|pause|resume|rm | import hermes --from PATH [--apply] | import definitions --from DIR [--apply] | memory list|show ID|rm ID|adopt|activate ID | workspace undo OP-KEY | skill list|show SESSION|set SESSION NAME|clear SESSION|inherit SESSION | backup --out DIR [--keep N] | restore-drill --from FILE | acp")
 	if len(args) == 1 && args[0] == "doctor" {
 		return runDoctor(ctx, out)
 	}
@@ -110,6 +109,9 @@ func run(ctx context.Context, args []string, in io.Reader, out io.Writer) error 
 	}
 	if len(args) > 0 && args[0] == "memory" {
 		return runStandingMemory(ctx, args[1:], out)
+	}
+	if len(args) > 0 && args[0] == "workspace" {
+		return runWorkspaceUndo(ctx, args[1:])
 	}
 	if len(args) > 0 && args[0] == "backup" {
 		return runBackup(ctx, args[1:], out)
@@ -503,36 +505,16 @@ func databaseCommand(ctx context.Context, cmd string) error {
 		})
 	}
 	e := &engine.Engine{Pool: pool, Runtime: newID(), Lim: engine.DefaultLimits, Model: model, ContextTokens: window, InputProfile: client.InputProfile}
-	ws, write := os.Getenv("ARCLET_WORKSPACE"), os.Getenv("ARCLET_WORKSPACE_WRITE")
-	if (write != "" && write != "0" && write != "1") || (write == "1" && ws == "") {
-		return errors.New("ARCLET_WORKSPACE_WRITE must be 0 or 1 and requires ARCLET_WORKSPACE when enabled")
+	ws, enabled, err := workspacePolicy()
+	if err != nil {
+		return err
 	}
-	if ws != "" { // unset: no tools offered
-		cfg := pool.Config().ConnConfig
-		var sockets []string
-		addSocket := func(host string, port uint16) {
-			if network, _ := pgconn.NetworkAddress(host, port); network == "unix" {
-				sockets = append(sockets, host)
-			}
-		}
-		addSocket(cfg.Host, cfg.Port)
-		for _, fallback := range cfg.Fallbacks {
-			addSocket(fallback.Host, fallback.Port)
-		}
-		set, closeRoot, err := tools.ReadOnly(ws, home, sockets...)
+	if ws != "" {
+		closeTools, err := configureWorkspace(e, home, ws, enabled)
 		if err != nil {
 			return err
 		}
-		defer closeRoot()
-		e.Tools = set
-		// M3 deferred: gate on the P4 compat registry once it exists; until then writes are operator opt-in only.
-		if write == "1" {
-			closeWrites, err := e.RegisterWorkspaceWrites(ws, func() bool { return os.Getenv("ARCLET_WORKSPACE_WRITE") == "1" }, nil)
-			if err != nil {
-				return err
-			}
-			defer closeWrites()
-		}
+		defer closeTools()
 	}
 	return serve(ctx, e)
 }

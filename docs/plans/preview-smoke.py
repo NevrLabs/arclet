@@ -334,7 +334,7 @@ class Provider(http.server.BaseHTTPRequestHandler):
     def tool_turn(self, req):
         """Step 1 asks for two reads (one escapes the workspace); step 2 must carry both results."""
         messages = req['messages']
-        if sorted(t['function']['name'] for t in req.get('tools', [])) != ['list_dir', 'read_file', 'search']:
+        if sorted(t['function']['name'] for t in req.get('tools', [])) != ['edit_file', 'list_dir', 'read_file', 'search', 'write_file']:
             self.send_error(400)
             return
         if len(messages) == 1:
@@ -556,7 +556,7 @@ def doctor_upgrade(binary, env, db, query, snapshot_schema):
     assert len(before[1].splitlines()) == 4 and len(before[2][0].splitlines()) == 2
     hint = 'run arclet migrate --plan, then arclet migrate'
     migration_dir = Path(__file__).resolve().parents[2] / 'internal/engine/migrations'
-    pending = ['0005_task_created_at.sql', '0006_messaging.sql', '0007_context_event.sql', '0008_memory.sql', '0009_skill_selection.sql', '0010_definition_candidates.sql', '0011_session_search.sql', '0012_secret_origin.sql']
+    pending = ['0005_task_created_at.sql', '0006_messaging.sql', '0007_context_event.sql', '0008_memory.sql', '0009_skill_selection.sql', '0010_definition_candidates.sql', '0011_session_search.sql', '0012_secret_origin.sql', '0013_session_model.sql', '0014_workspace_undo.sql']
     expected_plan = ['apply ' + name for name in pending]
     plan, stderr = cli('migrate', '--plan')
     assert plan.splitlines() == expected_plan and not stderr, 'v4 plan did not list exactly the pending migrations'
@@ -676,11 +676,11 @@ def backup_readiness(binary, env, query, db, current):
             return failures
 
         result = drill(dump)
-        assert result.returncode == 0 and 'decrypts a stored secret' in result.stdout, 'paired-key v12 restore failed'
+        assert result.returncode == 0 and 'decrypts a stored secret' in result.stdout, 'paired-key v13 restore failed'
         schema_v = query('SELECT max(version) FROM arclet_core.schema_version', db)
         if f'snapshot ready: schema v{schema_v}, sha256 {digest}' not in result.stdout:
             actual = next((l for l in result.stdout.splitlines() if 'snapshot ready' in l), '<no snapshot-ready line>')
-            failures.append(f'paired-key v12 did not report the verified snapshot (smoke digest {digest}, schema v{schema_v}): {actual}')
+            failures.append(f'paired-key v13 did not report the verified snapshot (smoke digest {digest}, schema v{schema_v}): {actual}')
         else:
             assert result.stdout.index('scratch database dropped') < result.stdout.index('snapshot ready')
 
@@ -689,7 +689,7 @@ def backup_readiness(binary, env, query, db, current):
         result = drill(dump, other)
         if not refused(result, 'install key unavailable'):
             assert result.returncode == 0 and 'scratch database dropped' in result.stdout, 'missing-key drill failed unexpectedly'
-            failures.append('populated v12 accepted a missing key')
+            failures.append('populated v13 accepted a missing key')
         (other / 'keys').mkdir(mode=0o700)
         wrong = other / 'keys' / 'secret.key'
         with os.fdopen(os.open(wrong, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600), 'wb') as f:
@@ -798,11 +798,11 @@ def migration_smoke(binary, home, pg, connection, dsn, query, mode=None):
             JOIN arclet_core.outbox o ON o.entry_id=e.id"""
         before = query(rows, legacy)
         plan = run(legacy, 'migrate', '--plan')
-        assert all(f'{i:04}' in plan for i in range(1, 13))
+        assert all(f'{i:04}' in plan for i in range(1, 15))
         assert query(f"SELECT to_regclass('{ledger}') IS NULL", legacy) == 't'
         run(legacy, 'serve', refusal='arclet migrate')
         run(legacy, 'migrate')
-        assert versions(legacy) == '1,2,3,4,5,6,7,8,9,10,11,12' and query(rows, legacy) == before
+        assert versions(legacy) == '1,2,3,4,5,6,7,8,9,10,11,12,13,14' and query(rows, legacy) == before
         assert query("SELECT nextval('arclet_core.task_id_seq')", legacy) == '2'
         print('PASS: read-only plan; populated d94011d upgrade preserved six rows, cancellation marker and next task ID')
 
@@ -811,7 +811,7 @@ def migration_smoke(binary, home, pg, connection, dsn, query, mode=None):
         assert dump(fresh) == dump(legacy)
         for db in known[1:]:
             run(db, 'migrate')
-            assert versions(db) == '1,2,3,4,5,6,7,8,9,10,11,12' and dump(db) == dump(fresh)
+            assert versions(db) == '1,2,3,4,5,6,7,8,9,10,11,12,13,14' and dump(db) == dump(fresh)
         print('PASS: all 8 known pre-ledger layouts converge to the fresh init pg_dump schema (excluding ledger)')
 
         drift = create('drift')
@@ -834,7 +834,7 @@ def migration_smoke(binary, home, pg, connection, dsn, query, mode=None):
         query('DROP TABLE arclet_core.schedule', fresh)
         for args in [('migrate', '--plan'), ('migrate',), ('serve',)]:
             run(fresh, *args, refusal='catalog drift after schema_version')
-        assert versions(fresh) == '1,2,3,4,5,6,7,8,9,10,11,12'
+        assert versions(fresh) == '1,2,3,4,5,6,7,8,9,10,11,12,13,14'
         print('PASS: changed default before adoption and missing table after adoption refused by plan/apply/serve')
 
         invalid = create('invalid')
@@ -847,7 +847,7 @@ def migration_smoke(binary, home, pg, connection, dsn, query, mode=None):
         assert fingerprint(invalid) == before and query('SELECT request_id FROM arclet_core.submission', invalid) == 'old:id'
         print('PASS: failed hardening rolls back earlier DDL and the ledger without rewriting legacy IDs')
 
-        for sql, reason in [(f"INSERT INTO {ledger} (version, checksum) VALUES (13, repeat('0',64))", 'ahead'),
+        for sql, reason in [(f"INSERT INTO {ledger} (version, checksum) VALUES (15, repeat('0',64))", 'ahead'),
                             (f"UPDATE {ledger} SET checksum=repeat('0',64) WHERE version=1", 'checksum'),
                             (f'DELETE FROM {ledger} WHERE version=2', 'gap')]:
             db = create(reason)
@@ -882,7 +882,7 @@ def migration_smoke(binary, home, pg, connection, dsn, query, mode=None):
                 for upgrade in upgrades:
                     result = upgrade.result()
                     assert result.returncode == 0, result.stderr
-        assert versions(race) == '1,2,3,4,5,6,7,8,9,10,11,12' and dump(race) == dump(legacy)
+        assert versions(race) == '1,2,3,4,5,6,7,8,9,10,11,12,13,14' and dump(race) == dump(legacy)
         print('PASS: two observed advisory-lock waiters converge to one valid ledger')
     finally:
         for db in reversed(databases):
@@ -940,7 +940,7 @@ def smoke(binary, home, workspace, provider, mode=None):
               "VALUES ('backup-fixture','turn','ready','{}')")
         backup_failures += backup_readiness(binary, env, query, db, current=True)
         assert not backup_failures, '; '.join(backup_failures)
-        print('PASS: v4 readiness refusal and v12 snapshot, key controls, corruption and scratch cleanup')
+        print('PASS: v4 readiness refusal and v13 snapshot, key controls, corruption and scratch cleanup')
         return
     keys = Path(home) / 'keys'
     keys.mkdir()
