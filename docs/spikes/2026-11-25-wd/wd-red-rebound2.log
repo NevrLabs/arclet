@@ -1,0 +1,20 @@
+checkout unknown
+WD transfer pins=107 normalized-manifest=19f9e1ced7460e953425c20a0eede7db7f31dab8733ae52088ec2e7011455fc2
+go version go1.26.11 darwin/arm64
+pg_ctl (PostgreSQL) 18.7
+waiting for server to start.... done
+server started
+c900fadf67b619eb66e3650216eaae1d6064046ba52920bdbeb9b050b4060257  gate.sh
+2215da11d5a66e50a7357a67ef557923d7eeb3bd580303247650e4f089fa387d  docs/spikes/2026-11-25-wd/write_default_smoke.py
+51b0174f51b5e496df5e165c30639b7df0d3fe524d80873c6a0cc601e3adb1cd  docs/plans/write-default-design.md
+7a9be10a25696c4d936a1d7b4c6d150ddf00090789a18ec08c29977a70f327eb  docs/plans/write-default-design-review.md
+6a4758696671b7d2ea609fb1a8e3df8991404dd1a17463c2c05b7cd9b31ffa89  docs/spikes/2026-11-24-a2w/composed_write_smoke.py
+b9eca7b387a740de6a4d37669f5fc79959dcfca2847ee58e860ae6e6871e63c2  docs/spikes/2026-11-24-a2w/run-composed-write.sh
+4e8b73b15e76085268d017e2da929f64fef8df4161f22ff00b0c6276685b70d6  docs/spikes/2026-11-25-f6b/run-recall-tool.sh
+PASS: default-write-turn-control
+FAIL: default-create-oracle: default workspace write committed without approval: got 0, want 1
+SKIP: default-edit-preimage (GREEN-only)
+SKIP: irreversible-memory-remove (GREEN-only)
+SKIP: workspace-write-opt-out (GREEN-only)
+SKIP: offline-undo-and-opt-out (GREEN-only)
+exit=1

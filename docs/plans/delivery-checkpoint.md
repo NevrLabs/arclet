@@ -2179,6 +2179,380 @@ Candidate bytes were re-verified as unchanged before dispatch. Waiting on both h
 - Build and sign on the MacBook from `git archive` of the tag (`SOURCE_DATE_EPOCH` = tag commit time); `gh release create` on the private repo `NevrLabs/arclet`.
 - Then install on eternus.
 
+**In flight (2026-11-25, after the user decisions):**
+- **Baseline commit** `2d19b54` on integration/w2: 698 paths; `.gitignore` covers `__pycache__/`. Pushed.
+- **PR [#17](https://github.com/NevrLabs/arclet/pull/17)** integration/w2 → main. Linked and watched; its CI is the linux/amd64 gate (C1).
+- **On green CI:** merge, tag `v0.1.0` on the merge commit, then build and sign on the MacBook from `git archive v0.1.0`. `gh release create` attaches the 3 tarballs, install.sh, SHA256SUMS and SHA256SUMS.sig. Install on eternus, then C2.
+- **Design lanes (GPT):** `arclet-a9-model-selector-design-20261125-v1` → `model-selector-design.md`; `arclet-write-default-design-20261125-v1` → `write-default-design.md`. Reviews go to GLM Flash via `custom:9router:glm-flash`.
+- **Continuation task stays disabled.** Completion events and the PR watch own the waits.
+
+**RELEASED v0.1.0 + eternus go-live (C1/C2/C7 closed).**
+- **PR #17** merged as `04c567b`. CI linux/amd64 green on `2d19b54`.
+- **Tag `v0.1.0`** pushed.
+- **Build and sign on the MacBook:**
+  - Source: `git archive v0.1.0`, sha `7131aaa6…`.
+  - `SOURCE_DATE_EPOCH=1795620021` (merge commit time).
+  - The signature verified with the published key; SHA256SUMS all OK.
+- **Artifacts:**
+
+  | File | SHA-256 prefix |
+  |---|---|
+  | darwin-arm64 | `1ae69a04` |
+  | linux-amd64 | `fba0d4af` |
+  | linux-arm64 | `1956cbcf` |
+  | install.sh | `e6bfbe95` |
+
+- **Release:** https://github.com/NevrLabs/arclet/releases/tag/v0.1.0 (private repo). Local copy at ~/arclet-releases/v0.1.0.
+- **eternus:** see [eternus-golive.md](../spikes/2026-11-25-c7/eternus-golive.md) and [eternus-install.log](../spikes/2026-11-25-c7/eternus-install.log).
+  - Install via the exact install.md flow.
+  - Private PG18 on a 0700 socket.
+  - 9router key piped, bound to `http://127.0.0.1:20128`.
+  - Real turn `pong` (glm-flash).
+  - Restart and history replay.
+  - 0 plaintext key hits.
+  - Gateway left running via `~/.config/arclet/start-gateway.sh`.
+  - Owner slip: the first env file was unquoted, so `&` in the DSN broke `sh` sourcing. Now quoted.
+- **Updated:** backlog C1, C2 and C7.
+- **Follow-up:** `arclet version` prints `(devel) rev unknown` for release builds, because release.sh uses `-buildvcs=false` with a source archive. Consider embedding the release label.
+- **Next:**
+  - B2 T3 desktop pilot (approved): point an isolated T3 desktop at eternus/MacBook `arclet acp`.
+  - A9 and write-default designs are in flight.
+  - B6 waits on a Discord bot token.
+
+**Designs handed back (2026-11-25):**
+- **Write-default:** `write-default-design.md` `584652f6`, 82 lines.
+  - First slice: new-file creation auto-commits with a durable `absent` undo record. Edit and overwrite keep approval until the existing-file journal lands.
+  - Undo: an offline `arclet workspace undo`.
+  - Upgrade: a single-version offline cutover instead of M3.
+- **A9:** `model-selector-design.md` `10b4d628`, 76 lines.
+  - Strict JSON provider registry on one `openai-chat` wire.
+  - `0013_session_model`.
+  - Provider and model frozen into `task.input` at admission.
+  - Stellarc mode offers `stellarc-gate` only.
+- **Hashes:** both verified by the owner.
+- **GLM Flash reviews dispatched on the 9router route:**
+  - `arclet-write-default-design-review-20261125-v1` → `write-default-design-review.md`. Its grade includes whether the new-files-only first slice meets "useful out of the box".
+  - `arclet-a9-model-selector-design-review-20261125-v1` → `model-selector-design-review.md`.
+- **Next:** on GO, fixture (RED) → implementation (GPT) → GLM review → adopt → v0.2.0.
+
+**A9 design review: GO-with-amendments.** Report `model-selector-design-review.md`:
+- trailer `7b69ce84…`, verified by the owner;
+- file `b07527d9`;
+- 0 Blockers, 1 Major (M1), 4 Minors (m1–m4).
+
+**Owner amendments to the design, v1.1** (`model-selector-design.md` → `04af8270`):
+- M1: the order-4 reasoning/temperature arms move to the options slice.
+- m1: backlog re-pin.
+- m2 and m4: `target_digest` dropped. The turn freezes `{version, provider_id, model_id, wire, origin}`, with the origin taken from the SR-07 public origin; it never holds the path, secret name or token.
+- m3: TUI anchors moved to :266/:352.
+
+**Dispatched** `arclet-a9-model-selector-fixture-20261125-v1` (GPT, test-only):
+- Outputs: `docs/spikes/2026-11-25-a9/{model_selector_test.go.in, run-model-selector.sh}`.
+- The RED oracle is order 1: "turn 1 to origin A and turn 2 to origin B exactly once each".
+- The author proposes the production seam; the owner approves it before implementation.
+
+**Write-default design review** is still in flight.
+
+**Write-default design review: GO-with-amendments.**
+- Report `write-default-design-review.md`: trailer `95152a8a…` verified; file `7a9be10a`.
+- 0 Blockers.
+- M1: new-file creation alone does not meet "only irreversibles prompt"; the existing-file journal belongs in slice 1.
+- m1–m3: Minors.
+
+**Owner amendments to the design, v1.1** (`write-default-design.md` → `51b0174f`):
+- M1: slice 1 = default registration + journaled create/edit/overwrite + offline undo. Fallback is approval when the journal is unavailable.
+- m1: backlog re-pin.
+- m2: exact SNAPSHOT oracle (composed_write_smoke.py:162).
+- m3: undo is refused under WRITE=0.
+
+**Dispatched** `arclet-write-default-fixture-20261125-v1` (GPT, test-only):
+- Outputs: `docs/spikes/2026-11-25-wd/{write_default_smoke.py, run-write-default.sh}`.
+- Oracle: "default workspace write committed without approval: got N, want 1".
+- **Migration-slot collision with A9 (0013):** the owner assigns the slots at seam approval — A9=0013, WD=0014 unless the order changes.
+- **Implementation order:** both implementations touch `cmd/arclet/main.go` (overlapping allowlists), so they run serially: A9 first, then WD rebinds.
+
+**A9 fixture handed back.**
+- Files: `model_selector_test.go.in` `1a13da16`, `run-model-selector.sh` `0cad06e4`.
+- RED manifest: 105 pins, `32d84aed86698146c231000f81971cc62f1803a5b731ed3578d27ac7f7aba18b`. Expected GREEN: 108 pins, adding 0013_session_model.sql, engine/session_model.go and openai/registry.go.
+- Owner preflight:
+  - `bash -n` OK.
+  - MacBook `gofmt -d` empty for the template and the GREEN here-doc blob (runner :145–173).
+  - Pins re-verified while projecting.
+- **Owner RED launched** in background (`proc_1777ef4e90d6`). Exact-manifest projection at `~/work/a9-red-proj`; receipt `docs/spikes/2026-11-25-a9/a9-red-owner.log`.
+- **Seam APPROVED by the owner**, as proposed:
+  - `openai.NewModelRegistry(ctx, pool, key, allowHTTPSecrets, defaultChoice engine.ModelChoice, []openai.NamedProvider) (engine.ModelRegistry, error)`;
+  - `engine.ModelRegistry{Default(); Lookup(ModelChoice) (ModelTarget, error)}`;
+  - `Engine.ModelRegistry`;
+  - `(*Engine).SetSessionModel` / `ResetSessionModel`;
+  - an internal pin check at Open returning `pinned_model_unavailable`.
+  - The registry interface is justified: engine cannot import openai, because openai already imports engine (client.go:20).
+- **Next:** when RED shows the sole oracle, dispatch `arclet-a9-model-selector-impl-20261125-v1` (GPT; ≤3 focused GREENs). The full sweep stays with the owner.
+
+**A9 owner RED PASSED as intended.** Receipt `a9-red-owner.log` `0996e28dae51fd2b73d3f4292ec7459a7709c3ebd8d0cc75e07453c5c075350d`:
+- 105 pins, `32d84aed…`;
+- controls: B probe, turn 1 and turn 2 committed admission and answer, and session_model confirmed absent — all PASS;
+- sole FAIL: `session_model_switch` at :86 (got A=2, B=0).
+
+**Dispatch `arclet-a9-model-selector-impl-20261125-v1` NOT ADMITTED** (`parent_not_active`, notification turn). Dispatch it on the next owner turn under the SAME ID; the full brief is saved at `~/.hermes/cache/scratch/a9-impl-brief.txt`.
+- Brief: GPT builder.
+- Bind: design `04af8270`, review `b07527d9`, fixture `1a13da16`, runner `0cad06e4`, receipt `0996e28d`, plus pre-images.
+- The seam as approved.
+- Write allowlist: engine/{engine,run,conversation,migrate}.go, new session_model.go, new 0013_session_model.sql, openai/client.go, new registry.go, plus mechanical migration re-pins.
+- No cmd/ surfaces in this slice.
+- Expected GREEN: 108 pins.
+- At most 3 focused GREENs via a projection under `~/work/a9-green-proj`.
+
+**A9 implementation dispatched and ADMITTED** under the same ID `arclet-a9-model-selector-impl-20261125-v1`, on the next owner turn as recorded. The brief is unchanged; the only addition is a fallback for when the compute guard blocks `--manifest`.
+
+**WD fixture handed back.**
+- Files: `write_default_smoke.py` `2215da11`, `run-write-default.sh` `049192b8`.
+- Owner `--manifest`: 104 pins, `789e6c4f344eea9218d67eaf7e6b91295d0756f4f2674fa8d4bd60c477628fd5` (runner output; matches the author's reconstruction).
+- `bash -n` and `py_compile` OK.
+- Arms: `default-write-turn-control`; `default-create-oracle` (the oracle, at :513); and GREEN-only `default-edit-preimage`, `irreversible-memory-remove`, `workspace-write-opt-out`, `offline-undo-and-opt-out`.
+
+**Proposed GREEN contract — APPROVED by the owner:**
+- table `arclet_core.workspace_undo(op_key, path, pre_absent, pre_bytes, pre_mode)`;
+- `arclet workspace undo <op-key>`, with the op-key taken from `intent.op_key`;
+- under WRITE=0: exit 1 with the exact stderr `workspace undo requires workspace writes (ARCLET_WORKSPACE_WRITE=0)`.
+- New files: `cmd/arclet/workspace_undo.go`, `internal/engine/workspace_undo.go`, `0014_workspace_undo.sql`.
+
+**Gaps the author disclosed (follow-ups, not blocking slice 1):**
+- no pre-rename observation (intent and pre-image are verified after settlement);
+- no separate overwrite or journal-unavailable fallback arms.
+
+**Owner WD RED launched in the background.**
+- The projection under `~/work/wd-red-proj` was built from HEAD bytes for cmd/internal, which equal the manifest (0 drift). The concurrent A9 builder's edits cannot leak in.
+- Receipt: `docs/spikes/2026-11-25-wd/wd-red-owner.log`.
+
+**Hold:** WD implementation is held until A9 is adopted (both touch engine/migrate.go and the migration list). Then rebind: migration slot 0014, re-pin A9's pre-images, `-rebound` RED.
+
+**WD owner RED PASSED as intended.** Receipt `wd-red-owner.log` `21e8f36e1cc9ec901f79a6f44d267d12920716b266c07105d3cb40671deb7d63`:
+- 104 pins, `789e6c4f…`;
+- PASS: `default-write-turn-control`;
+- sole FAIL: `default-create-oracle` "default workspace write committed without approval: got 0, want 1";
+- 4 labelled GREEN-only SKIPs.
+
+WD implementation stays HELD until A9 is adopted, then a `-rebound` RED on the A9 bytes runs before the WD builder is dispatched.
+
+**A9 implementation handed back. Focused GREEN `a9-green-1.log` `02bfd0633e992c435f6c7b66af0c1b1ea6cc10c20f014a0b875b611b54a86038`:**
+- 108 pins, `a504da8d…`;
+- every arm PASS on the first launch.
+
+**Owner re-verified the bytes:**
+
+| File | SHA-256 prefix |
+|---|---|
+| engine.go | `87bb921a` |
+| run.go | `ddb6c653` |
+| conversation.go | `883250c4` |
+| migrate.go | `2ea41092` |
+| session_model.go (new) | `4344dc67` |
+| 0013_session_model.sql (new) | `71c91a6a` |
+| registry.go (new) | `0efb6192` |
+| client.go (unchanged) | `cf672b4f` |
+| preview-smoke.py | `1c7b0f9f` |
+| soak.py | `97197de5` |
+
+- `--manifest` matches the receipt: 108 pins, `a504da8d`.
+- Catalog fingerprint v13: `8ead26829bfc271a9f83dbec76099f0c06160f6078fd4bd7e1ade507e4b56798`.
+- Deferred to slice 2: startup config and legacy drain; CLI, ACP and TUI; attachments; options; Stellarc.
+
+**Launched in parallel:**
+- **Owner full sweep** (`proc_1366d2de7eb9`) → `docs/spikes/2026-11-25-a9/a9-full.log`, baseline 473/4/0. Porcelain saved to scratch.
+- **GLM Flash implementation review** `arclet-a9-model-selector-impl-review-20261125-v1` (9router route) → `model-selector-impl-review.md`.
+
+**Adopt** on sweep pass plus review GO. Then rebind WD to 0014, run its `-rebound` RED, and dispatch the WD implementation.
+
+**Soak:** the soak re-pin to 0001..0013 is mechanical; a soak run on v13 is pending (not part of the sweep).
+
+**A9 owner full sweep PASSED.** `a9-full.log` `099122c8bfaeaaceb79f4b1371798b4312feb9c27ec4c207154a2e7f9582140a`:
+- 473 PASS / 4 SKIP / 0 FAIL, 27 drills PASS, exit 0 — equal to the baseline;
+- covers the v13 migration-ledger, ahead-probe and restore drills.
+
+The porcelain diff since launch is only the in-flight review report and this receipt; the product bytes are unchanged. Adoption now waits only on the GLM implementation review.
+
+**A9 slice 1 ADOPTED (2026-11-25).**
+- Implementation review `model-selector-impl-review.md`: trailer `7c6211723f718d6201d911ae0c6b72c4f3d320e579ee39e18d9ee40e523d3091` verified; GO; 0 Blockers, 0 Majors.
+- m-a: `ResetSessionModel` on a missing session returns a raw `pgx.ErrNoRows`. Unreachable until slice 2 adds the surfaces; fix it there.
+- Adopted bytes:
+
+  | File | SHA-256 prefix |
+  |---|---|
+  | engine.go | `87bb921a` |
+  | run.go | `ddb6c653` |
+  | conversation.go | `883250c4` |
+  | migrate.go | `2ea41092` |
+  | session_model.go | `4344dc67` |
+  | 0013_session_model.sql | `71c91a6a` |
+  | registry.go | `0efb6192` |
+  | preview-smoke.py | `1c7b0f9f` |
+  | soak.py | `97197de5` |
+
+- v13 fingerprint `8ead2682…`. New baseline sweep `a9-full.log` `099122c8`: 473/4/0, 27 drills.
+- Backlog A9 row updated.
+
+**OWNER WD runner rebind (disclosed).** `run-write-default.sh` `049192b8` → `5876652506b61ba264926edb15337bcdc4ce943b1d882f5e0587a1dcd8e4425d`:
+- baseline count 104 → 107;
+- baseline-paths digest re-pinned;
+- preview-smoke, engine.go, conversation.go and migrate.go pre-images re-pinned to the A9 bytes.
+
+The smoke itself is unchanged (`2215da11`). `--manifest`: 107 pins, `68c2c4498c8d9281b5d0bfbf81d63a3917e26af0a7acb3e6bcae754b25080709`.
+
+**WD `-rebound` RED launched** (`proc_e2e8f6dd44a5`) → `wd-red-rebound.log`. On the same sole oracle, dispatch `arclet-write-default-impl-20261125-v1` (GPT). Migration slot: 0014.
+
+**Soak on v13 still pending** (re-pin only).
+
+**WD `-rebound` RED PASSED as intended.** Receipt `wd-red-rebound.log` `f7e64e76d4eba148aac593a0ba9604a2681374fd0ca102e8dc8032fdfce68a36`:
+- 107 pins, `68c2c449…`;
+- PASS: `default-write-turn-control`;
+- sole FAIL: `default-create-oracle`;
+- 4 GREEN-only SKIPs.
+
+It is now the authoritative RED; `wd-red-owner.log` is historical (A9 pre-images).
+
+**DISPATCHED and ADMITTED** `arclet-write-default-impl-20261125-v1` (GPT):
+- Write allowlist: cmd/arclet/{main.go, new workspace_undo.go}; engine/{workspace_write.go, migrate.go, new workspace_undo.go, new 0014_workspace_undo.sql}; mechanical re-pins; old default-off tests listed old→new.
+- It must stop if it needs acp.go, memory.go, engine.go, run.go, conversation.go or tools.go.
+- Expected GREEN: 110 pins; at most 3 focused GREENs.
+- Then: owner full sweep, then GLM implementation review, then adopt.
+
+**WD impl v1 STOPPED before any edits.** The finding is valid: the frozen runner bound `preview-smoke.py` in BOTH modes, but slice 1 must re-pin it (0014 ledger, ahead probe 14→15, and the :337 offer set gaining edit_file/write_file).
+
+**OWNER runner repair (disclosed):** the preview-smoke binding moved into the RED-only block. `run-write-default.sh` `58766525` → `c900fadf67b619eb66e3650216eaae1d6064046ba52920bdbeb9b050b4060257`.
+
+**New authoritative RED** `wd-red-rebound2.log` `55d4fbb12cd76c9562519d3e31d7647a43a2fcef346a59f08909eae94746032b`:
+- 107 pins, `19f9e1ced7460e953425c20a0eede7db7f31dab8733ae52088ec2e7011455fc2`;
+- same sole oracle FAIL, control PASS, 4 GREEN-only SKIPs.
+
+**Owner dispositions for the builder's site list:**
+- preview-smoke :559/:801–885 (0014 ledger) and :337 (offer set) — AUTHORIZED; keep the escape-refusal assertion.
+- soak.py :194–195 (range) — AUTHORIZED.
+- Historical composed-write S4 and re-offer O10 — NOT requalified in this slice. They are frozen historical fixtures outside the sweep; ledger them as follow-ups (explicit WRITE=0 controls plus a journal-ineligible approval setup).
+
+**Re-dispatch:** `arclet-write-default-impl-20261125-v2`.
+
+**WD impl v2 handed back. Focused GREEN `wd-green-2.log` `c8d7e2d8b9df0b2c3db96402262cdd0f7273c6783ff435a507a1bbaa2599d947`:**
+- 6/6 PASS;
+- 110 pins, `502cb937…`.
+
+`wd-green-1` (`9ddc53ca`) is superseded: it predates the final overlap and confinement checks.
+
+**Owner re-verified the bytes:**
+
+| File | SHA-256 prefix |
+|---|---|
+| main.go | `82353315` |
+| workspace_undo.go (cmd, new) | `c8ac9f70` |
+| workspace_write.go | `a921779f` |
+| workspace_undo.go (engine, new) | `ae38060a` |
+| migrate.go | `8bb2eb96` |
+| 0014_workspace_undo.sql (new) | `4a87fda8` |
+| preview-smoke.py | `10d2d207` |
+| soak.py | `d787fa44` |
+
+- Out-of-allowlist files are unchanged: acp, memory, engine, run, conversation, tools.
+- `--manifest` matches the receipt.
+- v14 fingerprint `34dca9fe…`.
+
+**Builder-disclosed limits:**
+- A pre-image over 1 MiB gets approval only inside the 1 MiB + 8 KiB review scan; larger inputs are refused.
+- Stage files left by a hard kill are not cleaned up.
+- The receipt does not exercise overwrite, budget/journal-failure fallback, lost ACK or crash recovery.
+
+**Launched:**
+- Owner full sweep (`proc_0712fd92fad1`) → `wd-full.log`.
+- GLM implementation review `arclet-write-default-impl-review-20261125-v1` → `write-default-impl-review.md`. It also classifies the disclosed limits.
+
+**Adopt** on sweep pass plus review GO. Then v0.2.0 release candidate: A9 slice 1 + WD slice 1.
+
+**WD owner full sweep PASSED.** `wd-full.log` `124c95bb50d93ba5eb8e3de8c8aa8f1d61d8574d02bab481311e93502c978290`:
+- 473 PASS / 4 SKIP / 0 FAIL, 27 drills, exit 0 — equal to the baseline;
+- it includes the preview drill on the v14 ledger and the default write offer.
+
+The product bytes are unchanged since launch. Adoption waits only on the GLM implementation review.
+
+**WD implementation review: GO-with-amendments.** Report `write-default-impl-review.md`, trailer `d1a793f40b509c2d11f876eb4071b1648d46288786e6b0dbdd097bf9abc580f1` verified.
+- 0 Blockers.
+- Major W1: fallback arms (over cap, budget full, journal unavailable → approval) have no runtime evidence.
+- Major W2: crash orders have no runtime evidence.
+- m1: orphan stage files after a hard kill.
+- m2: overwrite arm unexercised.
+- m3: pre-0014 intents are invisible to the superseded check. Covered by the mandated offline reconcile-before-cutover; record it in the release runbook.
+
+**Owner disposition:**
+- WD slice 1 is **ADOPTED into the integration tree** on the exact reviewed bytes — sweep 473/4/0 and focused 6/6. The code is correct per the review; the gap is evidence, not behavior.
+- **v0.2.0 release is GATED** on W1, W2 and m2 runtime evidence.
+- Dispatched `arclet-write-default-hardening-fixture-20261125-v1` (GPT, test-only, coverage gate on adopted bytes): arms `overwrite-journaled`, `fallback-over-cap`, `fallback-budget-full`, `fallback-journal-unavailable`, `crash-orders`. If a crash point needs a product hook, it hands back the hook location instead of inventing one.
+- m1 is a follow-up: startup stage-file sweep under the lock.
+
+**Adopted WD bytes:**
+
+| File | SHA-256 prefix |
+|---|---|
+| main.go | `82353315` |
+| workspace_undo.go (cmd) | `c8ac9f70` |
+| workspace_write.go | `a921779f` |
+| workspace_undo.go (engine) | `ae38060a` |
+| migrate.go | `8bb2eb96` |
+| 0014_workspace_undo.sql | `4a87fda8` |
+| preview-smoke.py | `10d2d207` |
+| soak.py | `d787fa44` |
+
+- v14 fingerprint `34dca9fe…`. New baseline sweep `wd-full.log` `124c95bb`.
+- Backlog A2 row annotated.
+
+**Follow-ups:** soak on v14 (re-pin only; run before the release); requalify the historical composed-write S4 and re-offer O10.
+
+**E5 crash soak on v14 launched** (`proc_e77afc90e8e6`): seed 66, then seed 7, 200 iterations each, continuous, chained so seed 7 runs only on pass. Receipts `e5-continuous-seed66-v14.log` / `e5-continuous-seed7-v14.log`. This gates the v0.2.0 release, together with the WD hardening arms.
+
+**WD hardening fixture v1 STOPPED at bind. Owner pin error:** the brief quoted the review's trailer self-digest (`d1a793f4`, which covers the bytes before the REPORT line) instead of the whole-file hash `3020deb23a2d168e9f820ddf671b99e66610a70c3c720065d548608c17e0180a`. No files were written. Re-dispatched as `arclet-write-default-hardening-fixture-20261125-v2` (ADMITTED) with the corrected pin; otherwise the brief is identical. Skill updated with the trailer-vs-file-hash rule.
+
+**E5 crash soak on v14 (A9 + WD): PASS ×2.**
+
+| Seed | Receipt | SHA-256 | Kills / restarts | Admissions | Faulted | Reconciled | Max reconcile |
+|---|---|---|---|---|---|---|---|
+| 66 | `e5-continuous-seed66-v14.log` | `0086a161c23065cf513849f9fe35e7dcc047f35fd30b8e85c61594abaed2f579` | 201 / 201 | 241 | 0 | 31 | 465 ms |
+| 7 | `e5-continuous-seed7-v14.log` | `ec50dd479937798611b0830b5701064e73d5816cbf7f76eca685fad542519d5a` | 201 / 201 | 241 | 0 | 32 | 418 ms |
+
+The soak gate for v0.2.0 is met. The release still waits on the WD hardening arms (fixture v2 in flight).
+
+**WD hardening fixture v2 handed back.**
+- Files: `write_default_hardening_smoke.py` `aaa96ae3`, `run-write-default-hardening.sh` `b058e2d4`.
+- 113-pin coverage gate on the adopted bytes; no product hook needed (advisory-lock barriers at workspace_undo.go:260 and :318).
+- Not authored: pre-commit hold/abort, lost ACK, Stop-before-start, interrupted restore, third-image refusal.
+
+**Owner GREEN #1** `wdh-green-owner.log` `a1091199adf19d87e614b89fdbf89da2e80df1f628b035250b3e939213bc8302`:
+- 5 PASS, 4 FAIL. All four failures are at ONE fixture helper (:79–81): the expected tuple omitted `disposition`; the observed values were correct (`applied`/`pending`).
+
+**OWNER FIXTURE REPAIR (disclosed):** :81 now includes `disposition` in the expected tuple, which strengthens the check. Smoke `aaa96ae3` → `f2dfe82e674672ebfacdcaa26f4200eecae9c107a57b7e913d00202674b28b32`. The runner does not pin the smoke.
+
+**Owner GREEN retry1** `wdh-green-owner-retry1.log` `6a33ed90cad6109a7bbefc0aa5dad1f3f565b1a3fad7e3f558da673b26a60836`:
+- 113 pins, `fec65d66…`;
+- **9/9 PASS**: overwrite-journaled; fallback-over-cap (+ at-scan, past-scan); fallback-budget-full; fallback-journal-unavailable; crash-orders before-rename and before-settlement.
+
+**Dispatched** `arclet-write-default-hardening-review-20261125-v1` (GLM Flash) → `write-default-hardening-review.md`.
+
+**On GO, v0.2.0 release:**
+1. Commit + PR → CI → merge.
+2. Tag `v0.2.0`.
+3. MacBook build/sign.
+4. `gh release`.
+5. Upgrade eternus: stop gateway → reconcile file intents (m3 runbook) → install → `arclet migrate` → start → doctor → real turn.
+
+**WD hardening review: GO.** `write-default-hardening-review.md`: trailer `935c9c3950fc353188fa581d311db9d38877665c037a662b409435b9271a4f0b` verified; file `0ee06974`.
+- W1, W2 and m2 are CLOSED with runtime evidence (`wdh-green-owner-retry1` `6a33ed90`).
+- The owner repair is byte-proven as the sole diff and strengthens the check.
+- Census erratum: 8 top-level arms plus a nested control (the owner's prose said "9/9").
+- Uncovered, none release-gating: interrupted restore and third-image refusal (next arm: third-image refusal); pre-commit abort, lost ACK and Stop-before-start are structurally covered.
+
+**v0.2.0 release gates all met:**
+- A9 + WD adopted; sweep 473/4/0;
+- E5 soak v14 ×2 PASS;
+- WD hardening GO;
+- credential scan of 44 changed paths: 0 hits, no junk.
+
+**Releasing v0.2.0:** commit on integration/w2 → PR to main → CI → merge → tag → MacBook build/sign → `gh release` → eternus upgrade.
+
 ## Continuation rules
 
 T3 task `scheduled-task:command:mcp:73486457-b49d-465f-bdf2-011b1e211cfe:schedule-task:arclet-delivery-continuation-20261121-v1` is bound to this owner thread on a 30-minute interval. T3 can queue the tick behind an active turn; reconcile ownership again when it actually runs. Disable this exact task if the user stops or the work is accepted; do not create another schedule. Delegate completion events are primary; the timer advances eligible work without polling. First tick dispatched at `2026-11-21T19:01:51.003Z` (02:01 WIB Nov 22) and queued owner run `run:thread:4f6778d8-ef10-408b-b9a9-33aad90ef87e:ordinal:86`. The initial queue readback had `startedAt:null`; the same run ID subsequently started at `2026-11-21T19:33:58.171Z` after earlier turns cleared. That continuation verified and recorded the worker's existing T8 RED receipt above. No manual trigger or schedule change.

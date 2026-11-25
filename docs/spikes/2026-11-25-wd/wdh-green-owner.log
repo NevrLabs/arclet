@@ -1,0 +1,25 @@
+checkout unknown
+WD hardening transfer pins=113 normalized-manifest=5dc6191f22b6e64801f5be61978c4e42bc440f22f8e549114ca70816546702eb
+go version go1.26.11 darwin/arm64
+pg_ctl (PostgreSQL) 18.7
+waiting for server to start.... done
+server started
+b058e2d4e2450626c9495c94976144b97591ea454042412ab7fdce1846e74e76  gate.sh
+aaa96ae36fed0fcb694da55b00f5669be6ac1134a5a166da374b27ce727f53f0  docs/spikes/2026-11-25-wd/write_default_hardening_smoke.py
+2215da11d5a66e50a7357a67ef557923d7eeb3bd580303247650e4f089fa387d  docs/spikes/2026-11-25-wd/write_default_smoke.py
+c900fadf67b619eb66e3650216eaae1d6064046ba52920bdbeb9b050b4060257  docs/spikes/2026-11-25-wd/run-write-default.sh
+3020deb23a2d168e9f820ddf671b99e66610a70c3c720065d548608c17e0180a  docs/plans/write-default-impl-review.md
+51b0174f51b5e496df5e165c30639b7df0d3fe524d80873c6a0cc601e3adb1cd  docs/plans/write-default-design.md
+7a9be10a25696c4d936a1d7b4c6d150ddf00090789a18ec08c29977a70f327eb  docs/plans/write-default-design-review.md
+6a4758696671b7d2ea609fb1a8e3df8991404dd1a17463c2c05b7cd9b31ffa89  docs/spikes/2026-11-24-a2w/composed_write_smoke.py
+b9eca7b387a740de6a4d37669f5fc79959dcfca2847ee58e860ae6e6871e63c2  docs/spikes/2026-11-24-a2w/run-composed-write.sh
+4e8b73b15e76085268d017e2da929f64fef8df4161f22ff00b0c6276685b70d6  docs/spikes/2026-11-25-f6b/run-recall-tool.sh
+FAIL: overwrite-journaled: applied: undo key, version, path, disposition, absent: observed ('33d0820afb4acce9fe3b271f4775c89c:2', 1, 'note.txt', 'applied', False); expected ('33d0820afb4acce9fe3b271f4775c89c:2', 1, 'note.txt', False)
+PASS: fallback-over-cap
+PASS: fallback-over-cap/at-review-scan
+PASS: fallback-over-cap/past-review-scan
+FAIL: fallback-budget-full: applied: undo key, version, path, disposition, absent: observed ('cb88250d61f27011855cebf5cf194ec1:2', 1, 'seed.txt', 'applied', True); expected ('cb88250d61f27011855cebf5cf194ec1:2', 1, 'seed.txt', True)
+PASS: fallback-journal-unavailable
+FAIL: crash-orders/before-rename: pending: undo key, version, path, disposition, absent: observed ('8a9f07340bc848bbab8e38c103521197:2', 1, 'note.txt', 'pending', False); expected ('8a9f07340bc848bbab8e38c103521197:2', 1, 'note.txt', False)
+FAIL: crash-orders/before-settlement: pending: undo key, version, path, disposition, absent: observed ('2e19bca76983bfe787e845c77e145c10:2', 1, 'note.txt', 'pending', False); expected ('2e19bca76983bfe787e845c77e145c10:2', 1, 'note.txt', False)
+exit=1

@@ -538,7 +538,7 @@ func decodePartsTurn(raw json.RawMessage, persisted bool) (in storedTurn, found 
 	for key := range fields {
 		switch key {
 		case "parts_version", "parts", "prompt", "skill":
-		case "context_budget", "input_route", "memory_snapshot", "skill_snapshot":
+		case "context_budget", "input_route", "memory_snapshot", "skill_snapshot", "model_selection":
 			if !persisted {
 				return in, true, invalid
 			}
@@ -718,7 +718,7 @@ type contextBudgetKey struct{}
 var ErrContextBudget = errors.New("context_budget_exceeded")
 
 // RecheckModelContext measures the validated fields the adapter will encode.
-// Calls outside A6 (including A8) carry no policy and are unchanged.
+// Calls without a frozen context policy are unchanged.
 func RecheckModelContext[M, T any](ctx context.Context, messages []M, tools []T) error {
 	if p, ok := ctx.Value(contextBudgetKey{}).(contextPolicy); ok {
 		_, estimate, err := encodeContext(messages, tools)
@@ -793,7 +793,7 @@ func (p historyPair) checkRoute(profile *InputProfile) *InputRefusal {
 
 // Only fetch the stored envelope for native structured turns. Check for any
 // marker so a corrupt half-envelope cannot be replayed as plain captions.
-const StructuredTurnSQL = `CASE WHEN input ?| ARRAY['parts_version','parts','input_route'] THEN input-ARRAY['memory_snapshot','skill_snapshot','skill'] END`
+const StructuredTurnSQL = `CASE WHEN input ?| ARRAY['parts_version','parts','input_route'] THEN input-ARRAY['memory_snapshot','skill_snapshot','skill','model_selection'] END`
 
 func ReadInputParts(raw json.RawMessage) ([]InputPart, error) {
 	in, found, refusal := decodePartsTurn(raw, true)
@@ -1127,6 +1127,11 @@ func (e *Engine) SubmitPartsWithCandidate(ctx context.Context, session, requestI
 }
 
 func (l *Lease) runTurn(ctx context.Context, t *task) error {
+	opener, err := l.e.turnModel(t.input)
+	if err != nil {
+		return l.finish(ctx, t, Done(map[string]string{"error": err.Error()}), nil)
+	}
+	profile := l.e.turnInputProfile()
 	skill, ok := checkedSkillSnapshot(t.input)
 	if !ok {
 		return l.finish(ctx, t, Done(map[string]string{"error": ErrSkillSnapshotInvalid.Error()}), nil)
@@ -1139,11 +1144,11 @@ func (l *Lease) runTurn(ctx context.Context, t *task) error {
 	if refusal != nil {
 		return l.finish(ctx, t, Done(map[string]string{"error": refusal.Reason}), nil)
 	}
-	if refusal := l.e.InputProfile.checkRoute(media.InputRoute, media.Parts); refusal != nil {
+	if refusal := profile.checkRoute(media.InputRoute, media.Parts); refusal != nil {
 		return l.finish(ctx, t, Done(map[string]string{"error": refusal.Reason}), nil)
 	}
 	in, policy, ok := decodeTurn(t.input)
-	if !ok {
+	if !ok || l.e.ModelRegistry != nil && !policy.Explicit {
 		return l.refuseContext(ctx, t, "context_budget_exceeded", "policy", nil)
 	}
 	prompt := in.Prompt
@@ -1329,7 +1334,7 @@ func (l *Lease) runTurn(ctx context.Context, t *task) error {
 		return err
 	}
 	for _, pair := range pairs {
-		if refusal := pair.checkRoute(l.e.InputProfile); refusal != nil {
+		if refusal := pair.checkRoute(profile); refusal != nil {
 			return l.finish(ctx, t, Done(map[string]string{"error": refusal.Reason}), nil)
 		}
 	}
@@ -1411,7 +1416,7 @@ func (l *Lease) runTurn(ctx context.Context, t *task) error {
 			"estimate": estimate, "limit": policy.Tokens,
 		})
 	}
-	return l.streamModel(modelContext(ctx, policy, l.e.InputProfile, request, messages), t, request, func(text string, raw json.RawMessage) error {
+	return l.streamModel(modelContext(ctx, policy, profile, request, messages), opener, t, request, func(text string, raw json.RawMessage) error {
 		var calls []toolCall
 		invalid := func() error {
 			return l.finish(ctx, t, Done(map[string]string{"error": "invalid tool calls from model"}), nil)

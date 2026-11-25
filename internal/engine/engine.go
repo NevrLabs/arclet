@@ -96,13 +96,14 @@ func WithDatabase(dsn, name string) (string, error) {
 }
 
 type Engine struct {
-	Pool     *pgxpool.Pool
-	Runtime  string
-	Lim      Limits
-	Handlers map[string]Handler
-	Tools    map[string]Tool
-	Model    Model
-	Skill    string // operator skill snapshot for turns the gateway admits itself (schedules)
+	Pool          *pgxpool.Pool
+	Runtime       string
+	Lim           Limits
+	Handlers      map[string]Handler
+	Tools         map[string]Tool
+	Model         Model
+	ModelRegistry ModelRegistry // nil keeps legacy routing for unpinned work
+	Skill         string        // operator skill snapshot for turns the gateway admits itself (schedules)
 
 	ContextTokens int            // zero uses the default; set before admitting work
 	InputProfile  *InputProfile  // immutable operator-installed route; nil means text only
@@ -290,24 +291,36 @@ func (e *Engine) submitTx(ctx context.Context, tx pgx.Tx, session, requestID, ki
 		return 0, false, err
 	}
 	if tag.RowsAffected() == 1 {
+		if kind == "model" && e.ModelRegistry != nil {
+			return 0, false, ErrPinnedModelUnavailable
+		}
 		if kind == TurnKind {
+			policy := defaultContextPolicy()
+			var selection *modelSelection
+			if e.ModelRegistry != nil {
+				var tokens int
+				selection, tokens, err = e.freezeSessionModel(ctx, tx, session)
+				if err != nil {
+					return 0, false, err
+				}
+				policy.Tokens, policy.Explicit = tokens, true
+			} else if e.ContextTokens != 0 {
+				policy.Tokens, policy.Explicit = e.ContextTokens, true
+			}
+			profile := e.turnInputProfile()
 			if structured {
 				// Recheck authority only for a new insert. An exact retry can
 				// recover its original ID even after the route is withdrawn.
-				if refusal := e.InputProfile.checkAdmission(media.Parts); refusal != nil {
+				if refusal := profile.checkAdmission(media.Parts); refusal != nil {
 					return 0, false, refusal
 				}
-				media.InputRoute = e.InputProfile.route()
+				media.InputRoute = profile.route()
 			} else {
 				in, _, ok := decodeTurn(raw)
 				if !ok {
 					return 0, false, errors.New("invalid turn input")
 				}
 				media.turnInput = in
-			}
-			policy := defaultContextPolicy()
-			if e.ContextTokens != 0 {
-				policy.Tokens, policy.Explicit = e.ContextTokens, true
 			}
 			if !policy.valid() {
 				return 0, false, errors.New("invalid context window")
@@ -322,16 +335,17 @@ func (e *Engine) submitTx(ctx context.Context, tx pgx.Tx, session, requestID, ki
 			}
 			raw = mustJSON(struct {
 				storedTurn
-				Budget        contextPolicy   `json:"context_budget"`
-				Memory        *memorySnapshot `json:"memory_snapshot,omitempty"`
-				SkillSnapshot *skillSnapshot  `json:"skill_snapshot,omitempty"`
-			}{media, policy, pin, skill})
+				Budget         contextPolicy   `json:"context_budget"`
+				Memory         *memorySnapshot `json:"memory_snapshot,omitempty"`
+				SkillSnapshot  *skillSnapshot  `json:"skill_snapshot,omitempty"`
+				ModelSelection *modelSelection `json:"model_selection,omitempty"`
+			}{media, policy, pin, skill, selection})
 		}
 		_, err = tx.Exec(ctx, `WITH task AS (
 			INSERT INTO arclet_core.task(id, session_id, kind, input) VALUES ($1,$2,$3,$4) RETURNING id
 		), inbox AS (
 			INSERT INTO arclet_core.entry(session_id, task_id, kind, body)
-			SELECT $2, id, 'inbox', jsonb_build_object('request_id', $5::text, 'kind', $3::text, 'input', CASE WHEN $3::text='turn' THEN $4::jsonb-ARRAY['memory_snapshot','skill_snapshot','skill'] ELSE $4::jsonb END)
+			SELECT $2, id, 'inbox', jsonb_build_object('request_id', $5::text, 'kind', $3::text, 'input', CASE WHEN $3::text='turn' THEN $4::jsonb-ARRAY['memory_snapshot','skill_snapshot','skill','model_selection'] ELSE $4::jsonb END)
 			FROM task RETURNING id
 		)
 		INSERT INTO arclet_core.outbox(entry_id) SELECT id FROM inbox`, id, session, kind, raw, requestID)

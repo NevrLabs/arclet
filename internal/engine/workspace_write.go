@@ -25,11 +25,13 @@ import (
 )
 
 const (
-	writeFormat    = "workspace-write/v1"
-	writeLimit     = 1 << 20
-	writeDiffLimit = 8 << 10
-	stagePrefix    = ".arclet-stage-"
-	diffTruncated  = "… [diff truncated]"
+	writeFormat = "workspace-write/v1"
+	writeLimit  = 1 << 20
+	// A complete review can describe at most this much extra pre-image text.
+	writeReviewPreLimit = writeLimit + writeDiffLimit
+	writeDiffLimit      = 8 << 10
+	stagePrefix         = ".arclet-stage-"
+	diffTruncated       = "… [diff truncated]"
 )
 
 type workspaceWrites struct {
@@ -54,6 +56,13 @@ func (e *Engine) RegisterWorkspaceWrites(root string, enabled func() bool, obser
 	dir, err := filepath.EvalSymlinks(root)
 	if err != nil {
 		return nil, refused
+	}
+	for _, name := range []string{filepath.Clean(root), dir} {
+		for part := range strings.SplitSeq(name, string(filepath.Separator)) {
+			if strings.EqualFold(part, ".git") {
+				return nil, refused
+			}
+		}
 	}
 	f, err := openWriteAt(unix.AT_FDCWD, dir, unix.O_RDONLY|unix.O_DIRECTORY, 0)
 	if err != nil {
@@ -92,6 +101,7 @@ func (e *Engine) RegisterWorkspaceWrites(root string, enabled func() bool, obser
 	}
 	w := &workspaceWrites{root: f, dir: dir, scope: scope, dev: uint64(st.Dev), mount: mount,
 		key: read.WorkspaceKey, enabled: enabled, observe: observe}
+	// These descriptions are part of the persisted v1 offer hash.
 	e.Tools["write_file"] = Tool{Version: 1, Replay: "unsafe", Scope: scope, write: w,
 		Description: "Create or replace a workspace text file after review and one-time approval.",
 		Schema:      json.RawMessage(`{"type":"object","properties":{"path":{"type":"string"},"content":{"type":"string"}},"required":["path","content"],"additionalProperties":false}`)}
@@ -139,7 +149,7 @@ func workspacePath(s string) (string, bool) {
 		return "", false
 	}
 	for _, part := range strings.Split(s, "/") {
-		if part == ".." || strings.HasPrefix(strings.ToLower(part), stagePrefix) || (part != "." && strings.TrimRight(part, ". ") != part) {
+		if part == ".." || strings.EqualFold(part, ".git") || strings.HasPrefix(strings.ToLower(part), stagePrefix) || (part != "." && strings.TrimRight(part, ". ") != part) {
 			return "", false
 		}
 	}
@@ -228,7 +238,7 @@ func (r WorkspaceWriteReview) Valid() bool {
 		!utf8.ValidString(r.Target) || !utf8.ValidString(r.Diff) || strings.IndexFunc(r.Target, unsafeReviewRune) >= 0 ||
 		strings.IndexFunc(r.Diff, func(c rune) bool { return c != '\n' && unsafeReviewRune(c) }) >= 0 ||
 		r.ResultBytes < 0 || r.ResultBytes > writeLimit || r.Mode > 0777 ||
-		(r.PriorBytes != nil && (*r.PriorBytes < 0 || *r.PriorBytes > writeLimit)) ||
+		(r.PriorBytes != nil && (*r.PriorBytes < 0 || *r.PriorBytes > writeReviewPreLimit)) ||
 		(!r.Complete && !strings.HasSuffix(r.Diff, diffTruncated)) {
 		return false
 	}
@@ -427,13 +437,15 @@ func (w *workspaceWrites) parent(ctx context.Context, target string) (*os.File, 
 			return nil, [2]uint64{}, context.Cause(ctx)
 		}
 		next, err := openWriteAt(int(p.Fd()), part, unix.O_RDONLY|unix.O_DIRECTORY, 0)
-		p.Close()
 		if err != nil {
+			p.Close()
 			return nil, [2]uint64{}, err
 		}
 		id, err := writeDirID(next)
+		protected := gitEntry(p, id)
+		p.Close()
 		mount, mountErr := writeMount(next)
-		if err != nil || mountErr != nil || mount != w.mount || id[0] != w.dev {
+		if err != nil || protected || mountErr != nil || mount != w.mount || id[0] != w.dev {
 			next.Close()
 			return nil, [2]uint64{}, unix.EXDEV
 		}
@@ -445,6 +457,16 @@ func (w *workspaceWrites) parent(ctx context.Context, target string) (*os.File, 
 		return nil, id, err
 	}
 	return p, id, nil
+}
+
+// Also reject filesystem-equivalent aliases (e.g. on a case-insensitive volume).
+func gitEntry(parent *os.File, id [2]uint64) bool {
+	var st unix.Stat_t
+	err := unix.Fstatat(int(parent.Fd()), ".git", &st, unix.AT_SYMLINK_NOFOLLOW)
+	if err != nil {
+		return !errors.Is(err, unix.ENOENT)
+	}
+	return id == stampOf(st).id
 }
 
 // Reject access metadata rather than silently dropping it on replacement.
@@ -482,7 +504,7 @@ func workspaceImage(f *os.File, w *workspaceWrites) (writeImage, error) {
 			return writeImage{}, unix.EPERM
 		}
 	}
-	if st.Size < 0 || st.Size > writeLimit {
+	if st.Size < 0 || st.Size > writeReviewPreLimit {
 		return writeImage{}, errWriteSize
 	}
 	return writeImage{Length: st.Size, Mode: uint32(st.Mode) & 0777, UID: st.Uid, GID: st.Gid}, nil
@@ -491,48 +513,59 @@ func workspaceImage(f *os.File, w *workspaceWrites) (writeImage, error) {
 var errWriteSize = errors.New("workspace_input_too_large")
 
 func (w *workspaceWrites) snapshot(ctx context.Context, p *os.File, leaf string, syncFile bool) (writePre, string, error) {
+	pre, text, _, err := w.stampedSnapshot(ctx, p, leaf, syncFile)
+	return pre, text, err
+}
+
+func (w *workspaceWrites) stampedSnapshot(ctx context.Context, p *os.File, leaf string, syncFile bool) (writePre, string, writeStamp, error) {
 	if ctx.Err() != nil {
-		return writePre{}, "", context.Cause(ctx)
+		return writePre{}, "", writeStamp{}, context.Cause(ctx)
 	}
 	var st unix.Stat_t
 	err := unix.Fstatat(int(p.Fd()), leaf, &st, unix.AT_SYMLINK_NOFOLLOW)
 	if errors.Is(err, unix.ENOENT) {
-		return writePre{}, "", nil
+		return writePre{}, "", writeStamp{}, nil
 	}
-	if err != nil || st.Mode&unix.S_IFMT != unix.S_IFREG || st.Nlink != 1 || uint64(st.Dev) != w.dev {
-		return writePre{}, "", unix.EPERM
+	if err != nil || st.Mode&unix.S_IFMT != unix.S_IFREG || st.Nlink != 1 || uint64(st.Dev) != w.dev || gitEntry(p, stampOf(st).id) {
+		return writePre{}, "", writeStamp{}, unix.EPERM
 	}
 	f, err := openWriteAt(int(p.Fd()), leaf, unix.O_RDONLY, 0)
 	if err != nil {
-		return writePre{}, "", err
+		return writePre{}, "", writeStamp{}, err
 	}
 	defer f.Close()
 	im, err := workspaceImage(f, w)
 	if err != nil {
-		return writePre{}, "", err
+		return writePre{}, "", writeStamp{}, err
+	}
+	if opened, err := fileWriteStamp(f); err != nil || opened != stampOf(st) {
+		return writePre{}, "", writeStamp{}, unix.ESTALE
 	}
 	buf := make([]byte, int(im.Length))
 	if _, err := io.ReadFull(f, buf); err != nil {
-		return writePre{}, "", err
+		return writePre{}, "", writeStamp{}, err
 	}
 	var extra [1]byte
 	if n, err := f.Read(extra[:]); n != 0 || err != io.EOF {
-		return writePre{}, "", unix.EIO
+		return writePre{}, "", writeStamp{}, unix.EIO
 	}
 	if !utf8.Valid(buf) || bytes.IndexByte(buf, 0) >= 0 {
-		return writePre{}, "", unix.EINVAL
+		return writePre{}, "", writeStamp{}, unix.EINVAL
 	}
 	if ctx.Err() != nil {
-		return writePre{}, "", context.Cause(ctx)
+		return writePre{}, "", writeStamp{}, context.Cause(ctx)
 	}
 	if syncFile {
 		if err := f.Sync(); err != nil {
-			return writePre{}, "", err
+			return writePre{}, "", writeStamp{}, err
 		}
 	}
 	text := string(buf)
 	im.SHA256 = callDigest(text)
-	return writePre{&im}, text, nil
+	if current, err := fileWriteStamp(f); err != nil || current != stampOf(st) {
+		return writePre{}, "", writeStamp{}, unix.ESTALE
+	}
+	return writePre{&im}, text, stampOf(st), nil
 }
 
 func (a workspaceArgs) output(name string, pre writePre, before string) (string, string) {
@@ -555,20 +588,65 @@ func (l *Lease) prepareWorkspaceWrite(ctx context.Context, t *task, in toolInput
 	}
 	w := tool.write
 	if w == nil || !w.enabled() || in.Authority == "" || in.Authority != tool.authority() {
+		// Phase-zero replays also reach here after restarting with writes off.
+		var stored bool
+		if err := l.e.Pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM arclet_core.intent WHERE task_id=$1)`, t.id).Scan(&stored); err != nil {
+			return Outcome{}, err
+		}
+		if stored {
+			return writeError("workspace_effect_unconfirmed", true), nil
+		}
 		return writeError("tool not offered", false), nil
 	}
 	a, code := decodeWorkspaceArgs(in.Tool, string(in.Args))
 	if code != "" {
 		return writeError(code, false), nil
 	}
-	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
-	defer cancel()
+	key := fmt.Sprintf("%s:%d", l.Session, t.id)
+	if err := w.event(ctx, "before_lock", key); err != nil {
+		return Outcome{}, err
+	}
+	lock, err := w.lock()
+	if err != nil {
+		return writeError("workspace_lock_unavailable", false), nil
+	}
+	defer lock.Close()
+	if l.draining.Load() {
+		return Outcome{kind: outNoop}, l.drainAttempt(ctx, t, nil)
+	}
+	stored, err := readAutoIntent(ctx, l.e.Pool, t.id)
+	if errors.Is(err, errUndoRefused) {
+		return writeError("workspace_effect_unconfirmed", true), nil
+	}
+	replay := err == nil
+	if !replay && !errors.Is(err, pgx.ErrNoRows) {
+		return Outcome{}, err
+	}
+	conflict := writeError("workspace_conflict", true)
+	var plan writePlan
+	if replay {
+		var ok bool
+		plan, ok = stored.plan()
+		if !ok || stored.key != key || stored.scope != w.scope || plan.Path != a.path ||
+			plan.Tool != in.Tool || plan.Authority != in.Authority || !reflect.DeepEqual(a.fingerprints(in.Tool), plan.Args) {
+			return writeError("workspace_effect_unconfirmed", true), nil
+		}
+	}
 	p, id, err := w.parent(ctx, a.path)
 	if err != nil {
+		if replay {
+			return conflict, nil
+		}
 		return writeError("workspace_path_refused", false), nil
 	}
 	defer p.Close()
-	pre, before, err := w.snapshot(ctx, p, path.Base(a.path), false)
+	pre, before, stamp, err := w.stampedSnapshot(ctx, p, path.Base(a.path), false)
+	if replay {
+		if err != nil || id != plan.Parent {
+			return conflict, nil
+		}
+		return l.applyAutoWrite(ctx, t, in, w, p, plan, stored, a, pre, before, stamp)
+	}
 	if errors.Is(err, errWriteSize) {
 		return writeError(errWriteSize.Error(), false), nil
 	}
@@ -583,22 +661,44 @@ func (l *Lease) prepareWorkspaceWrite(ctx context.Context, t *task, in toolInput
 		return Done(json.RawMessage(`{"status":"unchanged"}`)), nil
 	}
 	im := writeImage{Length: int64(len(post)), SHA256: callDigest(post), Mode: 0600, UID: uint32(os.Geteuid()), GID: uint32(os.Getegid())}
-	r := WorkspaceWriteReview{Tool: in.Tool, Action: "create", ResultBytes: im.Length}
 	if pre.writeImage != nil {
 		im.Mode, im.UID, im.GID = pre.Mode, pre.UID, pre.GID
-		r.Action, r.PriorBytes = "overwrite", &pre.Length
 	}
-	if in.Tool == "edit_file" {
-		r.Action, r.Matches = "edit", 1
-	}
-	r.Target, _ = escapeReview(a.path, 6*256)
-	r.Mode = im.Mode
-	r.Diff, r.Complete = writeDiff(r.Target, before, post, pre.writeImage == nil)
-	plan := writePlan{writeFormat, in.Tool, tool.Version, in.Authority, w.scope, a.path, id, pre, im, a.fingerprints(in.Tool), callDigest(string(mustJSON(r)))}
-	if ctx.Err() != nil || !w.enabled() {
+	plan = writePlan{autoWriteFormat, in.Tool, tool.Version, in.Authority, w.scope, a.path, id, pre, im, a.fingerprints(in.Tool), ""}
+	if !w.enabled() || ctx.Err() != nil {
 		return writeError("workspace_path_refused", false), nil
 	}
-	return Sleep(map[string]any{"approval_draft": map[string]any{"operation": plan, "review": r}}, approvalSignal, time.Time{}).Bound(plan.bind()), nil
+	if len(before) <= writeLimit {
+		stored = newUndoRecord(key, l.e, plan, before, stamp)
+		overlap, err := l.journalWrite(ctx, t, in, plan, stored)
+		switch {
+		case err == nil && overlap:
+			return writeError("workspace_write_in_progress", false), nil
+		case err == nil:
+			if err := w.event(ctx, "intent_ack", key); err != nil {
+				return Outcome{}, err
+			}
+			return l.applyAutoWrite(ctx, t, in, w, p, plan, stored, a, pre, before, stamp)
+		case !errors.Is(err, errJournalUnavailable) || ctx.Err() != nil:
+			return Outcome{}, err
+		}
+	}
+	return workspaceWriteReview(plan, before, post), nil
+}
+
+func workspaceWriteReview(plan writePlan, before, post string) Outcome {
+	plan.Format = writeFormat
+	r := WorkspaceWriteReview{Tool: plan.Tool, Action: "create", ResultBytes: plan.Post.Length, Mode: plan.Post.Mode}
+	if plan.Pre.writeImage != nil {
+		r.Action, r.PriorBytes = "overwrite", &plan.Pre.Length
+	}
+	if plan.Tool == "edit_file" {
+		r.Action, r.Matches = "edit", 1
+	}
+	r.Target, _ = escapeReview(plan.Path, 6*256)
+	r.Diff, r.Complete = writeDiff(r.Target, before, post, plan.Pre.writeImage == nil)
+	plan.ReviewSHA256 = callDigest(string(mustJSON(r)))
+	return Sleep(map[string]any{"approval_draft": map[string]any{"operation": plan, "review": r}}, approvalSignal, time.Time{}).Bound(plan.bind())
 }
 
 func writeError(code string, interrupted bool) Outcome {
@@ -609,6 +709,13 @@ func writeError(code string, interrupted bool) Outcome {
 }
 
 func (l *Lease) finishWorkspaceWrite(ctx context.Context, t *task, in toolInput, out Outcome) error {
+	if out.kind == outNoop {
+		return nil
+	}
+	return l.settleWorkspaceWrite(ctx, t, in, out, nil)
+}
+
+func (l *Lease) settleWorkspaceWrite(ctx context.Context, t *task, in toolInput, out Outcome, settle func(pgx.Tx) error) error {
 	if ctx.Err() != nil {
 		return context.Cause(ctx)
 	}
@@ -623,7 +730,7 @@ func (l *Lease) finishWorkspaceWrite(ctx context.Context, t *task, in toolInput,
 	if bounded.omission != nil {
 		bounded.omission.call = in.Call
 	}
-	return l.finish(ctx, t, bounded, nil)
+	return l.finish(ctx, t, bounded, settle)
 }
 
 type workspaceIntent struct {
@@ -667,8 +774,9 @@ func (l *Lease) workspaceFence(ctx context.Context, tx pgx.Tx, t *task, in toolI
 		AND EXISTS (SELECT 1 FROM arclet_core.attempt a WHERE a.task_id=t.id AND a.attempt_no=$6
 			AND a.runtime_id=$7 AND a.lease_generation=$8 AND a.state='running'
 			AND a.attempt_no=(SELECT max(attempt_no) FROM arclet_core.attempt WHERE task_id=t.id))
+		AND ($9 OR (phase=0 AND wait_signal IS NULL AND wait_result IS NULL AND signal_value IS NULL))
 		FROM arclet_core.task t WHERE t.id=$1 AND t.session_id=$2 AND t.parent_id=$3 AND t.kind='tool' FOR NO KEY UPDATE`,
-		t.id, l.Session, *t.parent, t.phase, t.input, t.attempt, l.e.Runtime, l.Gen).Scan(&cp, &bind, &deadline, &current); err != nil {
+		t.id, l.Session, *t.parent, t.phase, t.input, t.attempt, l.e.Runtime, l.Gen, plan.Format == writeFormat).Scan(&cp, &bind, &deadline, &current); err != nil {
 		return err
 	}
 	if !current {
@@ -682,8 +790,16 @@ func (l *Lease) workspaceFence(ctx context.Context, tx pgx.Tx, t *task, in toolI
 		return ErrFenced
 	}
 	tool, known := l.e.registeredTool(in.Tool)
-	if !known || tool.write == nil || !tool.write.enabled() || tool.authority() != plan.Authority ||
-		!equalWriteJSON(cp, t.cp) || bind == nil || *bind != plan.bind() || l.draining.Load() {
+	if !known || tool.write == nil || !tool.write.enabled() || tool.authority() != plan.Authority || l.draining.Load() {
+		return ErrFenced
+	}
+	if plan.Format == autoWriteFormat {
+		if t.phase != 0 || bind != nil || deadline != nil || string(cp) != "null" || string(t.cp) != "null" {
+			return ErrFenced
+		}
+		return nil
+	}
+	if plan.Format != writeFormat || !equalWriteJSON(cp, t.cp) || bind == nil || *bind != plan.bind() {
 		return ErrFenced
 	}
 	descriptor := committedApproval(cp, l.Session, *t.parent, t.id, t.phase, bind, deadline)
@@ -767,18 +883,11 @@ func (l *Lease) resumeWorkspaceWrite(ctx context.Context, t *task, in toolInput)
 	if err := w.event(ctx, "before_lock", key); err != nil {
 		return err
 	}
-	lock, err := openWriteAt(int(w.root.Fd()), ".", unix.O_RDONLY|unix.O_DIRECTORY, 0)
+	lock, err := w.lock()
 	if err != nil {
 		return finish(writeError("workspace_lock_unavailable", replay))
 	}
 	defer lock.Close()
-	// ponytail: one writer per workspace; narrow to durable target ownership only if contention warrants it.
-	if ctx.Err() != nil {
-		return context.Cause(ctx)
-	}
-	if err := unix.Flock(int(lock.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
-		return finish(writeError("workspace_lock_unavailable", replay))
-	}
 	if l.draining.Load() {
 		return l.drainAttempt(ctx, t, nil)
 	}
@@ -823,17 +932,21 @@ func (l *Lease) resumeWorkspaceWrite(ctx context.Context, t *task, in toolInput)
 			}
 			var found bool
 			if insert {
-				if err := tx.QueryRow(query, `SELECT EXISTS (SELECT 1 FROM arclet_core.intent i JOIN arclet_core.task t ON t.id=i.task_id
-					WHERE t.id<>$1 AND t.state NOT IN ('done','faulted') AND i.args#>>'{plan,format}'=$2 AND i.args#>>'{plan,scope}'=$3)`,
-					t.id, writeFormat, w.scope).Scan(&found); err != nil {
+				overlap, err := workspaceWriteOverlap(query, tx, t.id, w.scope, plan.Path)
+				if err != nil {
 					return err
 				}
-				if found {
+				if !overlap {
+					overlap, err = unresolvedWorkspaceUndo(query, tx, key, w.scope)
+					if err != nil {
+						return err
+					}
+				}
+				if overlap {
 					reason = "workspace_write_in_progress"
 					return nil
 				}
-				_, err := tx.Exec(query, `INSERT INTO arclet_core.intent(task_id,tool,tool_version,replay,args,op_key) VALUES ($1,$2,$3,'unsafe',$4,$5)`, t.id, in.Tool, plan.Version, intent, key)
-				return err
+				return insertWorkspaceIntent(query, tx, t.id, plan, intent, key)
 			}
 			if err := tx.QueryRow(query, `SELECT EXISTS (SELECT 1 FROM arclet_core.intent WHERE task_id=$1 AND tool=$2
 				AND tool_version=$3 AND replay='unsafe' AND args=$4::jsonb AND op_key=$5)`, t.id, in.Tool, plan.Version, intent, key).Scan(&found); err != nil {
@@ -959,6 +1072,13 @@ func (w *workspaceWrites) stage(ctx context.Context, p *os.File, target, key, po
 	}
 	if _, err := io.WriteString(f, post); err != nil {
 		return writeStage{}, err
+	}
+	if info, err := f.Stat(); err != nil {
+		return writeStage{}, err
+	} else if info.Sys().(*syscall.Stat_t).Gid != want.GID {
+		if err := f.Chown(-1, int(want.GID)); err != nil {
+			return writeStage{}, err
+		}
 	}
 	if err := f.Chmod(os.FileMode(want.Mode)); err != nil {
 		return writeStage{}, err

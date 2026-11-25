@@ -1,0 +1,27 @@
+checkout unknown
+WD hardening transfer pins=113 normalized-manifest=fec65d66a51006d7c77d52d17c83d04dfddff0b82b262b1bd732bea4b21d4b2f
+go version go1.26.11 darwin/arm64
+pg_ctl (PostgreSQL) 18.7
+waiting for server to start.... done
+server started
+b058e2d4e2450626c9495c94976144b97591ea454042412ab7fdce1846e74e76  gate.sh
+f2dfe82e674672ebfacdcaa26f4200eecae9c107a57b7e913d00202674b28b32  docs/spikes/2026-11-25-wd/write_default_hardening_smoke.py
+2215da11d5a66e50a7357a67ef557923d7eeb3bd580303247650e4f089fa387d  docs/spikes/2026-11-25-wd/write_default_smoke.py
+c900fadf67b619eb66e3650216eaae1d6064046ba52920bdbeb9b050b4060257  docs/spikes/2026-11-25-wd/run-write-default.sh
+3020deb23a2d168e9f820ddf671b99e66610a70c3c720065d548608c17e0180a  docs/plans/write-default-impl-review.md
+51b0174f51b5e496df5e165c30639b7df0d3fe524d80873c6a0cc601e3adb1cd  docs/plans/write-default-design.md
+7a9be10a25696c4d936a1d7b4c6d150ddf00090789a18ec08c29977a70f327eb  docs/plans/write-default-design-review.md
+6a4758696671b7d2ea609fb1a8e3df8991404dd1a17463c2c05b7cd9b31ffa89  docs/spikes/2026-11-24-a2w/composed_write_smoke.py
+b9eca7b387a740de6a4d37669f5fc79959dcfca2847ee58e860ae6e6871e63c2  docs/spikes/2026-11-24-a2w/run-composed-write.sh
+4e8b73b15e76085268d017e2da929f64fef8df4161f22ff00b0c6276685b70d6  docs/spikes/2026-11-25-f6b/run-recall-tool.sh
+PASS: overwrite-journaled
+PASS: fallback-over-cap
+PASS: fallback-over-cap/at-review-scan
+PASS: fallback-over-cap/past-review-scan
+PASS: fallback-budget-full
+PASS: fallback-journal-unavailable
+  crash barrier: after journal commit, before rename; exact gateway SQL blocked, committed DB and disk checked
+PASS: crash-orders/before-rename
+  crash barrier: after rename, before settlement; exact gateway SQL blocked, committed DB and disk checked
+PASS: crash-orders/before-settlement
+exit=0
