@@ -1,0 +1,77 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	acp "github.com/coder/acp-go-sdk"
+)
+
+func TestACPEditorClaimText(t *testing.T) {
+	var paired, modelOpened atomic.Bool
+	e, gateway := editorHTTPFixture(t, func(_ context.Context, input json.RawMessage) (io.ReadCloser, error) {
+		var request struct{ Tools []json.RawMessage }
+		if json.Unmarshal(input, &request) != nil || len(request.Tools) != 0 || !paired.Load() || modelOpened.Swap(true) {
+			t.Error("model opened before the paired poll, advertised tools, or ran twice")
+		}
+		return io.NopCloser(strings.NewReader("fixture answer")), nil
+	})
+	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+	defer cancel()
+	client := &http.Client{Transport: tuiRoundTripper(func(r *http.Request) (*http.Response, error) {
+		if strings.HasSuffix(r.URL.Path, "/live") && r.Method == http.MethodPost {
+			if value, valid := readEditorToken(r.Header); !valid || value == "" {
+				t.Error("holder poll was not paired")
+			}
+			paired.Store(true)
+		}
+		return gateway.Do(r)
+	})}
+	p, _ := startACP(t, ctx, client)
+	p.write(json.RawMessage(`{"jsonrpc":"2.0","id":3,"method":"session/new","params":{"cwd":"/","mcpServers":[{"type":"acp","name":"t3-code","serverId":"t3-code"}]}}`))
+	var opened struct{ Result struct{ SessionID string } }
+	stepMust(t, json.Unmarshal(p.until(3)[0], &opened))
+	session := opened.Result.SessionID
+	if !validID(session) {
+		t.Fatal("offered session failed to open")
+	}
+	p.prompt(4, session)
+	frames := p.until(4)
+	var reply struct {
+		Result struct {
+			StopReason string
+			Meta       map[string]acpTurnRef `json:"_meta"`
+		}
+	}
+	stepMust(t, json.Unmarshal(frames[0], &reply))
+	ref := reply.Result.Meta[acpTurnMetaKey]
+	if reply.Result.StopReason != "end_turn" || ref.Session != acp.SessionId(session) || !validID(ref.Request) || !modelOpened.Load() {
+		t.Fatal("offered turn did not settle as text on the original admission")
+	}
+	chunks := p.replayed(session, frames[1:])
+	var text strings.Builder
+	for _, chunk := range chunks {
+		part, ok := strings.CutPrefix(chunk, "agent_message_chunk:")
+		if !ok {
+			t.Fatal("unexpected ACP update")
+		}
+		text.WriteString(part)
+	}
+	if text.String() != "fixture answer" {
+		t.Fatal("text was not delivered exactly once")
+	}
+	var roots, answers, intents int
+	stepMust(t, e.Pool.QueryRow(ctx, `SELECT count(*) FROM arclet_core.task WHERE session_id=$1`, session).Scan(&roots))
+	stepMust(t, e.Pool.QueryRow(ctx, `SELECT count(*) FROM arclet_core.submission s JOIN arclet_core.entry e ON e.task_id=s.task_id
+		WHERE s.session_id=$1 AND s.request_id=$2 AND e.kind='answer'`, session, ref.Request).Scan(&answers))
+	stepMust(t, e.Pool.QueryRow(ctx, `SELECT count(*) FROM arclet_core.intent i JOIN arclet_core.task t ON t.id=i.task_id WHERE t.session_id=$1`, session).Scan(&intents))
+	if roots != 1 || answers != 1 || intents != 0 {
+		t.Fatalf("roots/answers/intents = %d/%d/%d, want 1/1/0", roots, answers, intents)
+	}
+}

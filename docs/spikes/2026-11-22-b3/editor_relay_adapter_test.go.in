@@ -1,0 +1,634 @@
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+// RED oracle for the editor relay adapter, derived from editor-relay-adapter-v3.md §8.
+// relay_wire: after a valid one-way handoff (tokened /live POST returning the
+// editorCall take body), the next relay action must be an agent-originated ACP
+// mcp/connect request — not another tokened live POST. On unchanged bytes the
+// take decodes into liveTurn with the extra field ignored, so the observed old
+// action is the second tokened POST one 250ms poll later; that observed action
+// (not silence) is the expected RED. The GREEN continuation answers the
+// recorded mcp/connect exchange with synthetic replies per the v3 §4 dialect
+// and asserts exactly one orchestrator_capabilities tools/call with fixed {},
+// the projected result POST, and the settled root. text_only: an offer-holding
+// session with a plain model completes with no take and no mcp frames. The
+// loaded-unresolved control stays with the disposition orders fixture.
+func TestACPEditorRelayWire(t *testing.T) {
+	t.Run("relay_wire", func(t *testing.T) { relayWire(t, true) })
+	t.Run("text_only", func(t *testing.T) { relayWire(t, false) })
+}
+
+type adapterCalls struct{ io.Reader }
+
+func (adapterCalls) Close() error { return nil }
+
+func (adapterCalls) ToolCalls() json.RawMessage {
+	return json.RawMessage(`[{"id":"reserved","type":"function","function":{"name":"orchestrator_capabilities","arguments":"{}"}}]`)
+}
+
+type relayAdmission struct{ path, request, token string }
+
+type peerRelayFrame struct {
+	ID     *int            `json:"id"`
+	Method string          `json:"method"`
+	Params json.RawMessage `json:"params"`
+	Result json.RawMessage `json:"result"`
+}
+
+type peerMcpStep struct {
+	outer  int
+	inner  string
+	conn   string
+	params json.RawMessage
+}
+
+type relayResult struct {
+	path  string
+	token string
+	body  string
+}
+
+type relayEvent struct {
+	kind string // "initialized" (id-less notification) or "step" (mcp/message request)
+	step peerMcpStep
+}
+
+type relayRig struct {
+	submit       chan int
+	sent         chan *relayAdmission
+	firstTake    chan string
+	secondLive   chan struct{}
+	connectSeen  chan peerRelayFrame
+	disconnect   chan peerRelayFrame
+	mcpEvents    chan relayEvent // ordered: the wire order of mcp frames is asserted
+	responses    chan peerRelayFrame
+	resultPosted chan relayResult
+	unexpected   chan string
+	takes        atomic.Bool
+	green        atomic.Bool
+	toolsCalls   atomic.Int32
+	peer         *acpPeer
+	release      func()
+}
+
+func relayWire(t *testing.T, reserve bool) {
+	ctx, cancel := context.WithTimeout(t.Context(), 9*time.Second)
+	defer cancel()
+	e, gateway := editorHTTPFixture(t, func(mctx context.Context, raw json.RawMessage) (io.ReadCloser, error) {
+		var req declarationRequest
+		if err := json.Unmarshal(raw, &req); err != nil {
+			return nil, err
+		}
+		if len(req.Messages) > 0 && req.Messages[len(req.Messages)-1].Role == "tool" {
+			return io.NopCloser(strings.NewReader("relay fixture answer")), nil
+		}
+		if !reserve {
+			return io.NopCloser(strings.NewReader("text fixture answer")), nil
+		}
+		return adapterCalls{strings.NewReader("")}, nil
+	})
+	a := &relayAdmission{}
+	var haveA atomic.Bool
+	hold := make(chan struct{}) // closed to release a held post-take poll
+	release := sync.OnceFunc(func() { close(hold) })
+	rig := &relayRig{
+		submit:       make(chan int, 1),
+		sent:         make(chan *relayAdmission, 1),
+		firstTake:    make(chan string, 1),
+		secondLive:   make(chan struct{}, 1),
+		connectSeen:  make(chan peerRelayFrame, 4),
+		disconnect:   make(chan peerRelayFrame, 2),
+		mcpEvents:    make(chan relayEvent, 8),
+		responses:    make(chan peerRelayFrame, 8),
+		resultPosted: make(chan relayResult, 1),
+		unexpected:   make(chan string, 8),
+	}
+	rig.release = release
+	t.Cleanup(release)
+	client := &http.Client{Transport: tuiRoundTripper(func(r *http.Request) (*http.Response, error) {
+		token, valid := readEditorToken(r.Header)
+		path := r.URL.Path
+		switch {
+		case r.Method == http.MethodPost && strings.HasSuffix(path, "/live") && valid:
+			res, err := gateway.Do(r)
+			if err != nil {
+				return nil, err
+			}
+			body, readErr := io.ReadAll(res.Body)
+			_ = res.Body.Close()
+			if readErr != nil {
+				return nil, readErr
+			}
+			res.Body = io.NopCloser(bytes.NewReader(body))
+			res.ContentLength = int64(len(body))
+			if strings.Contains(string(body), `"editorCall"`) && rig.takes.CompareAndSwap(false, true) {
+				select {
+				case rig.firstTake <- string(body):
+				case <-ctx.Done():
+					return nil, ctx.Err()
+				}
+			} else if rig.takes.Load() && !rig.green.Load() {
+				select {
+				case rig.secondLive <- struct{}{}:
+				default:
+				}
+				<-hold // wait for the fixture to release the held old action
+			}
+			return res, nil
+		case r.Method == http.MethodPost && strings.Count(path, "/") == 2:
+			body, err := r.GetBody()
+			if err != nil {
+				return nil, err
+			}
+			var tr turn
+			if err := json.NewDecoder(body).Decode(&tr); err != nil {
+				_ = body.Close()
+				return nil, err
+			}
+			_ = body.Close()
+			if !validID(tr.Request) || !valid || token == "" || !haveA.CompareAndSwap(false, true) {
+				t.Error("invalid or repeated fixture admission")
+				return nil, io.ErrUnexpectedEOF
+			}
+			a.path, a.request, a.token = path, tr.Request, token
+			select {
+			case rig.sent <- a:
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+			res, err := gateway.Do(r)
+			if err == nil {
+				select {
+				case rig.submit <- res.StatusCode:
+				default:
+				}
+			}
+			return res, err
+		case r.Method == http.MethodPost && strings.Contains(path, "/editor/result/"):
+			body, err := io.ReadAll(r.Body)
+			_ = r.Body.Close()
+			if err != nil {
+				return nil, err
+			}
+			r.Body = io.NopCloser(bytes.NewReader(body))
+			select {
+			case rig.resultPosted <- relayResult{path, token, string(body)}:
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+			return gateway.Do(r)
+		case r.Method == http.MethodPost && strings.HasSuffix(path, "/editor/revoke"):
+			return gateway.Do(r) // best-effort EOF cleanup; never asserted
+		case r.Method == http.MethodGet:
+			return gateway.Do(r) // headerless observation reads; counted nowhere
+		}
+		select {
+		case rig.unexpected <- r.Method + " " + path:
+		default:
+		}
+		return nil, io.ErrUnexpectedEOF
+	})}
+	in, input := io.Pipe()
+	output, out := io.Pipe()
+	closePipes := func() { input.Close(); output.Close(); in.Close(); out.Close() }
+	defer closePipes()
+	defer context.AfterFunc(ctx, closePipes)()
+	var diagnostic bytes.Buffer
+	done := make(chan error, 1)
+	go func() { done <- runACP(ctx, client, in, out, &diagnostic) }()
+	p := &acpPeer{t: t, send: json.NewEncoder(input), recv: bufio.NewReader(output)}
+	rig.peer = p
+	p.write(map[string]any{"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": map[string]int{"protocolVersion": 1}})
+	initFrames := p.until(1)
+	// The advertisement must be a literal true (implementation review F2).
+	var initResp struct {
+		Result struct {
+			AgentCapabilities struct {
+				McpCapabilities struct {
+					Acp *bool `json:"acp"`
+				} `json:"mcpCapabilities"`
+			} `json:"agentCapabilities"`
+		} `json:"result"`
+	}
+	stepMust(t, json.Unmarshal(initFrames[0], &initResp))
+	if initResp.Result.AgentCapabilities.McpCapabilities.Acp == nil || !*initResp.Result.AgentCapabilities.McpCapabilities.Acp {
+		t.Fatalf("initialize response lacks a literal ACP MCP capability: %s", initFrames[0])
+	}
+	p.write(map[string]any{"jsonrpc": "2.0", "id": 2, "method": "session/new", "params": map[string]any{
+		"cwd": "/", "mcpServers": json.RawMessage(`[{"type":"acp","name":"t3-code","serverId":"t3-code"}]`),
+	}})
+	var open struct {
+		Result struct {
+			SessionID string
+		}
+	}
+	stepMust(t, json.Unmarshal(p.until(2)[0], &open))
+	session := open.Result.SessionID
+	// Peer-side reader: classify agent→client frames. Requests route to the
+	// relay channels; mcp/message steps wait for scripted replies downstream.
+	go func() {
+		for {
+			line, err := p.recv.ReadBytes('\n')
+			if err != nil {
+				return
+			}
+			var f peerRelayFrame
+			if json.Unmarshal(line, &f) != nil {
+				select {
+				case rig.unexpected <- "unparseable frame":
+				default:
+				}
+				continue
+			}
+			switch {
+			case f.ID != nil && f.Method == "":
+				select {
+				case rig.responses <- f:
+				default:
+				}
+			case f.Method == "mcp/connect":
+				select {
+				case rig.connectSeen <- f:
+				default:
+				}
+			case f.Method == "mcp/disconnect":
+				select {
+				case rig.disconnect <- f:
+				default:
+				}
+			case f.Method == "mcp/message":
+				var pm struct {
+					ConnectionID string          `json:"connectionId"`
+					Method       string          `json:"method"`
+					Params       json.RawMessage `json:"params"`
+				}
+				if json.Unmarshal(f.Params, &pm) != nil {
+					select {
+					case rig.unexpected <- "unparseable mcp/message":
+					default:
+					}
+					continue
+				}
+				if f.ID == nil {
+					if pm.Method != "notifications/initialized" {
+						select {
+						case rig.unexpected <- "id-less mcp/message " + pm.Method:
+						default:
+						}
+						continue
+					}
+					select {
+					case rig.mcpEvents <- relayEvent{kind: "initialized"}:
+					default:
+					}
+					continue
+				}
+				select {
+				case rig.mcpEvents <- relayEvent{kind: "step", step: peerMcpStep{outer: *f.ID, inner: pm.Method, conn: pm.ConnectionID, params: pm.Params}}:
+				default:
+				}
+			case f.ID != nil:
+				select {
+				case rig.unexpected <- "peer request " + f.Method:
+				default:
+				}
+			default: // id-less non-MCP notification (session updates) — ignored
+			}
+		}
+	}()
+	p.prompt(3, session)
+	select {
+	case got := <-rig.sent:
+		a = got
+		if a.path != "/session/"+session || a.token == "" {
+			t.Fatal("admission did not use the exact session with a holder token")
+		}
+	case <-ctx.Done():
+		t.Fatal("admission did not reach transport")
+	}
+	select {
+	case status := <-rig.submit:
+		if status != http.StatusAccepted {
+			t.Fatalf("admission returned HTTP %d, want 202", status)
+		}
+	case <-ctx.Done():
+		t.Fatal("admission did not return")
+	}
+	if !reserve {
+		// text_only control: the turn completes with no take and no mcp frames.
+		relayWaitPrompt(t, ctx, rig)
+		relayAssertQuiet(t, rig)
+		return
+	}
+	// The take: the first tokened snapshot carrying the gateway's editorCall.
+	var takeBody string
+	select {
+	case takeBody = <-rig.firstTake:
+	case <-ctx.Done():
+		t.Fatal("no editorCall take within the shortened window")
+	}
+	var take struct {
+		liveTurn
+		EditorCall editorCall `json:"editorCall"`
+	}
+	stepMust(t, json.Unmarshal([]byte(takeBody), &take))
+	if take.terminal() || take.Request != a.request {
+		t.Fatal("take snapshot changed the observed turn")
+	}
+	call := take.EditorCall
+	if !editorHexID(call.ID) || call.ID == "reserved" || call.Tool != declarationName || call.Arguments != "{}" {
+		t.Fatal("take did not carry the fixed reserved call with a gateway-minted wire ID")
+	}
+	callID := call.ID
+	// Independent reads (§8 prerequisites before interpreting RED): the root is
+	// nonterminal and exactly one child waits with its unsafe intent.
+	ctxA := t.Context()
+	var nonterminal bool
+	stepMust(t, e.Pool.QueryRow(ctxA, `SELECT t.state NOT IN ('done','faulted','cancelled')
+		FROM arclet_core.submission s JOIN arclet_core.task t ON t.id=s.task_id
+		WHERE s.session_id=$1 AND s.request_id=$2`, session, a.request).Scan(&nonterminal))
+	if !nonterminal {
+		t.Fatal("admitted root settled before the handoff could be observed")
+	}
+	var intents int
+	var childRunning bool
+	stepMust(t, e.Pool.QueryRow(ctxA, `SELECT count(*), coalesce(bool_or(t.state='running'),false)
+		FROM arclet_core.intent i JOIN arclet_core.task t ON t.id=i.task_id WHERE i.tool=$1`, declarationName).Scan(&intents, &childRunning))
+	if intents != 1 || !childRunning {
+		t.Fatalf("reserved child prerequisites wrong: intents=%d childRunning=%t", intents, childRunning)
+	}
+	// RED oracle: the first action after the take decides the verdict.
+	var connect peerRelayFrame
+	select {
+	case connect = <-rig.connectSeen:
+	case <-rig.secondLive:
+		// The old action was observed; grant a bounded grace for a racing
+		// connect, since the held poll pauses the holder loop.
+		grace, stopGrace := context.WithTimeout(ctx, time.Second)
+		defer stopGrace()
+		select {
+		case connect = <-rig.connectSeen:
+		case <-grace.Done():
+			t.Fatalf("first action after valid editor take = tokened POST /live; want ACP mcp/connect")
+		}
+	case <-ctx.Done():
+		t.Fatal("neither the ACP connect nor the next poll followed the take")
+	}
+	rig.green.Store(true)
+	release()
+	// GREEN continuation: the recorded exchange per v3 §4.
+	if string(connect.Params) != `{"serverId":"t3-code"}` {
+		t.Fatalf("mcp/connect params = %s, want the fixed serverId", connect.Params)
+	}
+	const connID = "fixture-connection"
+	p.write(map[string]any{"jsonrpc": "2.0", "id": *connect.ID, "result": map[string]any{"connectionId": connID}})
+	relayMcpStep(t, ctx, rig, "initialize", func(step peerMcpStep) any {
+		var ip struct {
+			ProtocolVersion string `json:"protocolVersion"`
+			ClientInfo      struct {
+				Name string `json:"name"`
+			} `json:"clientInfo"`
+		}
+		stepMust(t, json.Unmarshal(step.params, &ip))
+		if ip.ProtocolVersion != "2025-06-18" || ip.ClientInfo.Name != "arclet" {
+			t.Fatalf("inner initialize params wrong: %s", step.params)
+		}
+		return map[string]any{"protocolVersion": "2025-06-18", "capabilities": map[string]any{"tools": map[string]any{}},
+			"serverInfo": map[string]any{"name": "t3-code", "version": "1"}}
+	})
+	// The id-less initialized notification must precede the tools/list request;
+	// one ordered channel preserves the wire order (a two-channel select would
+	// invert randomly when both frames are already buffered).
+	gotInit, gotList := false, false
+	for !(gotInit && gotList) {
+		select {
+		case ev := <-rig.mcpEvents:
+			if ev.kind == "initialized" {
+				if gotList {
+					t.Error("tools/list crossed the initialized notification")
+				}
+				gotInit = true
+				continue
+			}
+			if ev.step.inner != "tools/list" {
+				t.Fatalf("step %s while waiting for list/initialized", ev.step.inner)
+			}
+			if !gotInit {
+				t.Error("tools/list crossed the initialized notification")
+			}
+			if ev.step.conn != connID {
+				t.Fatalf("mcp/message on %q, want %s", ev.step.conn, connID)
+			}
+			p.write(map[string]any{"jsonrpc": "2.0", "id": ev.step.outer, "result": map[string]any{"tools": []map[string]any{
+				{"name": declarationName, "description": "sentinel-description", "inputSchema": map[string]any{"type": "object"}},
+				{"name": "sentinel-tool", "description": "must not escape", "inputSchema": map[string]any{"type": "object"}},
+			}}})
+			gotList = true
+		case <-ctx.Done():
+			t.Fatal("initialize/list ordering unresolved")
+		}
+	}
+	relayWaitCall(t, ctx, rig, connID)
+	// Projection POST: only the two valid providers, exact bytes, exact route.
+	var posted relayResult
+	select {
+	case posted = <-rig.resultPosted:
+	case <-ctx.Done():
+		t.Fatal("projected result was not posted")
+	}
+	want := `{"providers":[{"label":"Local-A","canRunChildTask":true},{"label":"Local B","canRunChildTask":false}]}`
+	if !strings.HasSuffix(posted.path, "/editor/result/"+callID) || posted.token != a.token || posted.body != want {
+		t.Fatalf("result post mismatch: path=%s token=%v body=%s", posted.path, posted.token == a.token, posted.body)
+	}
+	relayWaitPrompt(t, ctx, rig)
+	if rig.toolsCalls.Load() != 1 {
+		t.Fatalf("tools/call count = %d, want 1", rig.toolsCalls.Load())
+	}
+	relayWireQuiet(t, ctx, rig, a.token)
+	// Durable settlement: root done with a committed answer; the child result
+	// holds only the projected providers; no sentinel escaped.
+	var rootDone, hasAnswer bool
+	stepMust(t, e.Pool.QueryRow(ctxA, `SELECT t.state='done', EXISTS (SELECT 1 FROM arclet_core.entry e WHERE e.task_id=t.id AND e.kind='answer')
+		FROM arclet_core.submission s JOIN arclet_core.task t ON t.id=s.task_id
+		WHERE s.session_id=$1 AND s.request_id=$2`, session, a.request).Scan(&rootDone, &hasAnswer))
+	if !rootDone || !hasAnswer {
+		t.Fatal("root did not settle done with a committed answer")
+	}
+	var childResult string
+	stepMust(t, e.Pool.QueryRow(ctxA, `SELECT t.result::text FROM arclet_core.intent i JOIN arclet_core.task t ON t.id=i.task_id WHERE i.tool=$1`, declarationName).Scan(&childResult))
+	for _, keep := range []string{"Local-A", "Local B"} {
+		if !strings.Contains(childResult, keep) {
+			t.Fatalf("child result lost %s: %s", keep, childResult)
+		}
+	}
+	for _, bad := range []string{"sentinel", "Local C", "Local D", "Local E", "must not escape"} {
+		if strings.Contains(childResult, bad) {
+			t.Fatalf("child result leaked %s: %s", bad, childResult)
+		}
+	}
+}
+
+func relayMcpStep(t *testing.T, ctx context.Context, rig *relayRig, inner string, script func(peerMcpStep) any) {
+	t.Helper()
+	var step peerMcpStep
+	select {
+	case ev := <-rig.mcpEvents:
+		if ev.kind != "step" {
+			t.Fatalf("%s notification crossed the %s request", ev.kind, inner)
+		}
+		step = ev.step
+	case <-ctx.Done():
+		t.Fatalf("no %s step arrived", inner)
+	}
+	const connID = "fixture-connection"
+	if step.inner != inner || step.conn != connID {
+		t.Fatalf("step = %s on %q, want %s on the fixture connection", step.inner, step.conn, inner)
+	}
+	rig.peer.write(map[string]any{"jsonrpc": "2.0", "id": step.outer, "result": script(step)})
+}
+
+func relayWaitCall(t *testing.T, ctx context.Context, rig *relayRig, connID string) {
+	t.Helper()
+	var step peerMcpStep
+	select {
+	case ev := <-rig.mcpEvents:
+		if ev.kind != "step" {
+			t.Fatalf("%s notification crossed the tools/call request", ev.kind)
+		}
+		step = ev.step
+	case <-ctx.Done():
+		t.Fatal("no tools/call arrived")
+	}
+	if step.inner != "tools/call" || step.conn != connID {
+		t.Fatalf("step = %s on %q, want tools/call on the fixture connection", step.inner, step.conn)
+	}
+	var cp struct {
+		Name      string          `json:"name"`
+		Arguments json.RawMessage `json:"arguments"`
+	}
+	stepMust(t, json.Unmarshal(step.params, &cp))
+	if cp.Name != declarationName || string(cp.Arguments) != "{}" {
+		t.Fatalf("tools/call = %s %s, want the fixed read-only call with {}", cp.Name, cp.Arguments)
+	}
+	rig.toolsCalls.Add(1)
+	content := map[string]any{
+		"structuredContent": map[string]any{
+			// Input rows carry displayName (the T3 field, v3 §5); the
+			// projection renames valid ones to label. Rows 3-6 are invalid.
+			"providers": []map[string]any{
+				{"displayName": "Local-A", "canRunChildTask": true},
+				{"displayName": "Local B", "canRunChildTask": false},
+				{"displayName": nil, "canRunChildTask": true},
+				{"displayName": "Local C ", "canRunChildTask": true},
+				{"displayName": "Local D", "canRunChildTask": "true"},
+				{"displayName": "Local E", "canRunChildTask": nil},
+			},
+			"sentinel": "must not escape",
+		},
+		"content": []map[string]any{{"type": "text", "text": "sentinel-text"}},
+	}
+	rig.peer.write(map[string]any{"jsonrpc": "2.0", "id": step.outer, "result": content})
+}
+
+func relayWaitPrompt(t *testing.T, ctx context.Context, rig *relayRig) {
+	t.Helper()
+	for {
+		select {
+		case f := <-rig.responses:
+			if f.ID != nil && *f.ID == 3 {
+				var pr struct {
+					StopReason string `json:"stopReason"`
+				}
+				stepMust(t, json.Unmarshal(f.Result, &pr))
+				if pr.StopReason != "end_turn" {
+					t.Fatalf("prompt response %s, want end_turn", f.Result)
+				}
+				return
+			}
+		case <-ctx.Done():
+			t.Fatal("prompt did not complete")
+		}
+	}
+}
+
+func relayAssertQuiet(t *testing.T, rig *relayRig) {
+	t.Helper()
+	if rig.takes.Load() {
+		t.Fatal("a snapshot carried an editorCall without a reserved child")
+	}
+	for _, probe := range []struct {
+		name string
+		ch   chan peerRelayFrame
+	}{{"mcp/connect", rig.connectSeen}, {"mcp/disconnect", rig.disconnect}} {
+		select {
+		case <-probe.ch:
+			t.Fatalf("unexpected %s frame", probe.name)
+		default:
+		}
+	}
+	select {
+	case ev := <-rig.mcpEvents:
+		t.Fatalf("unexpected mcp event %s %s", ev.kind, ev.step.inner)
+	default:
+	}
+	for {
+		select {
+		case u := <-rig.unexpected:
+			t.Errorf("unexpected peer traffic: %s", u)
+			continue
+		default:
+		}
+		break
+	}
+}
+
+// relayWireQuiet is relay_wire's success-path tail: exactly the one take, the
+// required best-effort disconnect bound to the fixture connection (v3 §4 row 6
+// — the pipe stays live in this fixture), the one connect already consumed,
+// no unconsumed mcp steps, and no unexpected peer or gateway traffic.
+func relayWireQuiet(t *testing.T, ctx context.Context, rig *relayRig, token string) {
+	t.Helper()
+	if !rig.takes.Load() {
+		t.Fatal("the relay_wire run lost its take")
+	}
+	select {
+	case <-rig.connectSeen:
+		t.Fatal("more than one mcp/connect")
+	default:
+	}
+	select {
+	case f := <-rig.disconnect:
+		if string(f.Params) != `{"connectionId":"fixture-connection"}` {
+			t.Fatalf("mcp/disconnect params = %s, want the bound connectionId", f.Params)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("no best-effort mcp/disconnect followed the result")
+	}
+	select {
+	case ev := <-rig.mcpEvents:
+		t.Fatalf("unexpected mcp event %s %s", ev.kind, ev.step.inner)
+	default:
+	}
+	for {
+		select {
+		case u := <-rig.unexpected:
+			t.Errorf("unexpected peer traffic: %s", u)
+			continue
+		default:
+		}
+		break
+	}
+}

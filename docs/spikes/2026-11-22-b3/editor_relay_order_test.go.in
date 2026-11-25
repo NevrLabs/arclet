@@ -1,0 +1,1044 @@
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"io"
+	"log"
+	"net/http"
+	"reflect"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/NevrLabs/arclet/internal/engine"
+)
+
+// Oracles: editor-relay-adapter-v3 §§4–8; private wire: editor-start-only-v2.
+// Use the shipping gateway, worker and holder. Only the model and ACP peer
+// are synthetic; the RoundTripper records and places faults at named boundaries.
+const (
+	orderInterrupted = `{"interrupted":true,"note":"may have partially run"}`
+	orderRejected    = `{"error":"editor result rejected"}`
+	orderProjection  = `{"providers":[{"label":"Fixture-A","canRunChildTask":false}]}`
+	orderPrior       = `{"providers":[{"label":"Fixture-B","canRunChildTask":true}]}`
+	orderCallReply   = `{"structuredContent":{"providers":[{"displayName":"Fixture-A","canRunChildTask":false}]}}`
+	orderTool        = "orchestrator_capabilities"
+	orderFrameLimit  = 131072
+	orderOffer       = `[{"type":"acp","name":"t3-code","serverId":"t3-code"}]`
+)
+
+var orderSteps = []struct {
+	name, method, params, reply string
+}{
+	{"connect", "mcp/connect", `{"serverId":"t3-code"}`, `{"connectionId":"order-connection"}`},
+	{"initialize", "mcp/message", `{"connectionId":"order-connection","method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"arclet","version":"1"}}}`, `{"protocolVersion":"2025-06-18","capabilities":{"tools":{}},"serverInfo":{"name":"t3-code","version":"1"}}`},
+	{"initialized", "mcp/message", `{"connectionId":"order-connection","method":"notifications/initialized"}`, ""},
+	{"list", "mcp/message", `{"connectionId":"order-connection","method":"tools/list"}`, `{"tools":[{"name":"orchestrator_capabilities","inputSchema":{"type":"object"}}]}`},
+	{"call", "mcp/message", `{"connectionId":"order-connection","method":"tools/call","params":{"name":"orchestrator_capabilities","arguments":{}}}`, orderCallReply},
+	{"disconnect", "mcp/disconnect", `{"connectionId":"order-connection"}`, `{}`},
+}
+
+func TestEditorRelayOrder(t *testing.T) {
+	t.Run("deadline_at_steps", func(t *testing.T) {
+		for _, i := range []int{0, 1, 3, 4} {
+			t.Run(orderSteps[i].name, func(t *testing.T) {
+				f := newRelayOrder(t, 11*time.Second, "")
+				f.takeCall()
+				step := f.through(i)
+				// §6: a lost reply after a trusted take is uncertain. The
+				// 5 s step timeout is not the end of the 30 s authority.
+				post := f.result(orderInterrupted, 204)
+				if elapsed := post.at.Sub(step.at); elapsed < 4750*time.Millisecond || elapsed > 6*time.Second {
+					t.Fatalf("§7: held step abandoned at %s, want 5 s from dispatch", elapsed)
+				}
+				f.reply(step.ID, orderSteps[i].reply) // late, after the holder has abandoned it
+				if i != 0 {
+					f.reply(f.step(5).ID, `{}`)
+				}
+				f.finish(orderInterrupted, 1)
+			})
+		}
+		t.Run("equality", func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				// Timer delivery is deliberately absent. Probe the same
+				// authority predicate the shipping holder uses at its seams.
+				ctx := orderDeadline{t.Context(), time.Now().Add(5 * time.Second)}
+				<-time.After(5*time.Second - time.Nanosecond)
+				if !editorTimeLive(ctx) {
+					t.Fatal("§7: authority expired before equality")
+				}
+				<-time.After(time.Nanosecond)
+				if ctx.Err() != nil || !time.Now().Equal(ctx.at) || editorTimeLive(ctx) {
+					t.Fatal("§7: equality must expire authority independently of timer delivery")
+				}
+				<-time.After(time.Nanosecond)
+				if editorTimeLive(ctx) {
+					t.Fatal("§7: authority returned after equality")
+				}
+			})
+		})
+	})
+	t.Run("slow_steps_complete_within_window", func(t *testing.T) {
+		f := newRelayOrder(t, 27*time.Second, "")
+		f.takeCall()
+		for i := range 5 {
+			s := f.step(i)
+			if s.ID != nil {
+				orderClock(f.ctx, s.at.Add(4800*time.Millisecond))
+				if at := time.Since(s.at); at >= 5*time.Second {
+					t.Fatalf("fixture missed the under-ceiling release for %s", orderSteps[i].name)
+				}
+				f.reply(s.ID, orderSteps[i].reply)
+			}
+		}
+		s := f.step(5)
+		orderClock(f.ctx, s.at.Add(950*time.Millisecond))
+		if time.Since(s.at) >= time.Second {
+			t.Fatal("fixture missed the under-ceiling disconnect release")
+		}
+		f.reply(s.ID, `{}`)
+		post := f.result(orderProjection, 204) // §8: under-ceiling steps complete inside the original window
+		if !post.at.Before(s.at) {             // §7: the disconnect never delays result delivery
+			t.Fatal("§7: result POST did not precede the disconnect")
+		}
+		f.finish(orderProjection, 1)
+	})
+	t.Run("stop_mid_exchange", func(t *testing.T) {
+		t.Run("after_take", func(t *testing.T) {
+			f := newRelayOrder(t, 9*time.Second, "hold-cancel")
+			f.takeCall()
+			call := f.through(4)
+			f.stop()
+			orderRecv(t, f.ctx, f.cancelEntered, "exact tokenless Cancel")
+			// Stop has been captured, but the gateway has not received
+			// Cancel yet. A matching completion still cannot publish.
+			f.reply(call.ID, orderCallReply)
+			f.canary()
+			f.release()
+			f.cancelled()
+			f.quiet(0, 1, 0)
+		})
+		t.Run("before_original_post_returns", func(t *testing.T) {
+			// In the after-take order the admission POST necessarily
+			// already returned. Exercise the posted barrier separately.
+			f := newRelayOrder(t, 9*time.Second, "hold-admit")
+			f.stop()
+			f.canary()
+			if f.cancels.Load() != 0 || f.polls.Load() != 0 {
+				t.Fatal("§6 Stop crossed the original POST return barrier")
+			}
+			f.release()
+			f.cancelled()
+			f.quiet(0, 1, 0)
+		})
+	})
+	t.Run("eof_unstopped", func(t *testing.T) {
+		t.Run("mid_wait", func(t *testing.T) {
+			f := newRelayOrder(t, 9*time.Second, "")
+			f.takeCall()
+			f.through(4)
+			f.eof(nil)
+			f.quiet(0, 0, 1)
+			f.direct("/editor/result/"+f.callID, orderProjection, 404)
+			f.settled(orderInterrupted)
+		})
+		t.Run("late_take", func(t *testing.T) {
+			f := newRelayOrder(t, 9*time.Second, "hold-take")
+			f.takeCall()
+			f.eof(nil) // Take already spent at the gateway, still buffered in transport.
+			f.release()
+			orderRecv(t, f.ctx, f.takeReturned, "late take released to holder")
+			f.direct("/editor/result/"+f.callID, orderProjection, 404)
+			f.settled(orderInterrupted)
+			f.quiet(0, 0, 1)
+		})
+	})
+	t.Run("lost_result_ack", func(t *testing.T) {
+		f := newRelayOrder(t, 9*time.Second, "drop-ack")
+		f.takeCall()
+		unlock := f.holdFinish()
+		f.reply(f.through(4).ID, orderCallReply)
+		first, second := f.result(orderProjection, 204), f.result(orderProjection, 204)
+		if !first.dropped || second.dropped || first.body != second.body || !second.at.Before(f.cutoff) {
+			t.Fatal("§6: want one identical-byte retry after lost 204, within the original cutoff")
+		}
+		f.reply(f.step(5).ID, `{}`)
+		unlock()
+		f.finish(orderProjection, 2)
+	})
+	t.Run("result_ladder_409_404_400", func(t *testing.T) {
+		for _, tc := range []struct {
+			name, selected, diagnostic string
+			status                     int
+		}{
+			{"409", orderPrior, "conflict", 409},
+			{"404_selected", orderPrior, "", 404},
+			{"404_unselected", orderInterrupted, "", 404},
+			{"400", orderInterrupted, "reject", 400},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				f := newRelayOrder(t, 9*time.Second, tc.name)
+				f.takeCall()
+				call := f.through(4)
+				unlock := f.holdFinish()
+				if tc.selected == orderPrior {
+					f.direct("/editor/result/"+f.callID, orderPrior, 204)
+				}
+				if tc.status == 404 {
+					f.direct("/editor/revoke", "", 204)
+				}
+				f.reply(call.ID, orderCallReply)
+				f.result(orderProjection, tc.status)
+				if tc.status != 404 {
+					f.reply(f.step(5).ID, `{}`)
+				}
+				f.awaitGET()
+				f.checkDiagnostic(tc.diagnostic)
+				if tc.status == 400 {
+					// A real 400 did not select a value. Retire now to
+					// observe the worker's bounded outcome before expiry.
+					f.direct("/editor/revoke", "", 204)
+				}
+				unlock()
+				f.finish(tc.selected, 1)
+			})
+		}
+	})
+	t.Run("projection_rejected", func(t *testing.T) {
+		// ASCII keeps the independent size calculation transparent.
+		label := strings.Repeat("A", 65536)
+		for _, tc := range []struct{ name, reply string }{
+			{"tool_error", `{"isError":true,"structuredContent":{"providers":[{"displayName":"Fixture-A","canRunChildTask":false}]}}`},
+			{"missing_providers", `{"structuredContent":{},"content":[{"type":"text","text":"fixture-peer-detail"}]}`},
+			{"over_65536", `{"structuredContent":{"providers":[{"displayName":"` + label + `","canRunChildTask":true}]}}`},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				f := newRelayOrder(t, 9*time.Second, "")
+				f.takeCall()
+				if tc.name == "over_65536" && (len(`{"providers":[{"label":"`+label+`","canRunChildTask":true}]}`) <= 65536 || len(tc.reply)+128 >= orderFrameLimit) {
+					t.Fatal("fixture did not isolate the projection ceiling from the ACP frame ceiling")
+				}
+				f.reply(f.through(4).ID, tc.reply)
+				f.result(orderRejected, 204)
+				f.reply(f.step(5).ID, `{}`)
+				f.finish(orderRejected, 1)
+			})
+		}
+	})
+	t.Run("frame_overflow", func(t *testing.T) {
+		f := newRelayOrder(t, 9*time.Second, "")
+		f.takeCall()
+		call := f.through(4)
+		prefix := `{"jsonrpc":"2.0","id":` + string(call.ID) + `,"result":{"structuredContent":{"providers":[]},"padding":"`
+		const suffix = "\"}}\n"
+		line := prefix + strings.Repeat("X", orderFrameLimit+1-len(prefix)-len(suffix)) + suffix
+		written := make(chan int, 1)
+		go func() { n, _ := io.WriteString(f.input, line); written <- n }()
+		f.eof(func(err error) bool { return err != nil && err.Error() == "ACP frame exceeds 128 KiB" })
+		if n := orderRecv(t, f.ctx, written, "overflow writer returned"); n != orderFrameLimit {
+			t.Fatalf("§4 framing: bounded reader consumed %d bytes, want %d", n, orderFrameLimit)
+		}
+		f.settled(orderInterrupted)
+		f.quiet(0, 0, 1)
+	})
+	t.Run("foreign_reply_ids", func(t *testing.T) {
+		f := newRelayOrder(t, 11*time.Second, "")
+		f.takeCall()
+		list := f.through(3)
+		f.reply(list.ID, orderSteps[3].reply)
+		call := f.step(4)
+		f.reply(json.RawMessage(`"foreign"`), orderCallReply)
+		f.reply(json.RawMessage(string(call.ID)+".0"), orderCallReply) // same number, different encoded ID
+		f.reply(list.ID, orderCallReply)                               // duplicate, now late; would be usable under call.ID
+		f.canary()
+		f.result(orderInterrupted, 204)
+		f.reply(call.ID, orderCallReply) // exact but timed out; must not complete disconnect
+		f.reply(f.step(5).ID, `{}`)
+		f.finish(orderInterrupted, 1)
+	})
+	t.Run("loaded_unresolved", relayOrderLoadedUnresolved)
+	t.Run("busy_slot", func(t *testing.T) {
+		a := newRelayOrder(t, 9*time.Second, "")
+		a.takeCall()
+		connect := a.step(0) // Keep A's relay slot occupied while B takes.
+		a.requestFrame(4, "session/new", map[string]any{"cwd": "/", "mcpServers": json.RawMessage(orderOffer)})
+		opened := orderRecv(t, a.ctx, a.responses, "second session on the same ACP peer")
+		var session struct{ SessionID string }
+		if string(opened.ID) != "4" || json.Unmarshal(opened.Result, &session) != nil || !validID(session.SessionID) || session.SessionID == a.session {
+			t.Fatal("fixture did not open a distinct session on the same ACP peer")
+		}
+		b := &relayOrder{
+			t: t, ctx: a.ctx, e: a.e, gateway: a.gateway, session: session.SessionID, base: "/session/" + session.SessionID,
+			takes: make(chan json.RawMessage, 1), results: make(chan relayOrderPost, 2), get: make(chan struct{}),
+			frames: a.frames, responses: a.responses, model: a.model, takeReturned: make(chan struct{}, 1),
+		}
+		admitted := make(chan relayOrderACK, 1)
+		hold := make(chan struct{})
+		release := sync.OnceFunc(func() { close(hold) })
+		t.Cleanup(release)
+		a.route.Store(&relayOrderRoute{b.base, b.holderTransport("hold-take", admitted, hold)})
+		a.canary() // Join the second successful open response write.
+		a.peer.prompt(5, b.session)
+		b.bindAdmission(orderRecv(t, b.ctx, admitted, "second editor admission ACK"))
+		// The gateway scheduler drives one session at a time. Use its real
+		// engine and a separate session lease so A can remain parked.
+		b.driveSession()
+		b.takeCall()
+		release()
+		const notStarted = `{"error":"editor tool not started"}`
+		b.result(notStarted, 204)
+		b.awaitGET()
+		b.promptReasonFor("5", "end_turn")
+		b.settled(notStarted)
+		b.quiet(1, 0, 0) // B emitted no MCP requests or queued sequence.
+		if a.taken.Load() != 1 || b.taken.Load() != 1 {
+			t.Fatal("§§3–4: expected exactly one take for each session")
+		}
+		if a.posts.Load() != 0 || !time.Now().Before(connect.at.Add(5*time.Second)) {
+			t.Fatal("fixture lost A's occupied slot before B settled")
+		}
+		a.reply(connect.ID, orderSteps[0].reply)
+		for i := 1; i < 4; i++ {
+			if step := a.step(i); step.ID != nil {
+				a.reply(step.ID, orderSteps[i].reply)
+			}
+		}
+		call := a.step(4)
+		body := a.direct("/live", "", 200)
+		var snapshot map[string]json.RawMessage
+		stepMust(t, json.Unmarshal(body, &snapshot))
+		if snapshot["editorCall"] != nil {
+			t.Fatal("§3 spend-once: gateway redelivered while tools/call was outstanding")
+		}
+		a.canary()
+		a.reply(call.ID, orderCallReply)
+		a.result(orderProjection, 204)
+		a.reply(a.step(5).ID, `{}`)
+		a.finish(orderProjection, 1)
+	})
+}
+
+func relayOrderLoadedUnresolved(t *testing.T) {
+	f := newRelayOrder(t, 9*time.Second, "")
+	f.takeCall()
+	f.step(0)
+	// EOF revokes the spent take without Stop. Hold worker finish so the
+	// real history page still sees the original, unresolved root.
+	unlock := f.holdFinish()
+	f.eof(nil)
+	f.quiet(0, 0, 1)
+
+	loaded := &relayOrder{
+		t: t, ctx: f.ctx, gateway: f.gateway, done: make(chan error, 1), drained: make(chan struct{}),
+		frames: make(chan relayOrderFrame, 8), responses: make(chan relayOrderFrame, 4),
+	}
+	var reads atomic.Int32
+	loaded.startPeer(&http.Client{Timeout: 10 * time.Second, Transport: tuiRoundTripper(func(r *http.Request) (*http.Response, error) {
+		if r.Method != "GET" || r.URL.RequestURI() != f.base+"/history/page" || len(r.Header.Values(editorTokenHeader)) != 0 {
+			return nil, loaded.bad("§3.2: fresh load sent traffic other than tokenless history GET (no admission or take)")
+		}
+		reads.Add(1)
+		res, body, err := loaded.forward(r)
+		var page historyPage
+		if err != nil || res.StatusCode != 200 || json.Unmarshal(body, &page) != nil || page.NextCursor != "" ||
+			len(page.Turns) != 1 || page.Turns[0].Request != f.request || page.Turns[0].terminal() {
+			return nil, loaded.bad("fixture history did not expose the exact unresolved turn")
+		}
+		return res, nil
+	})})
+	loaded.requestFrame(2, "session/load", map[string]any{"sessionId": f.session, "cwd": "/", "mcpServers": json.RawMessage(orderOffer)})
+	frames := loaded.peer.until(2)
+	var replay struct {
+		Result struct {
+			Meta struct {
+				Session string                                `json:"arclet.dev/loadedSession"`
+				Turn    struct{ SessionID, RequestID string } `json:"arclet.dev/turn"`
+			} `json:"_meta"`
+		}
+	}
+	stepMust(t, json.Unmarshal(frames[0], &replay))
+	meta := replay.Result.Meta
+	if meta.Session != f.session || meta.Turn.SessionID != f.session || meta.Turn.RequestID != f.request ||
+		!reflect.DeepEqual(loaded.peer.replayed(f.session, frames[1:]), []string{"user_message_chunk:new prompt"}) {
+		t.Fatal("§3.2: load did not replay only the original unresolved prompt and recovery identity")
+	}
+	go loaded.readPeer()
+	loaded.canary() // Join the load response write before testing prompt refusal.
+	loaded.peer.prompt(3, f.session)
+	got := orderRecv(t, f.ctx, loaded.responses, "loaded session prompt refusal")
+	var refusal struct {
+		Code int
+		Data struct{ SessionID, RequestID string }
+	}
+	if string(got.ID) != "3" || got.Result != nil || json.Unmarshal(got.Error, &refusal) != nil || refusal.Code != -32603 ||
+		refusal.Data.SessionID != f.session || refusal.Data.RequestID != f.request {
+		t.Fatal("§3.2: loaded prompt was not refused with the original recovery identity")
+	}
+	stepMust(t, loaded.input.Close())
+	stepMust(t, orderRecv(t, f.ctx, loaded.done, "fresh holder EOF"))
+	loaded.closePipes()
+	orderRecv(t, f.ctx, loaded.drained, "fresh ACP output drained")
+	var submissions int
+	stepMust(t, f.e.Pool.QueryRow(f.ctx, `SELECT count(*) FROM arclet_core.submission WHERE session_id=$1`, f.session).Scan(&submissions))
+	if reads.Load() != 1 || submissions != 1 || len(loaded.frames) != 0 || len(loaded.responses) != 0 {
+		t.Fatal("§3.2: load admitted, took or emitted a new relay instead of only replaying history")
+	}
+	unlock()
+	f.settled(orderInterrupted)
+}
+
+type orderDeadline struct {
+	context.Context
+	at time.Time
+}
+
+func (c orderDeadline) Deadline() (time.Time, bool) { return c.at, true }
+
+func orderClock(ctx context.Context, at time.Time) {
+	select {
+	case <-time.After(time.Until(at)):
+	case <-ctx.Done():
+	}
+}
+
+func orderRecv[T any](t *testing.T, ctx context.Context, ch <-chan T, what string) T {
+	t.Helper()
+	select {
+	case v := <-ch:
+		return v
+	case <-ctx.Done():
+		t.Fatalf("order budget ended waiting for %s", what)
+		var zero T
+		return zero
+	}
+}
+
+type relayOrderCalls struct{ io.Reader }
+
+func (relayOrderCalls) Close() error { return nil }
+func (relayOrderCalls) ToolCalls() json.RawMessage {
+	return json.RawMessage(`[{"id":"order-model-call","type":"function","function":{"name":"orchestrator_capabilities","arguments":"{}"}}]`)
+}
+
+type relayOrderACK struct {
+	request, token string
+	at             time.Time
+}
+
+type relayOrderPost struct {
+	body    string
+	status  int
+	at      time.Time
+	dropped bool
+}
+
+type relayOrderFrame struct {
+	Version string `json:"jsonrpc"`
+	ID      json.RawMessage
+	Method  string
+	Params  json.RawMessage
+	Result  json.RawMessage
+	Error   json.RawMessage
+	at      time.Time
+}
+
+type relayOrderLog struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (l *relayOrderLog) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.Write(p)
+}
+
+func (l *relayOrderLog) text() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.String()
+}
+
+type relayOrderRoute struct {
+	base      string
+	transport tuiRoundTripper
+}
+
+type relayOrder struct {
+	t                                     *testing.T
+	ctx                                   context.Context
+	e                                     *engine.Engine
+	gateway                               *http.Client
+	peer                                  *acpPeer
+	input                                 *io.PipeWriter
+	closePipes                            func()
+	release                               func()
+	done                                  chan error
+	drained                               chan struct{}
+	takes                                 chan json.RawMessage
+	frames                                chan relayOrderFrame
+	responses                             chan relayOrderFrame
+	results                               chan relayOrderPost
+	model                                 chan declarationRequest
+	get                                   chan struct{}
+	cancelEntered, takeReturned           chan struct{}
+	seen                                  map[string]bool
+	wireCall                              atomic.Pointer[string]
+	route                                 atomic.Pointer[relayOrderRoute]
+	logs, diagnostic                      relayOrderLog
+	session, base, request, token, callID string
+	cutoff                                time.Time // upper bound from the first admission transport entry
+	posts, cancels, revokes, polls, taken atomic.Int32
+}
+
+func newRelayOrder(t *testing.T, budget time.Duration, fault string) *relayOrder {
+	t.Helper()
+	f := &relayOrder{
+		t: t, done: make(chan error, 1), drained: make(chan struct{}),
+		takes: make(chan json.RawMessage, 4), frames: make(chan relayOrderFrame, 32),
+		responses: make(chan relayOrderFrame, 8), results: make(chan relayOrderPost, 8),
+		model: make(chan declarationRequest, 4), get: make(chan struct{}, 1),
+		cancelEntered: make(chan struct{}, 2), takeReturned: make(chan struct{}, 1),
+		seen: make(map[string]bool),
+	}
+	previousLog := log.Writer()
+	log.SetOutput(&f.logs)
+	t.Cleanup(func() { log.SetOutput(previousLog) })
+	f.e, f.gateway = editorHTTPFixture(t, func(ctx context.Context, raw json.RawMessage) (io.ReadCloser, error) {
+		var req declarationRequest
+		if err := json.Unmarshal(raw, &req); err != nil {
+			return nil, err
+		}
+		if len(req.Messages) != 0 && req.Messages[len(req.Messages)-1].Role == "tool" {
+			select {
+			case f.model <- req:
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+			return io.NopCloser(strings.NewReader("order fixture answer")), nil
+		}
+		return relayOrderCalls{strings.NewReader("")}, nil
+	})
+	var cancel context.CancelFunc
+	f.ctx, cancel = context.WithTimeout(t.Context(), budget)
+	t.Cleanup(cancel)
+	hold := make(chan struct{})
+	f.release = sync.OnceFunc(func() { close(hold) })
+	t.Cleanup(f.release)
+	admitted := make(chan relayOrderACK, 1)
+	transport := f.holderTransport(fault, admitted, hold)
+	f.startPeer(&http.Client{Timeout: 10 * time.Second, Transport: tuiRoundTripper(func(r *http.Request) (*http.Response, error) {
+		if route := f.route.Load(); route != nil && (r.URL.Path == route.base || strings.HasPrefix(r.URL.Path, route.base+"/")) {
+			return route.transport.RoundTrip(r)
+		}
+		return transport.RoundTrip(r)
+	})})
+	f.requestFrame(2, "session/new", map[string]any{"cwd": "/", "mcpServers": json.RawMessage(orderOffer)})
+	var open struct{ Result struct{ SessionID string } }
+	stepMust(t, json.Unmarshal(f.peer.until(2)[0], &open))
+	f.session, f.base = open.Result.SessionID, "/session/"+open.Result.SessionID
+	if !validID(f.session) {
+		t.Fatal("fixture session/new did not open a session")
+	}
+	go f.readPeer()
+	f.canary() // Join the successful open response write before prompting.
+	f.peer.prompt(3, f.session)
+	f.bindAdmission(orderRecv(t, f.ctx, admitted, "original admission ACK"))
+	return f
+}
+
+func (f *relayOrder) bindAdmission(a relayOrderACK) {
+	f.request, f.token, f.cutoff = a.request, a.token, a.at.Add(30*time.Second)
+}
+
+func (f *relayOrder) holderTransport(fault string, admitted chan<- relayOrderACK, hold <-chan struct{}) tuiRoundTripper {
+	var original atomic.Pointer[relayOrderACK]
+	var admissionReleased atomic.Bool
+	observeGET := sync.OnceFunc(func() { close(f.get) })
+	return tuiRoundTripper(func(r *http.Request) (*http.Response, error) {
+		at := time.Now()
+		path, method := r.URL.Path, r.Method
+		token, valid := readEditorToken(r.Header)
+		if method == "POST" && path == f.base {
+			var tr struct{ Request string }
+			raw, err := io.ReadAll(r.Body)
+			_ = r.Body.Close()
+			a := &relayOrderACK{token: token, at: at}
+			if err != nil || json.Unmarshal(raw, &tr) != nil || !validID(tr.Request) || !valid || !orderHex(token) {
+				return nil, f.bad("invalid holder admission")
+			}
+			a.request = tr.Request
+			if !original.CompareAndSwap(nil, a) {
+				return nil, f.bad("repeated holder admission")
+			}
+			r.Body = io.NopCloser(bytes.NewReader(raw))
+			res, raw, err := f.forward(r)
+			var ack struct {
+				Request, State string
+				EditorAccepted bool
+			}
+			if err != nil || res.StatusCode != 202 || json.Unmarshal(raw, &ack) != nil || ack.Request != tr.Request || ack.State != "accepted" || !ack.EditorAccepted {
+				return nil, f.bad("missing original 202 editor admission")
+			}
+			admitted <- *a
+			if fault == "hold-admit" {
+				select {
+				case <-hold:
+				case <-f.ctx.Done():
+					return nil, f.ctx.Err()
+				}
+			}
+			admissionReleased.Store(true)
+			return res, nil
+		}
+		a := original.Load()
+		if a == nil || !valid || r.URL.Host != "arclet" {
+			return nil, f.bad("gateway request lacks original admission")
+		}
+		pair := f.base + "/" + a.request
+		clean := r.URL.RawQuery == "" && !r.URL.ForceQuery
+		headerless := len(r.Header.Values(editorTokenHeader)) == 0
+		empty := r.ContentLength == 0 && (r.Body == nil || r.Body == http.NoBody)
+		switch {
+		case method == "POST" && path == pair+"/live" && token == a.token && empty:
+			f.polls.Add(1)
+			if f.taken.Load() != 0 {
+				return nil, f.bad("holder polled with token after take")
+			}
+			res, raw, err := f.forward(r)
+			if err != nil {
+				return nil, err
+			}
+			var snapshot map[string]json.RawMessage
+			if res.StatusCode != 200 || json.Unmarshal(raw, &snapshot) != nil {
+				return nil, f.bad("invalid fixture live snapshot")
+			}
+			if snapshot["editorCall"] != nil {
+				f.taken.Add(1)
+				f.takes <- raw
+				if fault == "hold-take" {
+					select {
+					case <-hold: // deliver captured bytes even after request cancellation
+					case <-f.ctx.Done():
+						return nil, f.ctx.Err()
+					}
+					f.takeReturned <- struct{}{}
+				}
+			}
+			return res, nil
+		case method == "GET" && path == pair+"/live" && headerless && empty:
+			observeGET()
+			return f.gateway.Do(r)
+		case method == "POST" && path == pair+"/cancel" && headerless && empty && clean:
+			if f.cancels.Add(1) != 1 || !admissionReleased.Load() {
+				return nil, f.bad("Cancel repeated or crossed original admission return")
+			}
+			f.cancelEntered <- struct{}{}
+			if fault == "hold-cancel" {
+				select {
+				case <-hold:
+				case <-f.ctx.Done():
+					return nil, f.ctx.Err()
+				}
+			}
+			return f.gateway.Do(r)
+		case method == "POST" && path == pair+"/editor/revoke" && token == a.token && empty && clean:
+			f.revokes.Add(1)
+			res, raw, err := f.forward(r)
+			if err != nil || res.StatusCode != 204 || len(raw) != 0 {
+				return nil, f.bad("§6: exact unstopped revoke did not retire the live slot")
+			}
+			return res, nil
+		case method == "POST" && strings.HasPrefix(path, pair+"/editor/result/") && token == a.token && clean:
+			n := f.posts.Add(1)
+			// The transport, not the assertion goroutine, binds the path
+			// to the actual take captured from the Unix socket below.
+			if id := f.wireCall.Load(); id == nil || path != pair+"/editor/result/"+*id || r.Body == nil {
+				return nil, f.bad("result used a different call or had no body")
+			}
+			raw, err := io.ReadAll(r.Body)
+			_ = r.Body.Close()
+			if err != nil {
+				return nil, err
+			}
+			wire := raw
+			if fault == "400" {
+				// Corrupt only the forwarded copy. A conforming holder
+				// cannot otherwise produce a real 400 on a live slot.
+				wire = []byte(`{"fixture-peer-detail":true}`)
+			}
+			r.Body, r.ContentLength, r.GetBody = io.NopCloser(bytes.NewReader(wire)), int64(len(wire)), nil
+			res, body, err := f.forward(r)
+			if err != nil {
+				return nil, err
+			}
+			if res.StatusCode == 204 && len(body) != 0 {
+				return nil, f.bad("gateway 204 acknowledgement contained a body")
+			}
+			if res.StatusCode != 204 {
+				res.Body = io.NopCloser(strings.NewReader("fixture-peer-detail"))
+			}
+			drop := fault == "drop-ack" && n == 1
+			f.results <- relayOrderPost{string(raw), res.StatusCode, at, drop}
+			if drop {
+				_ = res.Body.Close()
+				return nil, io.ErrUnexpectedEOF
+			}
+			return res, nil
+		default:
+			return nil, f.bad("unexpected holder gateway traffic")
+		}
+	})
+}
+
+func (f *relayOrder) startPeer(client *http.Client) {
+	f.t.Helper()
+	in, input := io.Pipe()
+	output, out := io.Pipe()
+	f.input = input
+	f.closePipes = sync.OnceFunc(func() { input.Close(); output.Close(); in.Close(); out.Close() })
+	ctx, cancel := context.WithCancel(f.ctx)
+	unhook := context.AfterFunc(f.ctx, f.closePipes)
+	closed := make(chan struct{})
+	f.t.Cleanup(func() {
+		cancel()
+		unhook()
+		if f.release != nil {
+			f.release()
+		}
+		f.closePipes()
+		select {
+		case <-closed:
+		case <-time.After(2 * time.Second):
+			f.t.Error("holder did not close during fixture cleanup")
+		}
+	})
+	go func() {
+		defer close(closed)
+		f.done <- runACP(ctx, client, in, out, &f.diagnostic)
+	}()
+	f.peer = &acpPeer{t: f.t, send: json.NewEncoder(input), recv: bufio.NewReader(output)}
+	f.requestFrame(1, "initialize", map[string]int{"protocolVersion": 1})
+	f.peer.until(1)
+}
+
+func (f *relayOrder) driveSession() {
+	f.t.Helper()
+	lease, err := f.e.Acquire(f.ctx, f.session)
+	stepMust(f.t, err)
+	ctx, cancel := context.WithCancel(f.ctx)
+	done := make(chan error, 1)
+	go func() { done <- lease.Drive(ctx) }()
+	f.t.Cleanup(func() {
+		cancel()
+		cleanup, stop := context.WithTimeout(context.Background(), 2*time.Second)
+		defer stop()
+		select {
+		case err := <-done:
+			if err != nil && !f.t.Failed() {
+				f.t.Error("fixture's second session worker did not finish cleanly")
+			}
+		case <-cleanup.Done():
+			f.t.Error("fixture's second session worker did not close")
+		}
+		stepMust(f.t, lease.Release(cleanup))
+	})
+}
+
+func (f *relayOrder) bad(what string) error {
+	f.t.Error(what)
+	return io.ErrUnexpectedEOF
+}
+
+func (f *relayOrder) forward(r *http.Request) (*http.Response, []byte, error) {
+	res, err := f.gateway.Do(r)
+	if err != nil {
+		return nil, nil, err
+	}
+	body, err := io.ReadAll(res.Body)
+	_ = res.Body.Close()
+	res.Body = io.NopCloser(bytes.NewReader(body))
+	return res, body, err
+}
+
+func orderHex(s string) bool { return len(s) == 32 && strings.Trim(s, "0123456789abcdef") == "" }
+
+func (f *relayOrder) takeCall() {
+	f.t.Helper()
+	var take struct {
+		Request, State string
+		EditorCall     struct{ CallID, Tool, Arguments string }
+	}
+	stepMust(f.t, json.Unmarshal(orderRecv(f.t, f.ctx, f.takes, "real spend-once take"), &take))
+	if take.Request != f.request || take.State == "done" || take.State == "cancelled" || take.State == "faulted" || !orderHex(take.EditorCall.CallID) || take.EditorCall.Tool != orderTool || take.EditorCall.Arguments != "{}" {
+		f.t.Fatal("fixture did not reach a trusted nonterminal take")
+	}
+	f.callID = take.EditorCall.CallID
+	f.wireCall.Store(&f.callID)
+	var waiting bool
+	stepMust(f.t, f.e.Pool.QueryRow(f.ctx, `SELECT r.state='waiting' AND c.state='running'
+		AND (SELECT count(*) FROM arclet_core.intent i WHERE i.task_id=c.id AND i.tool=$3)=1
+		FROM arclet_core.submission s JOIN arclet_core.task r ON r.id=s.task_id
+		JOIN arclet_core.task c ON c.parent_id=r.id
+		WHERE s.session_id=$1 AND s.request_id=$2`, f.session, f.request, orderTool).Scan(&waiting))
+	if !waiting {
+		f.t.Fatal("take lacked the waiting root and running child with intent")
+	}
+}
+
+func (f *relayOrder) readPeer() {
+	defer close(f.drained)
+	for {
+		line, err := f.peer.recv.ReadBytes('\n')
+		if err != nil {
+			if len(line) != 0 {
+				f.t.Error("partial outbound ACP frame")
+			}
+			return
+		}
+		var frame relayOrderFrame
+		if len(line) > orderFrameLimit || json.Unmarshal(line, &frame) != nil || frame.Version != "2.0" {
+			f.t.Error("invalid outbound ACP frame")
+			return
+		}
+		frame.at = time.Now()
+		ch := f.frames
+		switch {
+		case frame.Method == "" && frame.ID != nil:
+			ch = f.responses
+		case strings.HasPrefix(frame.Method, "mcp/"):
+		case frame.Method == "session/update" && frame.ID == nil:
+			if bytes.Contains(line, []byte("fixture-peer-detail")) {
+				f.t.Error("raw peer diagnostic reached ACP text")
+			}
+			continue
+		default:
+			f.t.Error("unexpected outbound ACP method")
+			continue
+		}
+		select {
+		case ch <- frame:
+		case <-f.ctx.Done():
+			return
+		}
+	}
+}
+
+func orderJSONEqual(a, b string) bool {
+	var x, y any
+	return json.Unmarshal([]byte(a), &x) == nil && json.Unmarshal([]byte(b), &y) == nil && reflect.DeepEqual(x, y)
+}
+
+func (f *relayOrder) step(i int) relayOrderFrame {
+	f.t.Helper()
+	want := orderSteps[i]
+	got := orderRecv(f.t, f.ctx, f.frames, want.name+" frame")
+	if got.Method != want.method || !orderJSONEqual(string(got.Params), want.params) || (got.ID == nil) != (want.reply == "") {
+		f.t.Fatalf("§4 dialect or order differs at %s", want.name)
+	}
+	if got.ID != nil {
+		if f.seen[string(got.ID)] {
+			f.t.Fatal("§4 duplicate outgoing request ID")
+		}
+		f.seen[string(got.ID)] = true
+	}
+	return got
+}
+
+func (f *relayOrder) through(last int) relayOrderFrame {
+	for i := range last {
+		if s := f.step(i); s.ID != nil {
+			f.reply(s.ID, orderSteps[i].reply)
+		}
+	}
+	return f.step(last)
+}
+
+func (f *relayOrder) reply(id json.RawMessage, result string) {
+	f.peer.write(map[string]any{"jsonrpc": "2.0", "id": id, "result": json.RawMessage(result)})
+}
+
+func (f *relayOrder) requestFrame(id int, method string, params any) {
+	f.peer.write(map[string]any{"jsonrpc": "2.0", "id": id, "method": method, "params": params})
+}
+
+func (f *relayOrder) canary() {
+	f.t.Helper()
+	f.requestFrame(9, "initialize", map[string]int{"protocolVersion": 1})
+	if got := orderRecv(f.t, f.ctx, f.responses, "ACP ingress barrier"); string(got.ID) != "9" || got.Result == nil {
+		f.t.Fatal("ACP ingress canary did not answer")
+	}
+}
+
+func (f *relayOrder) stop() {
+	f.peer.write(map[string]any{"jsonrpc": "2.0", "method": "session/cancel", "params": map[string]string{"sessionId": f.session}})
+}
+
+func (f *relayOrder) awaitGET() { orderRecv(f.t, f.ctx, f.get, "headerless GET on original request") }
+
+func (f *relayOrder) checkResult(got relayOrderPost, body string, status int) {
+	f.t.Helper()
+	if got.body != body || got.status != status || !got.at.Before(f.cutoff) {
+		f.t.Fatalf("§§5–7: wrong result bytes, cutoff or receipt (HTTP %d, want %d; exact bytes=%t)", got.status, status, got.body == body)
+	}
+}
+
+func (f *relayOrder) result(body string, status int) relayOrderPost {
+	f.t.Helper()
+	got := orderRecv(f.t, f.ctx, f.results, "holder result POST")
+	f.checkResult(got, body, status)
+	return got
+}
+
+func (f *relayOrder) direct(path, body string, status int) []byte {
+	f.t.Helper()
+	var input io.Reader
+	if body != "" {
+		input = strings.NewReader(body)
+	}
+	r, err := http.NewRequestWithContext(f.ctx, "POST", "http://arclet"+f.base+"/"+f.request+path, input)
+	stepMust(f.t, err)
+	r.Header.Set(editorTokenHeader, f.token)
+	res, raw, err := f.forward(r)
+	stepMust(f.t, err)
+	_ = res.Body.Close()
+	if res.StatusCode != status || status == 204 && len(raw) != 0 {
+		f.t.Fatalf("fixture gateway control returned HTTP %d, want %d", res.StatusCode, status)
+	}
+	return raw
+}
+
+func (f *relayOrder) holdFinish() func() {
+	f.t.Helper()
+	// Hold only the original root row after the handoff fence has returned.
+	// The real result route can select and acknowledge, but worker finish
+	// cannot retire the live receipt before the competing request reaches it.
+	tx, err := f.e.Pool.Begin(f.ctx)
+	stepMust(f.t, err)
+	unlock := sync.OnceFunc(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		stepMust(f.t, tx.Rollback(ctx))
+	})
+	f.t.Cleanup(unlock)
+	var id int64
+	stepMust(f.t, tx.QueryRow(f.ctx, `SELECT r.id FROM arclet_core.submission s JOIN arclet_core.task r ON r.id=s.task_id
+		WHERE s.session_id=$1 AND s.request_id=$2 FOR NO KEY UPDATE OF r`, f.session, f.request).Scan(&id))
+	return unlock
+}
+
+func (f *relayOrder) promptReason(want string) {
+	f.t.Helper()
+	f.promptReasonFor("3", want)
+}
+
+func (f *relayOrder) promptReasonFor(id, want string) {
+	f.t.Helper()
+	got := orderRecv(f.t, f.ctx, f.responses, "original prompt disposition")
+	var r struct{ StopReason string }
+	if string(got.ID) != id || json.Unmarshal(got.Result, &r) != nil || r.StopReason != want {
+		f.t.Fatalf("original ACP prompt did not return %s", want)
+	}
+}
+
+func (f *relayOrder) finish(body string, posts int) {
+	f.t.Helper()
+	f.awaitGET()
+	f.promptReason("end_turn")
+	f.settled(body)
+	f.quiet(posts, 0, 0)
+}
+
+func (f *relayOrder) settled(body string) {
+	f.t.Helper()
+	req := orderRecv(f.t, f.ctx, f.model, "paired model continuation")
+	paired := 0
+	for _, msg := range req.Messages {
+		if msg.Role == "tool" {
+			if msg.ToolCallID != "order-model-call" || !orderJSONEqual(msg.Content, body) {
+				f.t.Fatal("§§5–6: wrong paired model continuation")
+			}
+			paired++
+		}
+	}
+	if paired != 1 {
+		f.t.Fatal("expected exactly one paired model reply")
+	}
+	// For EOF there is no terminal ACP reply to join. Use the exact
+	// original gateway read as the bounded worker completion barrier.
+	for {
+		var state, child string
+		var answers, children, attempts int
+		stepMust(f.t, f.e.Pool.QueryRow(f.ctx, `SELECT r.state, coalesce(c.result::text,''),
+			(SELECT count(*) FROM arclet_core.entry e WHERE e.task_id=r.id AND e.kind='answer'),
+			(SELECT count(*) FROM arclet_core.task d WHERE d.parent_id=r.id),
+			(SELECT count(*) FROM arclet_core.attempt a WHERE a.task_id=c.id)
+			FROM arclet_core.submission s JOIN arclet_core.task r ON r.id=s.task_id
+			JOIN arclet_core.task c ON c.parent_id=r.id
+			WHERE s.session_id=$1 AND s.request_id=$2`, f.session, f.request).Scan(&state, &child, &answers, &children, &attempts))
+		if !orderJSONEqual(child, body) || children != 1 || attempts != 1 {
+			f.t.Fatal("§§5–6: child settlement or lineage differs")
+		}
+		if state == "done" {
+			if answers != 1 {
+				f.t.Fatal("root did not commit exactly one answer")
+			}
+			return
+		}
+		orderClock(f.ctx, time.Now().Add(10*time.Millisecond))
+	}
+}
+
+func (f *relayOrder) cancelled() {
+	f.t.Helper()
+	f.promptReason("cancelled")
+	var stopped bool
+	stepMust(f.t, f.e.Pool.QueryRow(f.ctx, `SELECT r.result='{"cancelled":true}'::jsonb
+		AND NOT EXISTS (SELECT 1 FROM arclet_core.entry e WHERE e.task_id=r.id AND e.kind='answer')
+		AND NOT EXISTS (SELECT 1 FROM arclet_core.task c WHERE c.parent_id=r.id AND c.result ? 'providers')
+		FROM arclet_core.submission s JOIN arclet_core.task r ON r.id=s.task_id
+		WHERE s.session_id=$1 AND s.request_id=$2`, f.session, f.request).Scan(&stopped))
+	if !stopped || len(f.model) != 0 {
+		f.t.Fatal("§6: Stop did not settle the original root without a late tool completion")
+	}
+}
+
+func (f *relayOrder) eof(check func(error) bool) {
+	f.t.Helper()
+	if check == nil {
+		stepMust(f.t, f.input.Close())
+		check = func(err error) bool { return err == nil }
+	}
+	if err := orderRecv(f.t, f.ctx, f.done, "ACP shutdown and revoke"); !check(err) {
+		f.t.Fatal("§4/§6: wrong fixed local ACP shutdown disposition")
+	}
+	f.closePipes()
+	orderRecv(f.t, f.ctx, f.drained, "outbound pipe closed without a partial frame")
+	if !strings.Contains(f.diagnostic.text(), "arclet history "+f.session+" "+f.request) || strings.Contains(f.diagnostic.text(), f.token) {
+		f.t.Fatal("§6: EOF did not keep only the original recovery identity")
+	}
+}
+
+func (f *relayOrder) checkDiagnostic(kind string) {
+	f.t.Helper()
+	text := strings.TrimSpace(f.logs.text())
+	if strings.Contains(text, "fixture-peer-detail") || strings.Contains(text, f.token) || strings.Contains(text, f.callID) {
+		f.t.Fatal("§6: diagnostic leaked private or response material")
+	}
+	if kind == "" && text != "" || kind != "" && (strings.Contains(text, "\n") || !strings.Contains(text, kind)) {
+		f.t.Fatal("§6: result ladder diagnostic was not fixed or inferred fate after a 404")
+	}
+}
+
+func (f *relayOrder) quiet(posts, cancels, revokes int) {
+	f.t.Helper()
+	if f.posts.Load() != int32(posts) || f.cancels.Load() != int32(cancels) || f.revokes.Load() != int32(revokes) || f.taken.Load() > 1 || len(f.frames) != 0 || len(f.responses) != 0 {
+		f.t.Fatal("unexpected post, replay, cancel, revoke or queued frame after disposition")
+	}
+}

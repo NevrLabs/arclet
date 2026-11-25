@@ -2,7 +2,8 @@
 """Run an Arclet gate on the MacBook under the shared verification lock.
 
 Run from a checkout root (any worktree). Ships cmd/, internal/, go.mod, go.sum,
-docs/plans/*.py and any --include paths into a fresh private MacBook workspace,
+docs/plans/*.py, SQL fixtures, the shared gate if present, and any --include
+paths into a fresh private MacBook workspace,
 runs the runner script there under ~/.cache/hermes-verification.lock, and copies
 the receipt back to --out after checking its hash and scanning for credentials.
 
@@ -79,16 +80,28 @@ def main():
         return fetch(a.fetch, out, None)
 
     runner = Path(a.runner).read_text()
+    gate_path = Path('scripts/gate.sh')
+    gate = gate_path.read_text() if gate_path.exists() else None
     if a.red:
-        runner = ''.join(l for l in runner.splitlines(True) if not l.startswith(('go vet ', 'go test ')))
+        strip = lambda t: ''.join(l for l in t.splitlines(True) if not l.startswith(('go vet ', 'go test ')))
+        runner = strip(runner)
+        if gate is not None:
+            gate = strip(gate)  # the vet/test lines live in the shared gate script
     head = subprocess.run(['git', 'rev-parse', 'HEAD'], capture_output=True, text=True).stdout.strip() or 'unknown'
     dirty = subprocess.run(['git', 'status', '--porcelain', '--untracked-files=no'], capture_output=True, text=True).stdout.strip()
-    paths = ['cmd', 'internal', 'go.mod', 'go.sum', *sorted(map(str, Path('docs/plans').glob('*.py'))), *a.include]
+    fixtures = sorted(map(str, Path('docs/spikes').glob('*/*.sql')))  # smoke fixtures (e.g. Hermes schema)
+    paths = ['cmd', 'internal', 'go.mod', 'go.sum', *sorted(map(str, Path('docs/plans').glob('*.py'))), *fixtures,
+             *[p for p in a.include if p not in fixtures]]
     skip = lambda t: None if '__pycache__' in t.name or t.name.endswith('.pyc') else t
     buf = io.BytesIO()
     with tarfile.open(fileobj=buf, mode='w:gz') as tar:
         for p in paths:
             tar.add(p, filter=skip)
+        if gate is not None:  # shared portable gate, used by the runner and CI
+            gdata = gate.encode()
+            ginfo = tarfile.TarInfo('scripts/gate.sh')
+            ginfo.size, ginfo.mode = len(gdata), 0o700
+            tar.addfile(ginfo, io.BytesIO(gdata))
         data = runner.encode()
         info = tarfile.TarInfo('gate.sh')
         info.size, info.mode = len(data), 0o700

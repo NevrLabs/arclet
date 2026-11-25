@@ -1,0 +1,158 @@
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+func TestACPEditorEOFGateway(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	opened := make(chan struct{}, 1)
+	release := make(chan struct{})
+	e, gateway := editorHTTPFixture(t, func(ctx context.Context, _ json.RawMessage) (io.ReadCloser, error) {
+		opened <- struct{}{}
+		select {
+		case <-release:
+			return io.NopCloser(strings.NewReader("ordinary answer")), nil
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	})
+	type admission struct{ path, request, token string }
+	var original atomic.Pointer[admission]
+	var revoked atomic.Int32
+	seen := make(chan *admission, 1)
+	client := &http.Client{Transport: tuiRoundTripper(func(r *http.Request) (*http.Response, error) {
+		path := r.URL.Path
+		if r.Method == http.MethodPost && strings.Count(path, "/") == 2 {
+			var sent turn
+			body, err := r.GetBody()
+			if err != nil {
+				return nil, err
+			}
+			err = json.NewDecoder(body).Decode(&sent)
+			_ = body.Close()
+			if err != nil {
+				return nil, err
+			}
+			token, valid := readEditorToken(r.Header)
+			a := &admission{path, sent.Request, token}
+			if !valid || token == "" || !validID(sent.Request) || !original.CompareAndSwap(nil, a) {
+				t.Error("missing pairing or repeated admission")
+				return nil, io.ErrUnexpectedEOF
+			}
+			res, err := gateway.Do(r)
+			if err != nil {
+				return nil, err
+			}
+			var ack struct {
+				turn
+				EditorAccepted bool `json:"editorAccepted"`
+			}
+			err = json.NewDecoder(res.Body).Decode(&ack)
+			_ = res.Body.Close()
+			if err != nil || res.StatusCode != 202 || ack.Request != a.request || ack.State != "accepted" || !ack.EditorAccepted {
+				t.Error("fixture did not observe a positive gateway acknowledgment")
+				return nil, io.ErrUnexpectedEOF
+			}
+			seen <- a
+			<-r.Context().Done()
+			return nil, r.Context().Err()
+		}
+		if a := original.Load(); a != nil && r.Method == http.MethodPost && path == a.path+"/"+a.request+"/editor/revoke" && r.Header.Get(editorTokenHeader) == a.token && r.ContentLength == 0 && r.URL.RawQuery == "" {
+			res, err := gateway.Do(r)
+			if err == nil && res.StatusCode == 204 && revoked.Add(1) == 1 {
+				return res, nil
+			}
+			if res != nil {
+				_ = res.Body.Close()
+			}
+			t.Error("exact revoke did not return 204 once")
+			return nil, io.ErrUnexpectedEOF
+		}
+		t.Error("unexpected ACP gateway request during connection loss")
+		return nil, io.ErrUnexpectedEOF
+	})}
+
+	in, input := io.Pipe()
+	output, out := io.Pipe()
+	closePipes := func() { input.Close(); output.Close(); in.Close(); out.Close() }
+	defer closePipes()
+	defer context.AfterFunc(ctx, closePipes)()
+	var diagnostic bytes.Buffer
+	done := make(chan error, 1)
+	go func() { done <- runACP(ctx, client, in, out, &diagnostic) }()
+	p := &acpPeer{t: t, send: json.NewEncoder(input), recv: bufio.NewReader(output)}
+	p.write(map[string]any{"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": map[string]int{"protocolVersion": 1}})
+	p.until(1)
+	p.write(map[string]any{"jsonrpc": "2.0", "id": 2, "method": "session/new", "params": map[string]any{
+		"cwd": "/", "mcpServers": json.RawMessage(`[{"type":"acp","name":"t3-code","serverId":"t3-code"}]`),
+	}})
+	var open struct{ Result struct{ SessionID string } }
+	stepMust(t, json.Unmarshal(p.until(2)[0], &open))
+	session := open.Result.SessionID
+	p.prompt(3, session)
+	var a *admission
+	select {
+	case a = <-seen:
+	case <-ctx.Done():
+		t.Fatal("positive gateway acknowledgment did not reach the hold")
+	}
+	if a.path != "/session/"+session {
+		t.Fatal("admission used the wrong session")
+	}
+	var root int64
+	stepMust(t, e.Pool.QueryRow(ctx, `SELECT task_id FROM arclet_core.submission WHERE session_id=$1 AND request_id=$2`, session, a.request).Scan(&root))
+	stepWait(t, "first attempt awaiting holder", func() bool {
+		var running bool
+		stepMust(t, e.Pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM arclet_core.attempt WHERE task_id=$1 AND attempt_no=1 AND state='running')`, root).Scan(&running))
+		return running
+	})
+	select {
+	case <-opened:
+		t.Fatal("model opened before confirmation or revoke")
+	default:
+	}
+	stepMust(t, input.Close())
+	select {
+	case err := <-done:
+		stepMust(t, err)
+	case <-ctx.Done():
+		t.Fatal("ACP did not return from EOF")
+	}
+	if revoked.Load() != 1 || !strings.Contains(diagnostic.String(), "arclet history "+session+" "+a.request) || strings.Contains(diagnostic.String(), a.token) {
+		t.Fatal("EOF did not retain the exact recovery ID and revoke once privately")
+	}
+	select {
+	case <-opened:
+	case <-ctx.Done():
+		t.Fatal("revocation did not release the original turn for ordinary text")
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://arclet"+a.path+"/"+a.request+"/live", nil)
+	stepMust(t, err)
+	req.Header.Set(editorTokenHeader, a.token)
+	res, err := gateway.Do(req)
+	stepMust(t, err)
+	_ = res.Body.Close()
+	if res.StatusCode != 404 {
+		t.Fatalf("holder returned HTTP %d after revoke, want 404", res.StatusCode)
+	}
+	close(release)
+	stepWait(t, "ordinary answer on the original root", func() bool {
+		var settled bool
+		stepMust(t, e.Pool.QueryRow(ctx, `SELECT state='done' AND coalesce(result->>'text'='ordinary answer',false)
+			AND (SELECT count(*) FROM arclet_core.entry WHERE task_id=$1 AND kind='answer')=1
+			AND (SELECT count(*) FROM arclet_core.submission WHERE session_id=$2)=1
+			FROM arclet_core.task WHERE id=$1`, root, session).Scan(&settled))
+		return settled
+	})
+}

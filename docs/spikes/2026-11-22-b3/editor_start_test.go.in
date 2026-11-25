@@ -1,0 +1,362 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"net"
+	"net/http"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/NevrLabs/arclet/internal/engine"
+)
+
+// startCommitTrace parks the gateway worker after the eligible reserved
+// child's three-argument intent transaction commits (run.go: the fixed
+// 1/unsafe/{}/session:child insert), before its settlement. Ordinary-tool
+// intents insert six arguments, so the three-argument match isolates the
+// reserved child. The fixture holds the parked worker while it proves from a
+// separate connection that the intent is durable, the root is not terminal,
+// no result exists, and the holder snapshot carries no editor call; then it
+// releases the worker and demands the handoff.
+type startCommitTrace struct {
+	seen    chan struct{}
+	done    chan struct{}
+	child   chan int64
+	conns   sync.Map
+	pending atomic.Int64
+	once    sync.Once
+}
+
+func (t *startCommitTrace) TraceQueryStart(ctx context.Context, c *pgx.Conn, q pgx.TraceQueryStartData) context.Context {
+	if strings.HasPrefix(q.SQL, "INSERT INTO arclet_core.intent") && len(q.Args) == 3 {
+		if id, ok := q.Args[0].(int64); ok && q.Args[1] == declarationName {
+			t.conns.Store(c, true)
+			t.pending.Store(id)
+		}
+	}
+	return ctx
+}
+
+func (t *startCommitTrace) TraceQueryEnd(_ context.Context, c *pgx.Conn, q pgx.TraceQueryEndData) {
+	if _, ok := t.conns.Load(c); !ok || q.CommandTag.String() != "COMMIT" || q.Err != nil {
+		return
+	}
+	t.conns.Delete(c)
+	if t.pending.Load() == 0 {
+		return
+	}
+	t.once.Do(func() {
+		t.child <- t.pending.Load()
+		close(t.seen)
+		<-t.done
+	})
+}
+
+// TestEditorStartOnly proves the start-only contract's RED oracle on
+// unchanged bytes: after the eligible reserved child's intent commits, the
+// holder snapshot must carry exactly one editorCall with fixed name and
+// arguments and a gateway-minted opaque call ID distinct from the model call
+// ID, before any child settlement. On the unchanged baseline no relay exists,
+// so the child settles as editor tool not started and the final assertion
+// fails: that failure is the expected RED.
+func TestEditorStartOnly(t *testing.T) {
+	t.Run("eligible_call_hands_off", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(t.Context(), 40*time.Second)
+		defer cancel()
+		tracer := &startCommitTrace{
+			seen:  make(chan struct{}),
+			done:  make(chan struct{}),
+			child: make(chan int64, 1),
+		}
+		release := sync.OnceFunc(func() { close(tracer.done) })
+		t.Cleanup(release)
+		base, err := engine.Connect(ctx, doctorTestDB(t, true), engine.DefaultLimits)
+		stepMust(t, err)
+		cfg := base.Config()
+		base.Close()
+		cfg.ConnConfig.Tracer = tracer
+		pool, err := pgxpool.NewWithConfig(ctx, cfg)
+		stepMust(t, err)
+		t.Cleanup(pool.Close)
+
+		requests := make(chan declarationRequest, 4)
+		hold := make(chan struct{})
+		releaseHold := sync.OnceFunc(func() { close(hold) })
+		t.Cleanup(releaseHold)
+		var reservedRuns atomic.Int32
+		e := &engine.Engine{Pool: pool, Runtime: "start-fixture", Lim: engine.DefaultLimits,
+			Tools: map[string]engine.Tool{"ordinary": {
+				Version: 1, Replay: "safe", Description: "Ordinary fixture", Schema: json.RawMessage(`{"type":"object","properties":{"control":{"type":"boolean"}}}`),
+				Run: func(_ context.Context, _ json.RawMessage, _ string) (any, error) {
+					return "ordinary result", nil
+				},
+			}, declarationName: {
+				Version: 3, Replay: "safe", Schema: json.RawMessage(`{"type":"object"}`), Description: "reserved canary",
+				Run: func(_ context.Context, _ json.RawMessage, _ string) (any, error) {
+					reservedRuns.Add(1)
+					t.Error("reserved registry entry executed")
+					return nil, nil
+				},
+			}},
+			Model: modelOpener(func(ctx context.Context, input json.RawMessage) (io.ReadCloser, error) {
+				var req declarationRequest
+				if err := json.Unmarshal(input, &req); err != nil {
+					return nil, err
+				}
+				req.openedAt = time.Now()
+				select {
+				case requests <- req:
+				case <-ctx.Done():
+					return nil, ctx.Err()
+				}
+				if len(req.Messages) > 0 && req.Messages[len(req.Messages)-1].Role == "tool" {
+					select { // Hold the continuation open: the root must stay nonterminal.
+					case <-hold:
+					case <-ctx.Done():
+						return nil, ctx.Err()
+					}
+					return io.NopCloser(strings.NewReader("start fixture answer")), nil
+				}
+				return declarationCalls{strings.NewReader("")}, nil
+			}),
+		}
+		t.Setenv("ARCLET_HOME", doctorHome(t))
+		t.Setenv("ARCLET_SKILL", "")
+		done := make(chan error, 1)
+		go func() { done <- serve(ctx, e) }()
+		t.Cleanup(func() {
+			cancel()
+			stepMust(t, <-done)
+			if reservedRuns.Load() != 0 {
+				t.Error("reserved canary ran")
+			}
+		})
+		path, err := socketPath(false)
+		stepMust(t, err)
+		stepWait(t, "start fixture socket", func() bool {
+			c, err := net.Dial("unix", path)
+			if err != nil {
+				return false
+			}
+			_ = c.Close()
+			return true
+		})
+		client, err := gatewayClient()
+		stepMust(t, err)
+		t.Cleanup(client.CloseIdleConnections)
+
+		const token = "0123456789abcdef0123456789abcdef" // synthetic header
+		call := func(method, path, body string, status int) []byte {
+			t.Helper()
+			req, err := http.NewRequestWithContext(ctx, method, "http://arclet"+path, strings.NewReader(body))
+			stepMust(t, err)
+			req.Header.Set(editorTokenHeader, token)
+			res, err := client.Do(req)
+			stepMust(t, err)
+			defer res.Body.Close()
+			if res.StatusCode != status {
+				t.Fatalf("%s %s: HTTP %d, want %d", method, path, res.StatusCode, status)
+			}
+			b, err := io.ReadAll(res.Body)
+			stepMust(t, err)
+			return b
+		}
+		snapshot := func(when string) map[string]json.RawMessage {
+			t.Helper()
+			var fields map[string]json.RawMessage
+			stepMust(t, json.Unmarshal(call("POST", "/session/start/call/live", "", 200), &fields))
+			for key := range fields {
+				switch key {
+				case "request", "prompt", "state", "text", "error", "step", "attempt", "retried", "editorCall":
+				default: // editorCall is the one sanctioned addition; any other key is wire drift.
+					t.Fatalf("%s: unexpected /live field %q", when, key)
+				}
+			}
+			return fields
+		}
+
+		const session, request = "start", "call"
+		stepMust(t, e.CreateSession(ctx, session))
+		admitBody, err := json.Marshal(turn{Request: request, Prompt: request})
+		stepMust(t, err)
+		var ack struct {
+			turn
+			EditorAccepted *bool `json:"editorAccepted"`
+		}
+		stepMust(t, json.Unmarshal(call("POST", "/session/"+session, string(admitBody), 202), &ack))
+		if ack.Request != request || ack.State != "accepted" || ack.EditorAccepted == nil || !*ack.EditorAccepted {
+			t.Fatal("unexpected exact-admission acknowledgment")
+		}
+		var root int64
+		stepMust(t, pool.QueryRow(ctx, `SELECT task_id FROM arclet_core.submission WHERE session_id=$1 AND request_id=$2`, session, request).Scan(&root))
+		if _, ok := snapshot("holder confirm")["editorCall"]; ok {
+			t.Fatal("editorCall present before any intent existed")
+		}
+
+		// First model request: the declared batch with the reserved call.
+		var first declarationRequest
+		select {
+		case first = <-requests:
+		case <-ctx.Done():
+			t.Fatal("no model request for the confirmed root")
+		}
+		ordinary, reserved := 0, 0
+		for _, tool := range first.Tools {
+			if tool.Type != "function" {
+				t.Errorf("non-function declaration %q", tool.Function.Name)
+			}
+			switch tool.Function.Name {
+			case "ordinary":
+				ordinary++
+			case declarationName:
+				reserved++
+			default:
+				t.Errorf("unexpected declaration %q", tool.Function.Name)
+			}
+		}
+		if ordinary != 1 || reserved != 1 {
+			t.Fatalf("declared batch ordinary=%d reserved=%d; want 1 and 1", ordinary, reserved)
+		}
+
+		// Park at the intent COMMIT.
+		var child int64
+		select {
+		case child = <-tracer.child:
+		case <-ctx.Done():
+			t.Fatal("intent never committed")
+		}
+		conn, err := pool.Acquire(ctx)
+		stepMust(t, err)
+		defer conn.Release()
+		var intents int
+		stepMust(t, conn.QueryRow(ctx, `SELECT count(*) FROM arclet_core.intent WHERE task_id=$1`, child).Scan(&intents))
+		if intents != 1 {
+			t.Fatalf("intents for the exact reserved child = %d, want 1", intents)
+		}
+		var settled bool
+		stepMust(t, conn.QueryRow(ctx, `SELECT state='done' FROM arclet_core.task WHERE id=$1`, child).Scan(&settled))
+		if settled {
+			t.Fatal("child settled while the worker was parked at its intent commit")
+		}
+		var nonterminal bool
+		stepMust(t, conn.QueryRow(ctx, `SELECT state!='done' FROM arclet_core.task WHERE id=$1`, root).Scan(&nonterminal))
+		if !nonterminal {
+			t.Fatal("root terminal before the handoff window")
+		}
+		fields := snapshot("pre-release") // Arming cannot yet run: the call must be absent.
+		if _, ok := fields["editorCall"]; ok {
+			t.Fatal("editorCall published before the intent commit released")
+		}
+
+		// Release the worker. GREEN bytes: the arming fence publishes the
+		// call into the holder snapshot. Unchanged bytes: the child settles
+		// editor tool not started and the root wakes into the held
+		// continuation; the fixture then fails at the named RED oracle.
+		normalizeJSON := func(s string) string {
+			var value any
+			stepMust(t, json.Unmarshal([]byte(s), &value))
+			b, err := json.Marshal(value)
+			stepMust(t, err)
+			return string(b)
+		}
+		pairedReplies := func(req declarationRequest) map[string]string {
+			replies := map[string]string{}
+			for _, m := range req.Messages {
+				if m.Role == "tool" { // Normalize like the declaration fixture: compare values, not raw bytes.
+					replies[m.ToolCallID] = normalizeJSON(m.Content)
+				}
+			}
+			return replies
+		}
+		release()
+		var handoffRaw []byte
+		var redReplies map[string]string
+		for range 40 { // ~4 s at 100 ms, well inside the admission window.
+			fields := snapshot("post-release")
+			raw, ok := fields["editorCall"]
+			if ok {
+				handoffRaw = raw
+				break
+			}
+			select {
+			case req := <-requests: // The root woke: the child settled without a handoff.
+				redReplies = pairedReplies(req)
+			case <-time.After(100 * time.Millisecond):
+			}
+			if redReplies != nil {
+				break
+			}
+		}
+		if handoffRaw == nil {
+			// RED branch (unchanged bytes): prove the settlement pairing,
+			// then fail at exactly the named oracle.
+			if redReplies == nil {
+				select {
+				case req := <-requests:
+					redReplies = pairedReplies(req)
+				case <-ctx.Done():
+					t.Fatal("root never woke after the intent commit")
+				}
+			}
+			want := map[string]string{
+				"reserved": `{"error":"editor tool not started"}`, "sibling": `"ordinary result"`,
+			}
+			if len(redReplies) != 2 || redReplies["reserved"] != want["reserved"] || redReplies["sibling"] != want["sibling"] {
+				t.Fatalf("unchanged-bytes settlement drift: %v", redReplies)
+			}
+			snapshot("final") // The root is still nonterminal; the snapshot still carries no call.
+			t.Fatal("eligible call was not handed off: no editorCall in the holder snapshot after the intent committed and the child settled (start-only not implemented)")
+		}
+		var handoff struct {
+			CallID    string `json:"callId"`
+			Tool      string `json:"tool"`
+			Arguments string `json:"arguments"`
+		}
+		stepMust(t, json.Unmarshal(handoffRaw, &handoff))
+		if handoff.Tool != declarationName || handoff.Arguments != "{}" {
+			t.Fatalf("handoff changed the fixed call: %+v", handoff)
+		}
+		if len(handoff.CallID) != 32 {
+			t.Fatalf("callId %q is not 32 characters", handoff.CallID)
+		}
+		for _, r := range handoff.CallID {
+			if !(r >= '0' && r <= '9' || r >= 'a' && r <= 'f') {
+				t.Fatalf("callId %q is not lowercase hex", handoff.CallID)
+			}
+		}
+		if handoff.CallID == "reserved" {
+			t.Fatal("callId reused the model call ID")
+		}
+
+		// GREEN: one valid typed result is accepted once (204); the child
+		// settles with the projection and the root wakes with the paired
+		// projection under the original call IDs.
+		const projection = `{"providers":[{"label":"Example Tool","canRunChildTask":true}]}`
+		call("POST", "/session/"+session+"/"+request+"/editor/result/"+handoff.CallID, projection, 204)
+		var paired declarationRequest
+		select {
+		case paired = <-requests:
+		case <-ctx.Done():
+			t.Fatal("root never woke after the accepted result")
+		}
+		green := pairedReplies(paired)
+		if len(green) != 2 || green["reserved"] != normalizeJSON(projection) || green["sibling"] != `"ordinary result"` {
+			t.Fatalf("projection pairing drift: %v", green)
+		}
+		releaseHold()
+		stepWait(t, "root answer committed", func() bool {
+			var answered bool
+			stepMust(t, pool.QueryRow(ctx, `SELECT state='done' AND coalesce(result->>'text'='start fixture answer',false)
+				FROM arclet_core.task WHERE id=$1`, root).Scan(&answered))
+			return answered
+		})
+	})
+}

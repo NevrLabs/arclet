@@ -1,0 +1,849 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io/fs"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"reflect"
+	"slices"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+)
+
+const (
+	c6Stamp   = "20060102T150405Z"
+	c6Payload = "synthetic archive"
+	c6Failed  = "backup published; retention failed"
+)
+
+// Re-exec the real CLI entry point so exit 1 and cross-process flock are
+// observed, not translated by the test. Ordinary test runs do nothing here.
+func TestBackupKeepCLI(t *testing.T) {
+	if os.Getenv("ARCLET_C6_CLI") != "1" {
+		return
+	}
+	os.Args = append(os.Args[:1], flag.Args()...)
+	main()
+	os.Exit(0)
+}
+
+type c6Fixture struct {
+	out, trace, release string
+}
+
+func c6Setup(t *testing.T) c6Fixture {
+	t.Helper()
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	stepMust(t, err)
+	f := c6Fixture{filepath.Join(dir, "backups"), filepath.Join(dir, "trace"), filepath.Join(dir, "release")}
+	// Same stand-in boundary and argv checks as TestBackupPublication:
+	// neither client reaches a server; list checks the archive before rename.
+	for name, body := range map[string]string{
+		"pg_dump": `#!/bin/sh
+set -eu
+[ "$#" = 4 ] && [ "$1" = -Fc ] && [ "$2" = -f ] && [ "$4" = --no-password ] || exit 6
+printf '%s' 'synthetic archive' > "$3"
+printf '%s' "$3" > "$C6_TRACE.path"
+printf '%s\n' dump >> "$C6_TRACE"
+case "$C6_HOLD" in
+    dump) while [ ! -f "$C6_RELEASE" ]; do sleep 0.05; done ;;
+    dump-fail) exit 7 ;;
+esac
+`,
+		"pg_restore": `#!/bin/sh
+set -eu
+[ "$#" = 2 ] && [ "$1" = --list ] && [ "$(cat "$2")" = 'synthetic archive' ] || exit 6
+printf '%s\n' list >> "$C6_TRACE"
+case "$C6_HOLD" in
+    invalid|collision) while [ ! -f "$C6_RELEASE" ]; do sleep 0.05; done ;;
+esac
+case "$C6_HOLD" in
+    invalid) exit 7 ;;
+    collision) name=${2##*/}; mkdir -m 700 "$C6_OUT/${name%.dump}" ;;
+esac
+`,
+	} {
+		stepMust(t, os.WriteFile(filepath.Join(dir, name), []byte(body), 0o700))
+	}
+	t.Setenv("ARCLET_TEST_PSQL", filepath.Join(dir, "psql"))
+	t.Setenv("ARCLET_DSN", "postgres://arclet@/arclet?host=/private/tmp/c6-fixture-socket&sslmode=disable")
+	t.Setenv("ARCLET_HOME", filepath.Join(dir, "unused-install"))
+	t.Setenv("C6_TRACE", f.trace)
+	t.Setenv("C6_RELEASE", f.release)
+	t.Setenv("C6_OUT", f.out)
+	t.Setenv("C6_HOLD", "")
+	return f
+}
+
+func (f c6Fixture) args(flags ...string) []string {
+	return append([]string{"backup", "--out", f.out}, flags...)
+}
+
+type c6Result struct {
+	code           int
+	stdout, stderr string
+}
+
+func (r c6Result) want(t *testing.T, code int, diagnostic string) {
+	t.Helper()
+	if r.code != code || !strings.Contains(strings.ToLower(r.stderr), diagnostic) || (code == 0 && r.stderr != "") {
+		t.Fatalf("backup exit=%d stderr=%q, want exit=%d diagnostic=%q", r.code, r.stderr, code, diagnostic)
+	}
+}
+
+func (f c6Fixture) start(t *testing.T, args ...string) func() c6Result {
+	t.Helper()
+	exe, err := os.Executable()
+	stepMust(t, err)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	var stdout, stderr bytes.Buffer
+	cmd := exec.CommandContext(ctx, exe, append([]string{"-test.run=^TestBackupKeepCLI$", "-test.paniconexit0=false", "--"}, args...)...)
+	cmd.Env = append(os.Environ(), "ARCLET_C6_CLI=1")
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	if err := cmd.Start(); err != nil {
+		cancel()
+		t.Fatal(err)
+	}
+	waited := false
+	t.Cleanup(func() {
+		if !waited {
+			// Let any held fake client leave even if the CLI was killed.
+			stepMust(t, os.WriteFile(f.release, nil, 0o600))
+			cancel()
+			_ = cmd.Wait()
+		}
+	})
+	return func() c6Result {
+		waited = true
+		err := cmd.Wait()
+		ctxErr := ctx.Err()
+		cancel()
+		stepMust(t, ctxErr)
+		code := 0
+		if err != nil {
+			exit, ok := err.(*exec.ExitError)
+			if !ok {
+				t.Fatal(err)
+			}
+			code = exit.ExitCode()
+		}
+		return c6Result{code, stdout.String(), stderr.String()}
+	}
+}
+
+func (f c6Fixture) call(t *testing.T, flags ...string) c6Result {
+	t.Helper()
+	return f.start(t, f.args(flags...)...)()
+}
+
+func (f c6Fixture) barrier(t *testing.T, want string) {
+	t.Helper()
+	deadline := time.Now().Add(8 * time.Second)
+	for time.Now().Before(deadline) {
+		data, err := os.ReadFile(f.trace)
+		if err == nil && string(data) == want {
+			return
+		}
+		if err != nil && !os.IsNotExist(err) {
+			t.Fatal(err)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatalf("fixture did not reach client barrier %q", want)
+}
+
+func c6Read(t *testing.T, path string) string {
+	t.Helper()
+	b, err := os.ReadFile(path)
+	stepMust(t, err)
+	return string(b)
+}
+
+func c6Absent(t *testing.T, path string) {
+	t.Helper()
+	if _, err := os.Lstat(path); !os.IsNotExist(err) {
+		t.Fatalf("expected %s absent, lstat: %v", path, err)
+	}
+}
+
+func c6Manifest(name, data string) string {
+	return fmt.Sprintf(`{"file":%q,"created":%q,"bytes":%d,"sha256":"%x"}`,
+		name+".dump", strings.TrimPrefix(name, "arclet-"), len(data), sha256.Sum256([]byte(data)))
+}
+
+func c6Seed(t *testing.T, dir, name string) string {
+	t.Helper()
+	path := filepath.Join(dir, name)
+	stepMust(t, os.MkdirAll(path, 0o700))
+	stepMust(t, os.WriteFile(filepath.Join(path, name+".dump"), []byte(c6Payload), 0o600))
+	stepMust(t, os.WriteFile(filepath.Join(path, name+".json"), []byte(c6Manifest(name, c6Payload)), 0o600))
+	return path
+}
+
+func c6Older(t *testing.T, dir string, n int) []string {
+	t.Helper()
+	var names []string
+	for i := range n {
+		name := fmt.Sprintf("arclet-200001%02dT000000Z", i+1)
+		path := c6Seed(t, dir, name)
+		// The oldest name has the newest mtime, ahead of even the new pair.
+		mtime := time.Now().Add(time.Duration(n-i) * time.Hour)
+		for _, p := range []string{path, filepath.Join(path, name+".dump"), filepath.Join(path, name+".json")} {
+			stepMust(t, os.Chtimes(p, mtime, mtime))
+		}
+		names = append(names, name)
+	}
+	return names
+}
+
+// Independent, test-only disk reader; never call the retention verifier to
+// decide whether its own publication or survivor identities are correct.
+func c6Pair(t *testing.T, root, name string) bool {
+	t.Helper()
+	stamp, ok := strings.CutPrefix(name, "arclet-")
+	parsed, err := time.Parse(c6Stamp, stamp)
+	if !ok || err != nil || parsed.Format(c6Stamp) != stamp {
+		return false
+	}
+	path := filepath.Join(root, name)
+	info, err := os.Lstat(path)
+	stepMust(t, err)
+	if !info.IsDir() {
+		return false
+	}
+	children, err := os.ReadDir(path)
+	stepMust(t, err)
+	if len(children) != 2 || children[0].Name() != name+".dump" || children[1].Name() != name+".json" {
+		return false
+	}
+	for _, entry := range children {
+		info, err := entry.Info()
+		stepMust(t, err)
+		if !info.Mode().IsRegular() {
+			return false
+		}
+	}
+	dump := c6Read(t, filepath.Join(path, children[0].Name()))
+	raw := c6Read(t, filepath.Join(path, children[1].Name()))
+	var m struct {
+		File    string `json:"file"`
+		Created string `json:"created"`
+		Bytes   int64  `json:"bytes"`
+		SHA256  string `json:"sha256"`
+	}
+	return len(raw) <= 64<<10 && json.Unmarshal([]byte(raw), &m) == nil && len(dump) > 0 &&
+		m.File == name+".dump" && m.Created == stamp && m.Bytes == int64(len(dump)) &&
+		m.SHA256 == fmt.Sprintf("%x", sha256.Sum256([]byte(dump)))
+}
+
+func c6Names(t *testing.T, root string, eligibleOnly bool) []string {
+	t.Helper()
+	entries, err := os.ReadDir(root)
+	stepMust(t, err)
+	var names []string
+	for _, entry := range entries {
+		if !eligibleOnly || c6Pair(t, root, entry.Name()) {
+			names = append(names, entry.Name())
+		}
+	}
+	return names
+}
+
+func c6EqualNames(t *testing.T, got, want []string) {
+	t.Helper()
+	slices.Sort(want)
+	if !slices.Equal(got, want) {
+		t.Fatalf("on-disk names = %v, want %v", got, want)
+	}
+}
+
+func c6ManifestReceipt(stdout string) string {
+	for _, line := range strings.Split(stdout, "\n") {
+		if path, ok := strings.CutPrefix(line, "manifest: "); ok {
+			return path
+		}
+	}
+	return ""
+}
+
+func (f c6Fixture) published(t *testing.T, stdout string) string {
+	t.Helper()
+	manifest := c6ManifestReceipt(stdout)
+	path := filepath.Dir(manifest)
+	name := filepath.Base(path)
+	dump := filepath.Join(path, name+".dump")
+	if filepath.Dir(path) != f.out || manifest != filepath.Join(path, name+".json") ||
+		strings.Count(stdout, "\nmanifest: ") != 1 || !strings.Contains(stdout, "backup: "+dump+" (") ||
+		!strings.Contains(stdout, fmt.Sprintf("sha256: %x\n", sha256.Sum256([]byte(c6Payload)))) ||
+		!c6Pair(t, f.out, name) || c6Read(t, dump) != c6Payload {
+		t.Fatalf("new backup was not published with a verified receipt and pair: stdout=%q", stdout)
+	}
+	for p, mode := range map[string]fs.FileMode{f.out: fs.ModeDir | 0o700, path: fs.ModeDir | 0o700, dump: 0o600, manifest: 0o600} {
+		info, err := os.Lstat(p)
+		if err != nil || info.Mode() != mode {
+			t.Fatalf("published path %s: want mode %v, lstat: %v", p, mode, err)
+		}
+	}
+	return name
+}
+
+type c6Entry struct {
+	mode fs.FileMode
+	data string
+}
+
+func c6Tree(t *testing.T, path string) map[string]c6Entry {
+	t.Helper()
+	tree := map[string]c6Entry{}
+	stepMust(t, filepath.WalkDir(path, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(path, p)
+		if err != nil {
+			return err
+		}
+		e := c6Entry{mode: info.Mode()}
+		switch {
+		case e.mode.IsRegular():
+			e.data = fmt.Sprintf("%x", sha256.Sum256([]byte(c6Read(t, p))))
+		case e.mode.Type() == os.ModeSymlink:
+			e.data, err = os.Readlink(p)
+		}
+		tree[rel] = e
+		return err
+	}))
+	return tree
+}
+
+func c6Unchanged(t *testing.T, path string, before map[string]c6Entry) {
+	t.Helper()
+	if after := c6Tree(t, path); !reflect.DeepEqual(after, before) {
+		t.Fatalf("%s changed: before=%v after=%v", path, before, after)
+	}
+}
+
+func c6Preserve(t *testing.T, root string, names []string) func() {
+	t.Helper()
+	before := map[string]map[string]c6Entry{}
+	for _, name := range names {
+		path := filepath.Join(root, name)
+		before[path] = c6Tree(t, path)
+	}
+	return func() {
+		for path, tree := range before {
+			c6Unchanged(t, path, tree)
+		}
+	}
+}
+
+// Observe and fault the shipping run dispatcher via its existing receipt
+// writer. No new symbols are needed on the RED baseline.
+type c6Writer struct {
+	bytes.Buffer
+	after func(string)
+}
+
+func (w *c6Writer) Write(b []byte) (int, error) {
+	n, err := w.Buffer.Write(b)
+	w.after(w.String())
+	return n, err
+}
+
+func (w *c6Writer) WriteString(s string) (int, error) {
+	n, err := w.Buffer.WriteString(s)
+	w.after(w.String())
+	return n, err
+}
+
+func TestBackupKeep(t *testing.T) {
+	mode := flag.Arg(0)
+	if mode != "red" && mode != "green" {
+		t.Fatalf("fixture requires red|green argv, got %q", mode)
+	}
+	t.Run("order1-retain-newest-two", func(t *testing.T) {
+		f := c6Setup(t)
+		old := c6Older(t, f.out, 3)
+		if got := c6Names(t, f.out, true); !slices.Equal(got, old) {
+			t.Fatalf("fixture seeded eligible backups %v, want %v", got, old)
+		}
+		checkNewest := c6Preserve(t, f.out, old[2:])
+		var flags []string
+		if mode == "green" {
+			flags = []string{"--keep", "2"}
+		}
+		// RED intentionally uses the baseline's accepted --out path: an
+		// unknown flag would fail before it could publish the fourth pair.
+		r := f.call(t, flags...)
+		r.want(t, 0, "")
+		if c6Read(t, f.trace) != "dump\nlist\n" {
+			t.Fatal("fixture did not dump and verify exactly one new archive")
+		}
+		name := f.published(t, r.stdout)
+		t.Log("control: new backup published and verified from disk")
+		got := c6Names(t, f.out, true)
+		if len(got) != 2 {
+			t.Fatalf("retained backups after --keep 2 with 4 eligible = %d, want 2", len(got))
+		}
+		c6EqualNames(t, got, []string{old[2], name})
+		c6EqualNames(t, c6Names(t, f.out, false), []string{old[2], name})
+		checkNewest()
+		first, second := strings.Index(r.stdout, old[0]), strings.Index(r.stdout, old[1])
+		if first < 0 || second <= first {
+			t.Fatalf("successful victims not itemized oldest-first: %q", r.stdout)
+		}
+	})
+	for _, arm := range []struct {
+		name string
+		run  func(*testing.T)
+	}{
+		{"order2-optional-and-validated", c6Optional},
+		{"order3-exclusions", c6Exclusions},
+		{"order4-no-symlinks", c6Symlinks},
+		{"order5-publish-before-prune", c6Publication},
+		{"order6-future-dated", c6Future},
+		{"order7-prune-errors", c6PruneErrors},
+		{"order8-directory-flock", c6Flock},
+		{"order9-scheduler-argv", c6Scheduler},
+	} {
+		t.Run(arm.name, func(t *testing.T) {
+			if mode == "red" {
+				t.Skip("GREEN-only acceptance order")
+			}
+			arm.run(t)
+		})
+	}
+}
+
+func c6Optional(t *testing.T) {
+	for _, keep := range []string{"", "7"} {
+		f := c6Setup(t)
+		old := c6Older(t, f.out, 3)
+		unchanged := c6Preserve(t, f.out, old)
+		var flags []string
+		var blocked string
+		if keep == "" {
+			// A serverless backup without --keep must not read old pairs.
+			blocked = filepath.Join(f.out, old[0], old[0]+".dump")
+			stepMust(t, os.Chmod(blocked, 0o000))
+			defer func() { stepMust(t, os.Chmod(blocked, 0o600)) }()
+		} else {
+			flags = []string{"--keep", keep}
+		}
+		r := f.call(t, flags...)
+		r.want(t, 0, "")
+		name := f.published(t, r.stdout)
+		c6EqualNames(t, c6Names(t, f.out, false), append(old, name))
+		if blocked != "" {
+			stepMust(t, os.Chmod(blocked, 0o600))
+		}
+		unchanged()
+	}
+	for _, value := range []string{"0", "-1", "1.5", "nope"} {
+		t.Run(value, func(t *testing.T) {
+			f := c6Setup(t)
+			r := f.call(t, "--keep", value)
+			r.want(t, 1, "keep")
+			if r.stdout != "" {
+				t.Fatal("invalid --keep emitted a backup receipt")
+			}
+			c6Absent(t, f.out)
+			c6Absent(t, f.trace)
+			t.Setenv("ARCLET_DSN", "invalid-fixture-dsn")
+			r = f.call(t, "--keep", value)
+			r.want(t, 1, "keep")
+			if strings.Contains(r.stderr, "ARCLET_DSN") {
+				t.Fatal("DSN validation preceded --keep validation")
+			}
+		})
+	}
+	f := c6Setup(t)
+	f.call(t, "--help").want(t, 1, "usage: arclet backup --out dir [--keep n]")
+	c6Absent(t, f.out)
+	c6Absent(t, f.trace)
+}
+
+func c6Exclusions(t *testing.T) {
+	f := c6Setup(t)
+	old := c6Older(t, f.out, 3)
+	write := func(path, data string) { stepMust(t, os.WriteFile(path, []byte(data), 0o600)) }
+	for _, hidden := range []string{".arclet-backup-interrupted", ".arclet-prune-interrupted", "foreign-dir"} {
+		path := c6Seed(t, f.out, "arclet-20100101T000000Z")
+		stepMust(t, os.Rename(path, filepath.Join(f.out, hidden)))
+	}
+	legacy := "arclet-20100102T000000Z"
+	write(filepath.Join(f.out, legacy+".dump"), c6Payload)
+	write(filepath.Join(f.out, legacy+".json"), c6Manifest(legacy, c6Payload))
+	write(filepath.Join(f.out, "notes.txt"), "foreign file")
+	c6Seed(t, f.out, "arclet-20100230T000000Z")
+	c6Seed(t, f.out, "arclet-20100301T000000Z.extra")
+	extra := c6Seed(t, f.out, "arclet-20100103T000000Z")
+	write(filepath.Join(extra, "notes.txt"), "unexpected third file")
+	nested := c6Seed(t, f.out, "arclet-20100104T000000Z")
+	stepMust(t, os.Mkdir(filepath.Join(nested, "nested"), 0o700))
+	write(filepath.Join(nested, "nested", "note"), "unexpected nested entry")
+	digest := fmt.Sprintf("%x", sha256.Sum256([]byte(c6Payload)))
+	for i, edit := range []func(string, string) string{
+		func(_, _ string) string { return `{` },
+		func(_, _ string) string { return `null` },
+		func(_, m string) string { return strings.Replace(m, ".dump", ".other", 1) },
+		func(name, m string) string {
+			return strings.Replace(m, `"created":"`+strings.TrimPrefix(name, "arclet-"), `"created":"20110101T000000Z`, 1)
+		},
+		func(_, m string) string { return strings.Replace(m, `"bytes":17`, `"bytes":0`, 1) },
+		func(_, m string) string { return strings.Replace(m, `"bytes":17`, `"bytes":17.0`, 1) },
+		func(_, m string) string { return strings.Replace(m, `"bytes":17`, `"bytes":18`, 1) },
+		func(_, m string) string { return strings.Replace(m, digest, strings.Repeat("0", 64), 1) },
+		func(_, m string) string { return strings.Replace(m, digest, strings.ToUpper(digest), 1) },
+		func(_, m string) string { return m + strings.Repeat(" ", 64<<10) },
+	} {
+		name := fmt.Sprintf("arclet-201001%02dT000000Z", 10+i)
+		path := c6Seed(t, f.out, name)
+		write(filepath.Join(path, name+".json"), edit(name, c6Manifest(name, c6Payload)))
+		if c6Pair(t, f.out, name) {
+			t.Fatalf("invalid manifest control %d is still eligible", i)
+		}
+	}
+	if got := c6Names(t, f.out, true); !slices.Equal(got, old) {
+		t.Fatalf("fixture eligible names before pruning = %v, want %v", got, old)
+	}
+	want := slices.DeleteFunc(c6Names(t, f.out, false), func(name string) bool { return slices.Contains(old[:2], name) })
+	unchanged := c6Preserve(t, f.out, want)
+	r := f.call(t, "--keep", "2")
+	r.want(t, 0, "")
+	name := f.published(t, r.stdout)
+	c6EqualNames(t, c6Names(t, f.out, false), append(want, name))
+	unchanged()
+}
+
+func c6Symlinks(t *testing.T) {
+	t.Run("output", func(t *testing.T) {
+		f := c6Setup(t)
+		target := t.TempDir()
+		c6Older(t, target, 3)
+		before := c6Tree(t, target)
+		stepMust(t, os.Symlink(target, f.out))
+		r := f.call(t, "--keep", "2")
+		r.want(t, 1, "directory")
+		if r.stdout != "" {
+			t.Fatal("symlink output received a backup receipt")
+		}
+		c6Absent(t, f.trace)
+		got, err := os.Readlink(f.out)
+		stepMust(t, err)
+		if got != target {
+			t.Fatal("output symlink changed")
+		}
+		c6Unchanged(t, target, before)
+	})
+	t.Run("candidate-and-members", func(t *testing.T) {
+		f := c6Setup(t)
+		old := c6Older(t, f.out, 3)
+		outside := t.TempDir()
+		name := "arclet-20100201T000000Z"
+		stepMust(t, os.Symlink(c6Seed(t, outside, name), filepath.Join(f.out, name)))
+		for i, suffix := range []string{".dump", ".json"} {
+			name := fmt.Sprintf("arclet-2010020%dT000000Z", 2+i)
+			member := filepath.Join(c6Seed(t, f.out, name), name+suffix)
+			target := filepath.Join(c6Seed(t, outside, name), name+suffix)
+			stepMust(t, os.Remove(member))
+			stepMust(t, os.Symlink(target, member))
+		}
+		want := slices.DeleteFunc(c6Names(t, f.out, false), func(name string) bool { return slices.Contains(old[:2], name) })
+		unchanged := c6Preserve(t, f.out, want)
+		outsideBefore := c6Tree(t, outside)
+		r := f.call(t, "--keep", "2")
+		r.want(t, 0, "")
+		name = f.published(t, r.stdout)
+		c6EqualNames(t, c6Names(t, f.out, false), append(want, name))
+		unchanged()
+		c6Unchanged(t, outside, outsideBefore)
+	})
+}
+
+func c6Publication(t *testing.T) {
+	t.Run("dump-failure", func(t *testing.T) {
+		f := c6Setup(t)
+		old := c6Older(t, f.out, 3)
+		unchanged := c6Preserve(t, f.out, old)
+		t.Setenv("C6_HOLD", "dump-fail")
+		r := f.call(t, "--keep", "1")
+		r.want(t, 1, "pg_dump failed")
+		if r.stdout != "" || c6Read(t, f.trace) != "dump\n" {
+			t.Fatal("failed dump reached listing or emitted a receipt")
+		}
+		c6EqualNames(t, c6Names(t, f.out, false), old)
+		unchanged()
+	})
+	for _, mode := range []string{"invalid", "collision"} {
+		t.Run(mode, func(t *testing.T) {
+			f := c6Setup(t)
+			old := c6Older(t, f.out, 3)
+			unchanged := c6Preserve(t, f.out, old)
+			t.Setenv("C6_HOLD", mode)
+			wait := f.start(t, f.args("--keep", "1")...)
+			f.barrier(t, "dump\nlist\n")
+			unchanged()
+			c6EqualNames(t, c6Names(t, f.out, true), old)
+			stage := c6Read(t, f.trace+".path")
+			name := strings.TrimSuffix(filepath.Base(stage), ".dump")
+			stepMust(t, os.WriteFile(f.release, nil, 0o600))
+			r := wait()
+			diagnostic := "pg_restore --list failed"
+			if mode == "collision" {
+				diagnostic = "already exists"
+				old = append(old, name)
+				c6EqualNames(t, c6Names(t, filepath.Join(f.out, name), false), nil)
+			}
+			r.want(t, 1, diagnostic)
+			if r.stdout != "" || strings.Contains(r.stderr, c6Failed) {
+				t.Fatal("prepublication failure claimed a new backup")
+			}
+			c6EqualNames(t, c6Names(t, f.out, false), old)
+			unchanged()
+		})
+	}
+	t.Run("published-pair-rechecked", func(t *testing.T) {
+		f := c6Setup(t)
+		old := c6Older(t, f.out, 3)
+		unchanged := c6Preserve(t, f.out, old)
+		var name string
+		w := &c6Writer{after: func(stdout string) {
+			if name == "" && c6ManifestReceipt(stdout) != "" {
+				name = f.published(t, stdout)
+				unchanged()
+				stepMust(t, os.WriteFile(filepath.Join(f.out, name, name+".dump"), []byte("corrupted archive"), 0o600))
+			}
+		}}
+		err := run(t.Context(), f.args("--keep", "1"), nil, w)
+		if name == "" || err == nil || !strings.Contains(err.Error(), c6Failed) || !strings.Contains(err.Error(), name) {
+			t.Fatalf("postpublication verification did not stop retention: new=%q err=%v", name, err)
+		}
+		c6EqualNames(t, c6Names(t, f.out, false), append(old, name))
+		unchanged()
+		if c6Pair(t, f.out, name) {
+			t.Fatal("fixture did not leave the published but corrupt pair on disk")
+		}
+	})
+}
+
+func c6Future(t *testing.T) {
+	f := c6Setup(t)
+	old := []string{"arclet-29990101T000000Z", "arclet-29990102T000000Z"}
+	for _, name := range old {
+		c6Seed(t, f.out, name)
+	}
+	unchanged := c6Preserve(t, f.out, old)
+	r := f.call(t, "--keep", "2")
+	r.want(t, 1, c6Failed)
+	name := f.published(t, r.stdout)
+	c6EqualNames(t, c6Names(t, f.out, false), append(old, name))
+	unchanged()
+}
+
+func c6PruneErrors(t *testing.T) {
+	t.Run("scan-error-before-deletion", func(t *testing.T) {
+		f := c6Setup(t)
+		old := c6Older(t, f.out, 3)
+		blocked := filepath.Join(f.out, old[2], old[2]+".dump")
+		unchanged := c6Preserve(t, f.out, old)
+		stepMust(t, os.Chmod(blocked, 0o000))
+		defer func() { stepMust(t, os.Chmod(blocked, 0o600)) }()
+		if _, err := os.ReadFile(blocked); !errors.Is(err, fs.ErrPermission) {
+			t.Fatalf("fixture dump must be unreadable to the gate user: %v", err)
+		}
+		r := f.call(t, "--keep", "1")
+		r.want(t, 1, c6Failed)
+		if !strings.Contains(r.stderr, old[2]) {
+			t.Fatalf("scan error did not identify the unreadable pair: %q", r.stderr)
+		}
+		name := f.published(t, r.stdout)
+		c6EqualNames(t, c6Names(t, f.out, false), append(old, name))
+		stepMust(t, os.Chmod(blocked, 0o600))
+		unchanged()
+	})
+	t.Run("permission-partial-prune", func(t *testing.T) {
+		if os.Geteuid() == 0 {
+			t.Fatal("permission-failure fixture requires a non-root gate user")
+		}
+		f := c6Setup(t)
+		old := c6Older(t, f.out, 3)
+		blocked := filepath.Join(f.out, old[1])
+		stepMust(t, os.Chmod(blocked, 0o500))
+		// Restore owner-write for TempDir cleanup, wherever the victim ended up.
+		t.Cleanup(func() {
+			_ = os.Chmod(blocked, 0o700)
+			paths, _ := filepath.Glob(filepath.Join(f.out, ".arclet-prune-*"))
+			for _, path := range paths {
+				_ = os.Chmod(path, 0o700)
+			}
+		})
+		blockedBefore := c6Tree(t, blocked)
+		untouched := c6Preserve(t, f.out, old[2:])
+		r := f.call(t, "--keep", "1")
+		r.want(t, 1, c6Failed)
+		name := f.published(t, r.stdout)
+		c6Absent(t, filepath.Join(f.out, old[0]))
+		untouched()
+		if !strings.Contains(r.stdout, old[0]) || strings.Contains(r.stdout, old[2]) {
+			t.Fatalf("partial prune did not itemize the completed victim separately: %q", r.stdout)
+		}
+		paths, err := filepath.Glob(filepath.Join(f.out, ".arclet-prune-*"))
+		stepMust(t, err)
+		failedPath := blocked
+		if len(paths) == 1 {
+			c6Absent(t, blocked)
+			failedPath = paths[0]
+		} else if len(paths) != 0 {
+			t.Fatalf("expected at most one failed prune remnant, got %v", paths)
+		}
+		c6Unchanged(t, failedPath, blockedBefore)
+		if !strings.Contains(r.stderr, old[1]) && !strings.Contains(r.stderr, filepath.Base(failedPath)) {
+			t.Fatalf("retention error did not report the failed victim path: %q", r.stderr)
+		}
+		c6EqualNames(t, c6Names(t, f.out, false), []string{filepath.Base(failedPath), old[2], name})
+		var want []string
+		if len(paths) == 1 {
+			want = append(want, filepath.Base(failedPath))
+		} else {
+			stepMust(t, os.Chmod(blocked, 0o700))
+		}
+		c6NextSecond(t, name)
+		r = f.call(t, "--keep", "1")
+		r.want(t, 0, "")
+		newName := f.published(t, r.stdout)
+		c6EqualNames(t, c6Names(t, f.out, false), append(want, newName))
+		if len(paths) == 1 {
+			c6Unchanged(t, failedPath, blockedBefore)
+		}
+	})
+	t.Run("unexpected-entry-after-scan", func(t *testing.T) {
+		f := c6Setup(t)
+		old := c6Older(t, f.out, 3)
+		victim := filepath.Join(f.out, old[1])
+		untouched := c6Preserve(t, f.out, old[2:])
+		var afterInjection map[string]c6Entry
+		// The first completed victim's stdout itemization is a synchronous
+		// barrier: the scan is done, but the second victim is still visible.
+		// Inject an extra child before the second rename, without a timing race.
+		w := &c6Writer{after: func(stdout string) {
+			if afterInjection != nil || !strings.Contains(stdout, old[0]) {
+				return
+			}
+			c6Absent(t, filepath.Join(f.out, old[0]))
+			extra := filepath.Join(victim, "unexpected")
+			stepMust(t, os.Mkdir(extra, 0o700))
+			stepMust(t, os.WriteFile(filepath.Join(extra, "note"), []byte("must not be removed"), 0o600))
+			afterInjection = c6Tree(t, victim)
+		}}
+		err := run(t.Context(), f.args("--keep", "1"), nil, w)
+		if afterInjection == nil || err == nil || !strings.Contains(err.Error(), c6Failed) {
+			t.Fatalf("post-rename recheck did not stop on an injected child: injected=%t err=%v", afterInjection != nil, err)
+		}
+		name := f.published(t, w.String())
+		c6Absent(t, victim)
+		untouched()
+		paths, err := filepath.Glob(filepath.Join(f.out, ".arclet-prune-*"))
+		stepMust(t, err)
+		if len(paths) != 1 {
+			t.Fatalf("post-rename refusal should leave one hidden victim, got %v", paths)
+		}
+		c6Unchanged(t, paths[0], afterInjection)
+		c6EqualNames(t, c6Names(t, f.out, false), []string{filepath.Base(paths[0]), old[2], name})
+	})
+}
+
+func c6NextSecond(t *testing.T, name string) {
+	t.Helper()
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if "arclet-"+time.Now().UTC().Format(c6Stamp) > name {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatalf("clock did not advance past %s for the next publication", name)
+}
+
+func c6Flock(t *testing.T) {
+	f := c6Setup(t)
+	old := c6Older(t, f.out, 3)
+	t.Setenv("C6_HOLD", "dump")
+	wait := f.start(t, f.args("--keep", "2")...)
+	f.barrier(t, "dump\n")
+	// An independent descriptor must contend on DIR itself, not a lockfile.
+	probe, err := os.Open(f.out)
+	stepMust(t, err)
+	lockErr := syscall.Flock(int(probe.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+	stepMust(t, probe.Close())
+	if !errors.Is(lockErr, syscall.EWOULDBLOCK) && !errors.Is(lockErr, syscall.EAGAIN) {
+		t.Fatalf("held backup did not own a directory flock: %v", lockErr)
+	}
+	before := c6Tree(t, f.out)
+	// An old mtime makes even a transient staging create/remove detectable.
+	oldTime := time.Unix(1_000_000, 0)
+	stepMust(t, os.Chtimes(f.out, oldTime, oldTime))
+	info, err := os.Stat(f.out)
+	stepMust(t, err)
+	t.Setenv("C6_HOLD", "")
+	r := f.call(t)
+	r.want(t, 1, "busy")
+	if r.stdout != "" || c6Read(t, f.trace) != "dump\n" {
+		t.Fatal("lock loser reached dump/list or emitted a backup receipt")
+	}
+	c6Unchanged(t, f.out, before)
+	after, err := os.Stat(f.out)
+	stepMust(t, err)
+	if !after.ModTime().Equal(info.ModTime()) {
+		t.Fatal("lock loser mutated output directory entries while the winner was held")
+	}
+	stepMust(t, os.WriteFile(f.release, nil, 0o600))
+	r = wait()
+	r.want(t, 0, "")
+	name := f.published(t, r.stdout)
+	if c6Read(t, f.trace) != "dump\nlist\n" {
+		t.Fatal("expected exactly one dump and list from the winner")
+	}
+	c6EqualNames(t, c6Names(t, f.out, false), []string{old[2], name})
+	c6NextSecond(t, name)
+	r = f.call(t)
+	r.want(t, 0, "")
+	newName := f.published(t, r.stdout)
+	c6EqualNames(t, c6Names(t, f.out, false), []string{old[2], name, newName})
+}
+
+func c6Scheduler(t *testing.T) {
+	var examples map[string][]string
+	stepMust(t, json.Unmarshal([]byte(os.Getenv("C6_EXAMPLE_ARGV")), &examples))
+	for _, platform := range []string{"systemd", "launchd"} {
+		t.Run(platform, func(t *testing.T) {
+			f := c6Setup(t)
+			old := c6Older(t, f.out, 7)
+			args := examples[platform]
+			if len(args) != 6 || args[1] != "backup" || args[2] != "--out" || args[4] != "--keep" || args[5] != "7" {
+				t.Fatal("runner did not supply the validated scheduler argv")
+			}
+			// Substitute only the executable (the test binary re-execs main)
+			// and output directory, without changing argument order or tokens.
+			args[3] = f.out
+			r := f.start(t, args[1:]...)()
+			r.want(t, 0, "")
+			name := f.published(t, r.stdout)
+			c6EqualNames(t, c6Names(t, f.out, false), append(old[1:], name))
+		})
+	}
+}

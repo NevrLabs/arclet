@@ -1,0 +1,1703 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/binary"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"os/exec"
+	"os/signal"
+	"path/filepath"
+	"reflect"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/NevrLabs/arclet/internal/engine"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+const (
+	memAnswer  = "D3 fixture done."
+	memControl = "D3 committed read control\n"
+	memFact    = "D3 blue notebook"
+	memSkill   = "---\nname: fixture\n---\nD3 selected skill.\n"
+	memOffer   = "session/request_permission"
+)
+
+func memEqual[T comparable](t *testing.T, label string, got, want T) {
+	t.Helper()
+	if got != want {
+		t.Fatalf("%s = %v, want %v", label, got, want)
+	}
+}
+
+func memJSON(t *testing.T, v any) []byte {
+	t.Helper()
+	b, err := json.Marshal(v)
+	stepMust(t, err)
+	return b
+}
+
+func memDecode[T any](t *testing.T, raw []byte) T {
+	t.Helper()
+	var v T
+	stepMust(t, json.Unmarshal(raw, &v))
+	return v
+}
+
+func memRecv[T any](t *testing.T, ctx context.Context, c <-chan T, label string) T {
+	t.Helper()
+	select {
+	case v := <-c:
+		return v
+	case <-ctx.Done():
+		t.Fatalf("fixture did not observe %s: %v", label, ctx.Err())
+		var zero T
+		return zero
+	}
+}
+
+// Poll an explicit readiness/lock/commit predicate, never use elapsed time as
+// evidence that a write or provider call did not happen.
+func memUntil(t *testing.T, ctx context.Context, label string, ready func() bool) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
+	defer cancel()
+	tick := time.NewTicker(20 * time.Millisecond)
+	defer tick.Stop()
+	for !ready() {
+		select {
+		case <-ctx.Done():
+			t.Fatalf("fixture did not observe %s: %v", label, ctx.Err())
+		case <-tick.C:
+		}
+	}
+}
+
+type memMessage struct {
+	Role       string          `json:"role"`
+	Content    json.RawMessage `json:"content"`
+	ToolCalls  json.RawMessage `json:"tool_calls,omitempty"`
+	ToolCallID string          `json:"tool_call_id,omitempty"`
+}
+
+type memRequest struct {
+	Messages []memMessage      `json:"messages"`
+	Tools    []json.RawMessage `json:"tools,omitempty"`
+	respond  chan []byte
+	closed   chan struct{}
+}
+
+func (m memRequest) offered(t *testing.T, name string) bool {
+	t.Helper()
+	for _, raw := range m.Tools {
+		decl := memDecode[struct {
+			Function struct{ Name string }
+		}](t, raw)
+		if decl.Function.Name == name {
+			return true
+		}
+	}
+	return false
+}
+
+func (m memRequest) reply(t *testing.T, id string) string {
+	t.Helper()
+	for i := len(m.Messages) - 1; i >= 0; i-- {
+		msg := m.Messages[i]
+		if msg.Role == "tool" && msg.ToolCallID == id {
+			return memDecode[string](t, msg.Content)
+		}
+	}
+	t.Fatalf("missing provider tool reply for %s", id)
+	return ""
+}
+
+func (m memRequest) call(t *testing.T, id, name, args string) {
+	t.Helper()
+	// JSON, not Go %q: the argument string may itself contain escape sequences.
+	fn := map[string]any{"name": name, "arguments": args}
+	call := map[string]any{"index": 0, "id": id, "type": "function", "function": fn}
+	delta := map[string]any{"tool_calls": []any{call}}
+	m.respond <- memJSON(t, map[string]any{"choices": []any{map[string]any{"index": 0, "delta": delta}}})
+}
+
+func (m memRequest) finish() { m.respond <- nil }
+
+func (m memRequest) systems(t *testing.T) []string {
+	t.Helper()
+	var out []string
+	for _, msg := range m.Messages {
+		if msg.Role == "system" {
+			out = append(out, memDecode[string](t, msg.Content))
+		}
+	}
+	return out
+}
+
+type memFixture struct {
+	*testing.T
+	ctx                     context.Context
+	db, writer              *pgx.Conn
+	pool                    *pgxpool.Pool
+	dsn, home, ws, endpoint string
+	calls                   atomic.Int64
+	wire                    chan memRequest
+}
+
+func memNew(t *testing.T, schema bool) *memFixture {
+	t.Helper()
+	if os.Getenv("ARCLET_TEST_DSN") == "" {
+		t.Fatal("setup: ARCLET_TEST_DSN is required")
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 85*time.Second)
+	t.Cleanup(cancel)
+	dsn := doctorTestDB(t, schema)
+	db, err := pgx.Connect(ctx, dsn)
+	stepMust(t, err)
+	t.Cleanup(func() { _ = db.Close(context.Background()) })
+	_, err = db.Exec(ctx, "SET default_transaction_read_only = on")
+	stepMust(t, err)
+	writer, err := pgx.Connect(ctx, dsn)
+	stepMust(t, err)
+	t.Cleanup(func() { _ = writer.Close(context.Background()) })
+	pool, err := engine.Connect(ctx, dsn, engine.DefaultLimits)
+	stepMust(t, err)
+	t.Cleanup(pool.Close)
+	// Keep Darwin's Unix socket path short, using the physical /tmp path.
+	base, err := os.MkdirTemp("/tmp", "ard3-")
+	stepMust(t, err)
+	t.Cleanup(func() { _ = os.RemoveAll(base) })
+	root, err := filepath.EvalSymlinks(base)
+	stepMust(t, err)
+	f := &memFixture{T: t, ctx: ctx, db: db, writer: writer, pool: pool, dsn: dsn,
+		home: filepath.Join(root, "h"), ws: filepath.Join(root, "w"), wire: make(chan memRequest, 4)}
+	stepMust(t, os.MkdirAll(filepath.Join(f.home, "skills", "fixture"), 0700))
+	stepMust(t, os.WriteFile(filepath.Join(f.home, "skills", "fixture", "SKILL.md"), []byte(memSkill), 0600))
+	stepMust(t, os.Mkdir(f.ws, 0700))
+	stepMust(t, os.WriteFile(filepath.Join(f.ws, "note.txt"), []byte(memControl), 0600))
+	provider := httptest.NewServer(http.HandlerFunc(f.provider))
+	t.Cleanup(provider.Close)
+	f.endpoint = provider.URL
+	return f
+}
+
+func (f *memFixture) provider(w http.ResponseWriter, r *http.Request) {
+	f.calls.Add(1)
+	m := memRequest{respond: make(chan []byte, 1), closed: make(chan struct{})}
+	defer close(m.closed)
+	dec := json.NewDecoder(r.Body)
+	if dec.Decode(&m) != nil || dec.Decode(new(any)) != io.EOF {
+		w.WriteHeader(http.StatusBadRequest)
+		return
+	}
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.(http.Flusher).Flush()
+	select {
+	case f.wire <- m:
+	case <-r.Context().Done():
+		return
+	case <-f.ctx.Done():
+		return
+	}
+	select {
+	case frame := <-m.respond:
+		if frame == nil {
+			fmt.Fprintf(w, "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":%q}}]}\n\n", memAnswer)
+			fmt.Fprint(w, "data: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n")
+		} else {
+			fmt.Fprintf(w, "data: %s\n\n", frame)
+			fmt.Fprint(w, "data: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"tool_calls\"}]}\n\n")
+		}
+		fmt.Fprint(w, "data: [DONE]\n\n")
+	case <-r.Context().Done():
+	case <-f.ctx.Done():
+	}
+}
+
+func (f *memFixture) model() memRequest {
+	f.Helper()
+	ctx, cancel := context.WithTimeout(f.ctx, 7*time.Second)
+	defer cancel()
+	return memRecv(f.T, ctx, f.wire, "provider request")
+}
+
+func (f *memFixture) env(home, dsn, flag, tokens string) []string {
+	return []string{"ARCLET_D3_CHILD=1", "ARCLET_HOME=" + home, "ARCLET_DSN=" + dsn,
+		"ARCLET_ENDPOINT=" + f.endpoint, "ARCLET_MODEL=d3-fixture", "ARCLET_WORKSPACE=" + f.ws,
+		"ARCLET_MEMORY_WRITE=" + flag, "ARCLET_SKILL=fixture", "ARCLET_CONTEXT_TOKENS=" + tokens,
+		"ARCLET_MODEL_INPUT_PROFILE=" + string(memJSON(f.T, engine.InputProfile{
+			Version: 1, Endpoint: f.endpoint, Model: "d3-fixture", Wire: engine.ChatPartsWire, TextFile: true,
+		})), "PGPASSFILE=/dev/null"}
+}
+
+type memProcess struct {
+	cmd    *exec.Cmd
+	done   chan struct{}
+	err    error
+	stderr bytes.Buffer
+}
+
+func (f *memFixture) launch(env []string) *memProcess {
+	f.Helper()
+	p := &memProcess{cmd: exec.Command(os.Args[0], "-test.run=^TestStandingMemory$"), done: make(chan struct{})}
+	p.cmd.Env, p.cmd.Stdout, p.cmd.Stderr = env, &p.stderr, &p.stderr
+	stepMust(f.T, p.cmd.Start())
+	go func() {
+		p.err = p.cmd.Wait()
+		close(p.done)
+	}()
+	f.Cleanup(func() {
+		select {
+		case <-p.done:
+		default:
+			_ = p.cmd.Process.Kill()
+			<-p.done
+		}
+	})
+	return p
+}
+
+func (f *memFixture) start(flag, tokens string) (*http.Client, *memProcess) {
+	f.Helper()
+	f.Setenv("ARCLET_HOME", f.home)
+	f.Setenv("ARCLET_ACP_WRITE_REVIEW", "1")
+	p := f.launch(f.env(f.home, f.dsn, flag, tokens))
+	c, err := gatewayClient()
+	stepMust(f.T, err)
+	f.Cleanup(c.CloseIdleConnections)
+	memUntil(f.T, f.ctx, "real Unix gateway", func() bool {
+		select {
+		case <-p.done:
+			f.Fatalf("serve exited before readiness: %v: %s", p.err, p.stderr.String())
+		default:
+		}
+		var sessions []string
+		return exchange(f.ctx, c, "GET", "http://arclet/sessions", nil, &sessions) == nil
+	})
+	return c, p
+}
+
+func (f *memFixture) stop(p *memProcess, sig syscall.Signal) {
+	f.Helper()
+	stepMust(f.T, p.cmd.Process.Signal(sig))
+	memRecv(f.T, f.ctx, p.done, "owned gateway exit")
+	if sig == syscall.SIGKILL {
+		var exit *exec.ExitError
+		if !errors.As(p.err, &exit) || exit.Sys().(syscall.WaitStatus).Signal() != sig {
+			f.Fatalf("expected gateway SIGKILL: %v", p.err)
+		}
+		return
+	}
+	stepMust(f.T, p.err)
+}
+
+func (f *memFixture) refusal(env []string, home, marker string) {
+	f.Helper()
+	p := f.launch(env)
+	ctx, cancel := context.WithTimeout(f.ctx, 6*time.Second)
+	defer cancel()
+	memRecv(f.T, ctx, p.done, "startup refusal")
+	if p.err == nil || !strings.Contains(p.stderr.String(), marker) {
+		f.Fatalf("missing startup refusal %q: %v: %s", marker, p.err, p.stderr.String())
+	}
+	if _, err := os.Lstat(filepath.Join(home, "gateway.sock")); !errors.Is(err, os.ErrNotExist) {
+		f.Fatal("refused serve published a socket")
+	}
+}
+
+func (f *memFixture) count(q string, args ...any) int {
+	f.Helper()
+	var n int
+	stepMust(f.T, f.db.QueryRow(f.ctx, q, args...).Scan(&n))
+	return n
+}
+
+func (f *memFixture) text(q string, args ...any) string {
+	f.Helper()
+	var s string
+	stepMust(f.T, f.db.QueryRow(f.ctx, q, args...).Scan(&s))
+	return s
+}
+
+func (f *memFixture) exec(q string, args ...any) int64 {
+	f.Helper()
+	tag, err := f.writer.Exec(f.ctx, q, args...)
+	stepMust(f.T, err)
+	return tag.RowsAffected()
+}
+
+func (f *memFixture) http(c http.RoundTripper, method, path string, body []byte) (int, string) {
+	f.Helper()
+	r, err := http.NewRequestWithContext(f.ctx, method, "http://arclet"+path, bytes.NewReader(body))
+	stepMust(f.T, err)
+	res, err := c.RoundTrip(r)
+	stepMust(f.T, err)
+	defer res.Body.Close()
+	b, err := io.ReadAll(res.Body)
+	stepMust(f.T, err)
+	return res.StatusCode, string(b)
+}
+
+func (f *memFixture) admission(session, request string) int64 {
+	f.Helper()
+	var id int64
+	stepMust(f.T, f.db.QueryRow(f.ctx, `SELECT s.task_id FROM arclet_core.submission s
+		JOIN arclet_core.task r ON r.id=s.task_id AND r.session_id=s.session_id
+		WHERE s.session_id=$1 AND ($2='' OR s.request_id=$2) AND r.kind='turn' AND r.parent_id IS NULL`, session, request).Scan(&id))
+	return id
+}
+
+func (f *memFixture) submit(c *http.Client, session, request, prompt string) int64 {
+	f.Helper()
+	var ack turn
+	stepMust(f.T, exchange(f.ctx, c, "POST", "http://arclet/session/"+session, &turn{Request: request, Prompt: prompt}, &ack))
+	memEqual(f.T, "admission ACK", ack.State, "accepted")
+	return f.admission(session, request)
+}
+
+func (f *memFixture) terminal(c *http.Client, session, request string) turn {
+	f.Helper()
+	ctx, cancel := context.WithTimeout(f.ctx, 8*time.Second)
+	defer cancel()
+	r, err := waitTurn(ctx, c, "http://arclet/session/"+session, request)
+	stepMust(f.T, err)
+	return r
+}
+
+func (f *memFixture) finish(c *http.Client, session, request string, root int64, m memRequest) {
+	f.Helper()
+	m.finish()
+	memEqual(f.T, "terminal response text", f.terminal(c, session, request).Text, memAnswer)
+	memEqual(f.T, "one committed canonical answer", f.count(`SELECT count(*) FROM arclet_core.entry
+		WHERE task_id=$1 AND kind='answer' AND body->>'text'=$2`, root, memAnswer), 1)
+}
+
+func (f *memFixture) intents(root int64) int {
+	f.Helper()
+	return f.count(`SELECT count(*) FROM arclet_core.intent i JOIN arclet_core.task c ON c.id=i.task_id
+		WHERE (c.id=$1 OR c.parent_id=$1) AND i.tool='memory'`, root)
+}
+
+func (f *memFixture) waits(root int64) int {
+	f.Helper()
+	return f.count(`SELECT count(*) FROM arclet_core.task c JOIN arclet_core.task r ON r.id=c.parent_id
+		WHERE r.id=$1 AND r.state='waiting' AND c.kind='tool' AND c.input->>'tool'='memory'
+		AND c.state='sleeping' AND c.wait_signal='approval/v1' AND jsonb_typeof(c.checkpoint->'approval')='object'`, root)
+}
+
+type memEntry struct {
+	ID   string `json:"id"`
+	Kind string `json:"kind"`
+	Text string `json:"text"`
+}
+
+type memState struct {
+	Rev     int64
+	Entries string
+}
+
+func (f *memFixture) state() memState {
+	f.Helper()
+	var m memState
+	stepMust(f.T, f.db.QueryRow(f.ctx, `SELECT revision,entries::text FROM arclet_core.standing_memory WHERE singleton`).Scan(&m.Rev, &m.Entries))
+	return m
+}
+
+func (f *memFixture) seed(entries []memEntry) {
+	f.Helper()
+	memEqual(f.T, "seed scoped row", f.exec(`UPDATE arclet_core.standing_memory SET revision=revision+1,entries=$1::jsonb WHERE singleton`, memJSON(f.T, entries)), int64(1))
+	memEqual(f.T, "seeded entry count", len(memDecode[[]memEntry](f.T, []byte(f.state().Entries))), len(entries))
+}
+
+func memArgs(t *testing.T, action, kind, match, text string) string {
+	t.Helper()
+	args := map[string]string{"action": action, "kind": kind}
+	if match != "" {
+		args["match"] = match
+	}
+	if text != "" {
+		args["text"] = text
+	}
+	return string(memJSON(t, args))
+}
+
+type memWait struct {
+	ID       int64
+	Phase    int
+	Bind     string
+	Deadline time.Time
+	Plan     string
+	Review   string
+}
+
+func (f *memFixture) pending(root int64) memWait {
+	f.Helper()
+	var w memWait
+	stepMust(f.T, f.db.QueryRow(f.ctx, `SELECT c.id,c.phase,c.wait_bind,c.wake_at,
+		(c.checkpoint->'approval_operation')::text,(c.checkpoint->'approval'->'review')::text
+		FROM arclet_core.task c JOIN arclet_core.task r ON r.id=c.parent_id
+		WHERE r.id=$1 AND r.state='waiting' AND c.state='sleeping' AND c.kind='tool'
+		AND c.input->>'tool'='memory' AND c.wait_signal='approval/v1' AND c.wait_result IS NULL
+		AND c.signal_value IS NULL AND clock_timestamp()<c.wake_at
+		AND (c.checkpoint->'approval'->>'task_id')::bigint=c.id
+		AND (c.checkpoint->'approval'->>'root_id')::bigint=r.id
+		AND (c.checkpoint->'approval'->>'wait_id')::int=c.phase
+		AND c.checkpoint->'approval'->>'bind'=c.wait_bind`, root).
+		Scan(&w.ID, &w.Phase, &w.Bind, &w.Deadline, &w.Plan, &w.Review))
+	memEqual(f.T, "bind width", len(w.Bind), 64)
+	memEqual(f.T, "signalled before decision", f.count(`SELECT count(*) FROM arclet_core.signal WHERE task_id=$1`, w.ID), 0)
+	memEqual(f.T, "memory intents before decision", f.intents(root), 0)
+	return w
+}
+
+func (f *memFixture) signal(e *engine.Engine, session, request string, w memWait, option string, want engine.SignalStatus) {
+	f.Helper()
+	got, err := e.Signal(f.ctx, session, request, fmt.Sprintf("local-unix:uid:%d", os.Geteuid()), w.ID, w.Phase, "approval/v1", w.Bind, option)
+	stepMust(f.T, err)
+	memEqual(f.T, "approval decision status", got, want)
+}
+
+func (f *memFixture) writes(session string, root int64, w memWait) {
+	f.Helper()
+	memEqual(f.T, "exact memory intent identity", f.count(`SELECT count(*) FROM arclet_core.intent WHERE task_id=$1
+		AND tool='memory' AND tool_version=1 AND replay='safe' AND op_key=$2
+		AND args=jsonb_build_object('wait_id',$3::int,'bind',$4::text,'plan',$5::jsonb)`,
+		w.ID, fmt.Sprintf("%s:%d", session, w.ID), w.Phase, w.Bind, w.Plan), 1)
+	memEqual(f.T, "one memory intent for this root", f.intents(root), 1)
+}
+
+func (f *memFixture) bound(c *http.Client, session string) *http.ClientConn {
+	f.Helper()
+	conn, err := c.Transport.(*unixGatewayTransport).NewClientConn(f.ctx, "http", "arclet:80")
+	stepMust(f.T, err)
+	f.Cleanup(func() { _ = conn.Close() })
+	status, _ := f.http(conn, "POST", "/session/"+session+"/approval/open", nil)
+	memEqual(f.T, "bound approval connection", status, http.StatusNoContent)
+	return conn
+}
+
+func (f *memFixture) decide(conn *http.ClientConn, session, request string, w memWait, option string, want int) {
+	f.Helper()
+	a := approvalAnswer{Task: fmt.Sprint(w.ID), Wait: w.Phase, Bind: w.Bind, Option: option}
+	status, b := f.http(conn, "POST", "/session/"+session+"/"+request+"/approval", memJSON(f.T, a))
+	memEqual(f.T, "scoped approval HTTP status", status, want)
+	if want == http.StatusOK {
+		memEqual(f.T, "durable decision receipt", memDecode[map[string]string](f.T, []byte(b))["status"], "delivered")
+	}
+}
+
+type memFrame struct {
+	ID     json.RawMessage
+	Method string
+	Params json.RawMessage
+}
+
+func memPrompt(p *acpPeer, id int, session, prompt string) {
+	p.write(map[string]any{"jsonrpc": "2.0", "id": id, "method": "session/prompt", "params": map[string]any{
+		"sessionId": session, "prompt": []map[string]string{{"type": "text", "text": prompt}},
+	}})
+}
+
+func memPermission(t *testing.T, frame memFrame, session string, w memWait) (string, string, []byte) {
+	t.Helper()
+	memEqual(t, "permission method", frame.Method, memOffer)
+	if len(frame.ID) == 0 || string(frame.ID) == "null" {
+		t.Fatal("permission has no wire ID")
+	}
+	p := memDecode[struct {
+		SessionID string
+		ToolCall  struct {
+			ToolCallID string
+			Content    json.RawMessage
+		}
+		Options []struct{ Kind, OptionID string }
+	}](t, frame.Params)
+	memEqual(t, "permission session", p.SessionID, session)
+	memEqual(t, "permission task/wait", p.ToolCall.ToolCallID, fmt.Sprintf("approval:%d:%d", w.ID, w.Phase))
+	var allow, reject string
+	for _, o := range p.Options {
+		switch o.Kind {
+		case "allow_once":
+			allow = o.OptionID
+		case "reject_once":
+			reject = o.OptionID
+		default:
+			t.Fatalf("unexpected permission option kind %q", o.Kind)
+		}
+	}
+	if reject == "" {
+		t.Fatal("permission omitted reject_once")
+	}
+	return allow, reject, p.ToolCall.Content
+}
+
+func memSelect(p *acpPeer, frame memFrame, option string) {
+	p.write(map[string]any{"jsonrpc": "2.0", "id": frame.ID,
+		"result": map[string]any{"outcome": map[string]string{"outcome": "selected", "optionId": option}}})
+}
+
+func (f *memFixture) o1(green bool) {
+	f.Helper()
+	c, _ := f.start("1", "196608")
+	p, session := startACP(f.T, f.ctx, c)
+	memPrompt(p, 3, session, "D3 read then remember")
+	m := f.model()
+	memEqual(f.T, "offered read_file control", m.offered(f.T, "read_file"), true)
+	m.call(f.T, "d3-read", "read_file", `{"path":"note.txt"}`)
+	m = f.model()
+	var request string
+	stepMust(f.T, f.db.QueryRow(f.ctx, `SELECT request_id FROM arclet_core.submission WHERE session_id=$1`, session).Scan(&request))
+	root := f.admission(session, request)
+	memEqual(f.T, "committed prompt and outbox", f.count(`SELECT count(*) FROM arclet_core.entry e JOIN arclet_core.outbox o ON o.entry_id=e.id
+		WHERE e.task_id=$1 AND e.kind='inbox' AND e.body->>'request_id'=$2 AND e.body->'input'->>'prompt'='D3 read then remember'`, root, request), 1)
+	memEqual(f.T, "committed read control result and intent", f.count(`SELECT count(*) FROM arclet_core.task c
+		JOIN arclet_core.intent i ON i.task_id=c.id WHERE c.parent_id=$1 AND c.state='done'
+		AND c.input->>'tool'='read_file' AND i.tool='read_file' AND c.result->>'content'=$2`, root, memControl), 1)
+	memEqual(f.T, "paired read_file control", memDecode[struct{ Content string }](f.T, []byte(m.reply(f.T, "d3-read"))).Content, memControl)
+	declared := m.offered(f.T, "memory")
+	m.call(f.T, "d3-memory", "memory", memArgs(f.T, "add", "memory", "", memFact))
+	var frame memFrame
+	if !green {
+		m = f.model()
+		memEqual(f.T, "baseline paired refusal", m.reply(f.T, "d3-memory"), `{"error":"tool not offered"}`)
+		m.finish()
+		stepTerminal(f.T, p.until(3)[0], "end_turn", request)
+		memEqual(f.T, "baseline terminal answer committed", f.count(`SELECT count(*) FROM arclet_core.entry
+			WHERE task_id=$1 AND kind='answer' AND body->>'text'=$2`, root, memAnswer), 1)
+	} else {
+		for frame.Method != memOffer {
+			frame = memDecode[memFrame](f.T, stepFrame(f.T, p))
+			if string(frame.ID) == "3" {
+				f.Fatal("prompt settled before memory approval")
+			}
+		}
+	}
+	if n := f.waits(root); n != 1 {
+		f.Fatalf("committed memory approval waits for this root = %d, want 1", n)
+	}
+	if !green {
+		return
+	}
+	memEqual(f.T, "offered memory tool", declared, true)
+	w := f.pending(root)
+	memEqual(f.T, "pre-Allow memory", f.state(), memState{0, "[]"})
+	allow, _, review := memPermission(f.T, frame, session, w)
+	if allow == "" || !strings.Contains(string(review), memFact) || !strings.Contains(w.Review, memFact) || !strings.Contains(w.Review, "add") {
+		f.Fatal("complete exact add review and Allow once required")
+	}
+	memSelect(p, frame, allow)
+	m = f.model()
+	id := fmt.Sprint(w.ID)
+	f.result(m, "d3-memory", "applied", id)
+	f.writes(session, root, w)
+	state := f.state()
+	memEqual(f.T, "revision delta", state.Rev, int64(1))
+	entry := memDecode[[]memEntry](f.T, []byte(state.Entries))
+	memEqual(f.T, "stored entries", len(entry), 1)
+	memEqual(f.T, "stored add", entry[0], memEntry{id, "memory", memFact})
+	m.finish()
+	stepTerminal(f.T, p.until(3)[0], "end_turn", request)
+	memEqual(f.T, "green terminal answer committed", f.count(`SELECT count(*) FROM arclet_core.entry
+		WHERE task_id=$1 AND kind='answer' AND body->>'text'=$2`, root, memAnswer), 1)
+}
+
+func (f *memFixture) result(m memRequest, call, status, id string) {
+	f.Helper()
+	r := memDecode[map[string]string](f.T, []byte(m.reply(f.T, call)))
+	memEqual(f.T, "tool result field count", len(r), 2)
+	memEqual(f.T, "tool result status", r["status"], status)
+	memEqual(f.T, "tool result ID", r["id"], id)
+}
+
+func (f *memFixture) errorReply(m memRequest, call, code string) {
+	f.Helper()
+	r := memDecode[map[string]string](f.T, []byte(m.reply(f.T, call)))
+	memEqual(f.T, "refusal field count", len(r), 1)
+	memEqual(f.T, "paired refusal", r["error"], code)
+}
+
+func (f *memFixture) park(c *http.Client, session, request, args string) (int64, memWait) {
+	f.Helper()
+	root := f.submit(c, session, request, request)
+	m := f.model()
+	memEqual(f.T, "memory was offered", m.offered(f.T, "memory"), true)
+	m.call(f.T, "mem", "memory", args)
+	memUntil(f.T, f.ctx, "committed memory approval", func() bool { return f.waits(root) == 1 })
+	return root, f.pending(root)
+}
+
+func (f *memFixture) mutation(c *http.Client, request, args, id string) string {
+	f.Helper()
+	const session = "change"
+	before := f.state()
+	root, w := f.park(c, session, request, args)
+	memEqual(f.T, "planning did not write memory", f.state(), before)
+	conn := f.bound(c, session)
+	defer conn.Close()
+	f.decide(conn, session, request, w, approvalAllow, http.StatusOK)
+	if id == "" {
+		id = fmt.Sprint(w.ID)
+	}
+	m := f.model()
+	f.result(m, "mem", "applied", id)
+	f.writes(session, root, w)
+	memEqual(f.T, "one revision increment", f.state().Rev, before.Rev+1)
+	f.finish(c, session, request, root, m)
+	return id
+}
+
+func (f *memFixture) prohibited(root int64, before memState) {
+	f.Helper()
+	memEqual(f.T, "no memory intents", f.intents(root), 0)
+	memEqual(f.T, "no memory approval wakes", f.count(`SELECT count(*) FROM arclet_core.task WHERE (id=$1 OR parent_id=$1) AND wait_signal='approval/v1'`, root), 0)
+	memEqual(f.T, "memory unchanged", f.state(), before)
+}
+
+func (f *memFixture) refused(c *http.Client, session, request, args, code string, offered bool, projected bool) {
+	f.Helper()
+	before := f.state()
+	root := f.submit(c, session, request, request)
+	m := f.model()
+	memEqual(f.T, "memory declaration", m.offered(f.T, "memory"), offered)
+	m.call(f.T, "mem", "memory", args)
+	m = f.model()
+	f.errorReply(m, "mem", code)
+	if projected {
+		memEqual(f.T, "invalid call did not spawn", f.count(`SELECT count(*) FROM arclet_core.task WHERE parent_id=$1`, root), 0)
+		memEqual(f.T, "both committed call representations project {}", f.count(`SELECT count(*) FROM arclet_core.task
+			WHERE id=$1 AND checkpoint #>> '{pending,0,function,arguments}'='{}'
+			AND EXISTS (SELECT FROM jsonb_array_elements(checkpoint->'msgs') msg
+				WHERE msg #>> '{tool_calls,0,id}'='mem' AND msg #>> '{tool_calls,0,function,arguments}'='{}')`, root), 1)
+	}
+	f.prohibited(root, before)
+	f.finish(c, session, request, root, m)
+}
+
+func (f *memFixture) o2() {
+	f.refusal(f.env(f.home, f.dsn, "yes", "196608"), f.home, "ARCLET_MEMORY_WRITE")
+	c, p := f.start("0", "196608")
+	before := f.state()
+	args := memArgs(f.T, "add", "memory", "", memFact)
+	f.refused(c, "off", "forced", args, "memory_write_disabled", false, false)
+	e := &engine.Engine{Pool: f.pool, Runtime: newID(), Lim: engine.DefaultLimits}
+	direct := func(session string) {
+		f.Helper()
+		stepMust(f.T, e.CreateSession(f.ctx, session))
+		root, err := e.Submit(f.ctx, session, "direct", "tool", map[string]any{"tool": "memory", "args": json.RawMessage(args)})
+		if err == nil {
+			memUntil(f.T, f.ctx, "direct tool settled", func() bool {
+				return f.count(`SELECT count(*) FROM arclet_core.task WHERE id=$1 AND state IN ('done','faulted') AND result ? 'error'`, root) == 1
+			})
+			f.prohibited(root, before)
+		} else {
+			memEqual(f.T, "direct tool not admitted", f.count(`SELECT count(*) FROM arclet_core.submission WHERE session_id=$1`, session), 0)
+		}
+	}
+	direct("direct-off")
+	alias := engine.Tool{Version: 1, Replay: "safe", Schema: json.RawMessage(`{"type":"object"}`),
+		Run: func(context.Context, json.RawMessage, string) (any, error) {
+			panic("reserved memory alias dispatched")
+		}}
+	stepMust(f.T, e.RegisterMCPTools(map[string]engine.Tool{"other": alias}))
+	err := e.RegisterMCPTools(map[string]engine.Tool{"memory": alias})
+	if err == nil || err.Error() != "mcp tool alias collision" || len(e.Tools) != 1 {
+		f.Fatalf("memory alias was not reserved while OFF: %v", err)
+	}
+
+	// The OFF admission remains unoffered after policy changes to ON.
+	root := f.submit(c, "old-off", "old-off", "old-off")
+	m := f.model()
+	memEqual(f.T, "queued OFF declaration", m.offered(f.T, "memory"), false)
+	f.stop(p, syscall.SIGKILL)
+	memRecv(f.T, f.ctx, m.closed, "interrupted OFF provider request")
+	f.expireLease("old-off")
+	c, _ = f.start("1", "196608")
+	m = f.model()
+	memEqual(f.T, "OFF admission not upgraded to ON", m.offered(f.T, "memory"), false)
+	m.call(f.T, "mem", "memory", args)
+	m = f.model()
+	f.errorReply(m, "mem", "memory_not_offered")
+	f.prohibited(root, before)
+	f.finish(c, "old-off", "old-off", root, m)
+	direct("direct-on")
+
+	// Change only the persisted authority on a real ON call checkpoint. The
+	// same offered input passes O1; here the mismatched offer must not spawn.
+	f.exec(`CREATE FUNCTION arclet_core.d3_bad_offer() RETURNS trigger LANGUAGE plpgsql AS $$
+		BEGIN IF NEW.session_id='bad-offer' AND NEW.kind='turn' AND NEW.phase=1
+		AND NEW.checkpoint #>> '{pending,0,id}'='mem' THEN
+		NEW.checkpoint := jsonb_set(NEW.checkpoint,'{offered,memory}',to_jsonb(repeat('0',64)),false);
+		END IF; RETURN NEW; END; $$`)
+	f.exec(`CREATE TRIGGER d3_bad_offer BEFORE UPDATE ON arclet_core.task
+		FOR EACH ROW EXECUTE FUNCTION arclet_core.d3_bad_offer()`)
+	root = f.submit(c, "bad-offer", "bad-offer", "bad-offer")
+	m = f.model()
+	memEqual(f.T, "registered before mismatched checkpoint", m.offered(f.T, "memory"), true)
+	m.call(f.T, "mem", "memory", args)
+	m = f.model()
+	f.errorReply(m, "mem", "memory_not_offered")
+	memEqual(f.T, "mismatched durable authority observed", f.text(`SELECT checkpoint #>> '{offered,memory}' FROM arclet_core.task WHERE id=$1`, root), strings.Repeat("0", 64))
+	memEqual(f.T, "mismatched offer did not spawn", f.count(`SELECT count(*) FROM arclet_core.task WHERE parent_id=$1`, root), 0)
+	f.prohibited(root, before)
+	f.finish(c, "bad-offer", "bad-offer", root, m)
+}
+
+func (f *memFixture) o3() {
+	c, _ := f.start("1", "196608")
+	// These four reach the adopted adapter's envelope refusal, not the
+	// engine's memory-level validator. Keep the two oracles separate.
+	for i, args := range []string{
+		`{"action":"add","kind":"memory","text":"malformed"`,
+		`{"action":"add","kind":"memory","text":"trailing"} {}`,
+		`{"action":"add","kind":"memory","text":"\ud800"}`,
+		`{"action":"add","kind":"memory","text":"\u0000"}`,
+	} {
+		id := fmt.Sprintf("envelope-%d", i)
+		before := f.state()
+		root := f.submit(c, id, id, id)
+		m := f.model()
+		memEqual(f.T, "offered before invalid envelope", m.offered(f.T, "memory"), true)
+		m.call(f.T, "mem", "memory", args)
+		memEqual(f.T, "upstream envelope refusal", f.terminal(c, id, id).Error, "openai: invalid tool call")
+		memEqual(f.T, "envelope never checkpointed or spawned", f.count(`SELECT count(*) FROM arclet_core.task
+			WHERE (id=$1 AND (phase<>0 OR checkpoint<>'null'::jsonb)) OR parent_id=$1`, root), 0)
+		f.prohibited(root, before)
+	}
+	for i, tc := range []struct{ args, code string }{
+		{`{"action":"add","kind":"memory","text":"duplicate","te\u0078t":"two"}`, "memory_invalid_args"},
+		{`{"action":"add","kind":"memory","Text":"case"}`, "memory_invalid_args"},
+		{`{"action":"add","kind":"memory","text":"unknown","extra":true}`, "memory_invalid_args"},
+		{`{"action":"add","kind":"memory","text":" \t "}`, "memory_invalid_args"},
+		{`{"action":"add","kind":"memory","text":null}`, "memory_invalid_args"},
+		{`{"action":"remove","kind":"memory","text":"not permitted","match":"m"}`, "memory_invalid_args"},
+		{`{"action":"add","kind":"other","text":"wrong kind"}`, "memory_invalid_args"},
+		{memArgs(f.T, "replace", "memory", strings.Repeat("é", 257), "small"), "memory_input_too_large"},
+		{strings.Repeat(" ", 8193-len(`{"action":"add","kind":"memory","text":"raw overflow"}`)) + `{"action":"add","kind":"memory","text":"raw overflow"}`, "memory_input_too_large"},
+	} {
+		id := fmt.Sprintf("shape-%d", i)
+		f.refused(c, id, id, tc.args, tc.code, true, true)
+	}
+	f.mutation(c, "raw-inclusive", strings.Repeat(" ", 8192-len(`{"action":"add","kind":"memory","text":"raw cap"}`))+`{"action":"add","kind":"memory","text":"raw cap"}`, "")
+	first := f.mutation(c, "add-first", memArgs(f.T, "add", "memory", "", "banana canary"), "")
+	second := f.mutation(c, "add-second", memArgs(f.T, "add", "memory", "", "another canary"), "")
+	other := f.mutation(c, "add-other", memArgs(f.T, "add", "user", "", "banana"), "")
+	for _, tc := range []struct{ label, match, code string }{
+		{"zero", "BANANA", "memory_no_match"},
+		{"overlap", "ana", "memory_ambiguous_match"},
+		{"multi", "canary", "memory_ambiguous_match"},
+	} {
+		f.refused(c, tc.label, tc.label, memArgs(f.T, "remove", "memory", tc.match, ""), tc.code, true, false)
+	}
+	f.mutation(c, "replace-first", memArgs(f.T, "replace", "memory", "banana", "whole replacement"), first)
+	before := f.state()
+	memEqual(f.T, "replace retains ID and swaps whole entry", memDecode[[]memEntry](f.T, []byte(before.Entries))[1], memEntry{first, "memory", "whole replacement"})
+	root := f.submit(c, "unchanged", "unchanged", "unchanged")
+	m := f.model()
+	m.call(f.T, "mem", "memory", memArgs(f.T, "replace", "memory", "replacement", "whole replacement"))
+	m = f.model()
+	f.result(m, "mem", "unchanged", first)
+	f.prohibited(root, before)
+	f.finish(c, "unchanged", "unchanged", root, m)
+	f.mutation(c, "remove-first", memArgs(f.T, "remove", "memory", "replacement", ""), first)
+	entries := memDecode[[]memEntry](f.T, []byte(f.state().Entries))
+	if len(entries) != 3 || entries[1] != (memEntry{second, "memory", "another canary"}) || entries[2] != (memEntry{other, "user", "banana"}) {
+		f.Fatalf("replace/remove changed wrong entries: %v", entries)
+	}
+}
+
+func (f *memFixture) capacity(c *http.Client, label, args string) {
+	f.Helper()
+	before := f.state()
+	root := f.submit(c, label, label, label)
+	f.model().call(f.T, "mem", "memory", args)
+	// Overflow may be detected during prepare or at the authorized fence.
+	// In either case no intent or mutation may commit.
+	var m memRequest
+	memUntil(f.T, f.ctx, "capacity response or approval", func() bool {
+		select {
+		case m = <-f.wire:
+			return true
+		default:
+			return f.waits(root) == 1
+		}
+	})
+	if m.respond == nil {
+		w := f.pending(root)
+		conn := f.bound(c, label)
+		defer conn.Close()
+		f.decide(conn, label, label, w, approvalAllow, http.StatusOK)
+		m = f.model()
+	}
+	f.errorReply(m, "mem", "memory_capacity_exceeded")
+	memEqual(f.T, "capacity refused before intent", f.intents(root), 0)
+	memEqual(f.T, "capacity refusal preserves exact row", f.state(), before)
+	f.finish(c, label, label, root, m)
+}
+
+func (f *memFixture) o4() {
+	c, _ := f.start("1", "196608")
+	bytes512 := strings.Repeat("é", 256)
+	byteID := f.mutation(c, "bytes-limit", memArgs(f.T, "add", "memory", "", bytes512), "")
+	f.refused(c, "bytes-over", "bytes-over", memArgs(f.T, "add", "memory", "", bytes512+"x"), "memory_input_too_large", true, true)
+	f.mutation(c, "match-limit", memArgs(f.T, "remove", "memory", bytes512, ""), byteID)
+	// 7×512 + 510 + 1 + 1 = 4096 total scalars in both kinds. The
+	// final multibyte scalar costs two bytes but only one scalar.
+	var entries []memEntry
+	for i := 1; i <= 7; i++ {
+		entries = append(entries, memEntry{fmt.Sprint(i), "user", strings.Repeat("x", 512)})
+	}
+	entries = append(entries, memEntry{"8", "memory", strings.Repeat("y", 510)}, memEntry{"9", "memory", "Q"})
+	// Seeded fixture IDs must precede the real add's task ID.
+	f.exec(`SELECT setval('arclet_core.task_id_seq', GREATEST(last_value,100)) FROM arclet_core.task_id_seq`)
+	f.seed(entries)
+	f.mutation(c, "scalar-limit", memArgs(f.T, "add", "user", "", "é"), "")
+	f.capacity(c, "scalar-over", memArgs(f.T, "add", "memory", "", "z"))
+	f.capacity(c, "replace-over", memArgs(f.T, "replace", "memory", "Q", "QQ"))
+	f.mutation(c, "free-scalar", memArgs(f.T, "remove", "user", "é", ""), f.text(`SELECT entries->-1->>'id' FROM arclet_core.standing_memory`))
+	f.mutation(c, "reuse-scalar", memArgs(f.T, "replace", "memory", "Q", "QQ"), "9")
+	entries = nil
+	for i := 1; i <= 31; i++ {
+		entries = append(entries, memEntry{fmt.Sprint(i), "memory", fmt.Sprintf("item-%02d", i)})
+	}
+	f.seed(entries)
+	id := f.mutation(c, "entry-limit", memArgs(f.T, "add", "user", "", "last entry"), "")
+	f.capacity(c, "entry-over", memArgs(f.T, "add", "user", "", "over"))
+	f.mutation(c, "free-entry", memArgs(f.T, "remove", "user", "last entry", ""), id)
+	f.mutation(c, "reuse-entry", memArgs(f.T, "add", "user", "", "fits again"), "")
+
+	f.seed([]memEntry{{"1", "memory", "old target"}, {"2", "user", "other target"}})
+	before := f.state()
+	rootA, a := f.park(c, "race-a", "race-a", memArgs(f.T, "replace", "user", "other", "winner"))
+	rootB, b := f.park(c, "race-b", "race-b", memArgs(f.T, "replace", "memory", "old", "loser"))
+	// Both decisions commit at the same revision: the single worker is held
+	// at an unrelated provider stream until both signals have been delivered.
+	block := f.submit(c, "block", "block", "block")
+	held := f.model()
+	f.decide(f.bound(c, "race-a"), "race-a", "race-a", a, approvalAllow, http.StatusOK)
+	f.decide(f.bound(c, "race-b"), "race-b", "race-b", b, approvalAllow, http.StatusOK)
+	memEqual(f.T, "both grants committed before either apply", f.state(), before)
+	f.finish(c, "block", "block", block, held)
+	var applied, stale int
+	for _, x := range []struct {
+		session string
+		root    int64
+		w       memWait
+		id      string
+	}{{"race-a", rootA, a, "2"}, {"race-b", rootB, b, "1"}} {
+		m := f.model()
+		r := memDecode[map[string]string](f.T, []byte(m.reply(f.T, "mem")))
+		if r["status"] == "applied" {
+			applied++
+			f.result(m, "mem", "applied", x.id)
+			f.writes(x.session, x.root, x.w)
+		} else {
+			stale++
+			f.errorReply(m, "mem", "memory_stale")
+			memEqual(f.T, "stale plan created no intent", f.intents(x.root), 0)
+		}
+		f.finish(c, x.session, x.session, x.root, m)
+	}
+	memEqual(f.T, "plans applied", applied, 1)
+	memEqual(f.T, "plans stale", stale, 1)
+	memEqual(f.T, "race revision increment", f.state().Rev, before.Rev+1)
+
+	f.seed([]memEntry{{"1", "memory", "shared target"}, {"2", "memory", "different"}})
+	root, w := f.park(c, "rm-race", "rm-race", memArgs(f.T, "replace", "memory", "target", "wrong"))
+	block = f.submit(c, "block", "block-two", "block-two")
+	held = f.model()
+	f.decide(f.bound(c, "rm-race"), "rm-race", "rm-race", w, approvalAllow, http.StatusOK)
+	stepMust(f.T, run(f.ctx, []string{"memory", "rm", "1"}, nil, io.Discard))
+	after := f.state()
+	f.finish(c, "block", "block-two", block, held)
+	m := f.model()
+	f.errorReply(m, "mem", "memory_stale")
+	memEqual(f.T, "CLI wins without target recompute", f.state(), after)
+	memEqual(f.T, "no stale intent", f.intents(root), 0)
+	f.finish(c, "rm-race", "rm-race", root, m)
+}
+
+func (f *memFixture) snapshot(root int64) string {
+	f.Helper()
+	return f.text(`SELECT (input->'memory_snapshot')::text FROM arclet_core.task WHERE id=$1`, root)
+}
+
+func (f *memFixture) memoryBlock(m memRequest, fact string) string {
+	f.Helper()
+	s := m.systems(f.T)
+	if len(s) != 2 || s[0] != memSkill || !strings.Contains(s[1], fact) || m.Messages[1].Role != "system" {
+		f.Fatalf("expected selected skill then one standing system block containing %q", fact)
+	}
+	return s[1]
+}
+
+func (f *memFixture) noMemory(m memRequest) {
+	f.Helper()
+	if !reflect.DeepEqual(m.systems(f.T), []string{memSkill}) {
+		f.Fatal("unexpected standing system block or changed skill")
+	}
+}
+
+func (f *memFixture) o5() {
+	c, _ := f.start("1", "196608")
+	root, w := f.park(c, "origin", "add", memArgs(f.T, "add", "memory", "", memFact))
+	before := f.submit(c, "before", "before", "before")
+	m := f.model()
+	f.noMemory(m)
+	f.finish(c, "before", "before", before, m)
+	// A second pre-change turn stays queued behind its own logical lease.
+	e := &engine.Engine{Pool: f.pool, Runtime: newID(), Lim: engine.DefaultLimits}
+	stepMust(f.T, e.CreateSession(f.ctx, "queued"))
+	lease, err := e.Acquire(f.ctx, "queued")
+	stepMust(f.T, err)
+	release := sync.OnceFunc(func() { stepMust(f.T, lease.Release(f.ctx)) })
+	defer release()
+	queued := f.submit(c, "queued", "queued", "queued")
+	original := f.snapshot(queued)
+	f.decide(f.bound(c, "origin"), "origin", "add", w, approvalAllow, http.StatusOK)
+	m = f.model()
+	f.result(m, "mem", "applied", fmt.Sprint(w.ID))
+	f.noMemory(m)
+	f.finish(c, "origin", "add", root, m)
+	memEqual(f.T, "memory committed before later admission", f.state().Rev, int64(1))
+	release()
+	m = f.model()
+	f.noMemory(m)
+	memEqual(f.T, "queued admission retained exact snapshot", f.snapshot(queued), original)
+	f.finish(c, "queued", "queued", queued, m)
+
+	status, _ := f.http(c.Transport, "POST", "/session/structured", []byte(`{"request":"parts","parts_version":1,"parts":[{"type":"text","text":"structured prompt"},{"type":"text_file","mimeType":"text/plain","text":"attached note"}]}`))
+	memEqual(f.T, "structured admission", status, http.StatusAccepted)
+	structured := f.admission("structured", "parts")
+	m = f.model()
+	f.memoryBlock(m, memFact)
+	f.finish(c, "structured", "parts", structured, m)
+	memEqual(f.T, "no snapshot or fact in inbox/outbox mirror", f.count(`SELECT count(*) FROM arclet_core.entry e
+		JOIN arclet_core.outbox o ON o.entry_id=e.id WHERE e.task_id=$1 AND e.kind='inbox'
+		AND NOT (e.body->'input' ? 'memory_snapshot') AND strpos(e.body::text,$2)=0`, structured, memFact), 1)
+	peer, _ := startACP(f.T, f.ctx, c)
+	peer.load(4, "structured")
+	// Owner repair: A10 requires >=1 attachment in a structured envelope; the text_file
+	// part replays as one resource chunk between the caption and the answer.
+	frames := peer.until(4)[1:]
+	if len(frames) != 3 || !strings.Contains(string(frames[1]), `"type":"resource"`) || strings.Contains(string(frames[1]), memFact) {
+		f.Fatalf("canonical ACP replay frames: %q", frames)
+	}
+	if replay := peer.replayed("structured", [][]byte{frames[0], frames[2]}); !reflect.DeepEqual(replay, []string{"user_message_chunk:structured prompt", "agent_message_chunk:" + memAnswer}) {
+		f.Fatalf("canonical ACP replay: %v", replay)
+	}
+
+	at := time.Now().Add(-time.Minute)
+	_, err = e.AddSchedule(f.ctx, "scheduled", "memory-check", "scheduled prompt", "", "UTC", &at)
+	stepMust(f.T, err)
+	m = f.model()
+	f.memoryBlock(m, memFact)
+	var request string
+	stepMust(f.T, f.db.QueryRow(f.ctx, `SELECT request_id FROM arclet_core.submission WHERE session_id='scheduled' AND request_id LIKE 'sched-%'`).Scan(&request))
+	f.finish(c, "scheduled", request, f.admission("scheduled", request), m)
+}
+
+func (f *memFixture) expireLease(session string) {
+	f.Helper()
+	memEqual(f.T, "expired only dead gateway's lease", f.exec(`UPDATE arclet_core.lease SET expires_at=clock_timestamp()-interval '1 second'
+		WHERE session_id=$1 AND runtime_id IS NOT NULL`, session), int64(1))
+}
+
+func (f *memFixture) o6() {
+	c, p := f.start("1", "196608")
+	f.seed([]memEntry{{"1", "memory", memFact}})
+	root := f.submit(c, "retry", "retry", "retry prompt")
+	pin := f.snapshot(root)
+	first := f.model()
+	block := f.memoryBlock(first, memFact)
+	f.stop(p, syscall.SIGKILL)
+	memRecv(f.T, f.ctx, first.closed, "interrupted stream closed")
+	f.expireLease("retry")
+	f.seed([]memEntry{{"1", "memory", "D3 changed after admission"}})
+	c, _ = f.start("1", "196608")
+	memEqual(f.T, "exact HTTP retry reuses root", f.submit(c, "retry", "retry", "retry prompt"), root)
+	memEqual(f.T, "exact HTTP retry reuses full pin/digest", f.snapshot(root), pin)
+	m := f.model()
+	memEqual(f.T, "original system block on replay", f.memoryBlock(m, memFact), block)
+	memEqual(f.T, "interrupted model attempt recorded", f.count(`SELECT count(*) FROM arclet_core.attempt WHERE task_id=$1 AND state='interrupted'`, root), 1)
+	f.finish(c, "retry", "retry", root, m)
+
+	for _, tc := range []struct{ name, patch, code string }{
+		{"bad-digest", `jsonb_set(input,'{memory_snapshot,digest}',to_jsonb(repeat('0',64)))`, "memory_snapshot_invalid"},
+		{"bad-version", `jsonb_set(input,'{memory_snapshot,version}','999')`, "memory_snapshot_invalid"},
+		{"legacy", `input-'memory_snapshot'`, ""},
+	} {
+		// Hold the worker elsewhere so the input change precedes any pick.
+		blockRoot := f.submit(c, "block-retry", "block-"+tc.name, "hold worker")
+		held := f.model()
+		id := f.submit(c, tc.name, tc.name, tc.name)
+		_ = f.snapshot(id)
+		memEqual(f.T, "edited queued input", f.exec(`UPDATE arclet_core.task SET input=`+tc.patch+` WHERE id=$1 AND state='ready'`, id), int64(1))
+		calls := f.calls.Load()
+		f.finish(c, "block-retry", "block-"+tc.name, blockRoot, held)
+		if tc.code == "" {
+			m = f.model()
+			f.noMemory(m)
+			memEqual(f.T, "legacy root declaration", m.offered(f.T, "memory"), false)
+			f.finish(c, tc.name, tc.name, id, m)
+		} else {
+			memEqual(f.T, "invalid pin refusal", f.terminal(c, tc.name, tc.name).Error, tc.code)
+			memEqual(f.T, "no provider open on invalid pin", f.calls.Load(), calls)
+		}
+	}
+}
+
+// A deferred trigger observes the actual COMMIT boundary, not a guessed delay
+// after Allow. A separate backend owns the advisory lock and the observer checks
+// pg_locks before inspecting the committed view or killing the gateway.
+func (f *memFixture) commitGate(table, event, condition string, key int64, rollback bool) func() {
+	f.Helper()
+	action := ""
+	if rollback {
+		action = `RAISE EXCEPTION 'D3 fixture COMMIT rollback';`
+	}
+	f.exec(fmt.Sprintf(`CREATE FUNCTION arclet_core.d3_gate() RETURNS trigger LANGUAGE plpgsql AS $$
+		BEGIN IF %s THEN
+		PERFORM set_config('lock_timeout','0',true);
+		PERFORM pg_advisory_xact_lock(%d); %s
+		END IF; RETURN NEW; END; $$`, condition, key, action))
+	f.exec(`CREATE CONSTRAINT TRIGGER d3_gate AFTER ` + event + ` ON arclet_core.` + table + `
+		DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION arclet_core.d3_gate()`)
+	f.exec(`SELECT pg_advisory_lock($1)`, key)
+	release := sync.OnceFunc(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		_, err := f.writer.Exec(ctx, `SELECT pg_advisory_unlock($1)`, key)
+		stepMust(f.T, err)
+	})
+	f.Cleanup(release)
+	return release
+}
+
+func (f *memFixture) blocked(key int64) {
+	f.Helper()
+	memUntil(f.T, f.ctx, "deferred COMMIT blocked on exact fixture lock", func() bool {
+		return f.count(`SELECT count(*) FROM pg_locks WHERE locktype='advisory'
+			AND database=(SELECT oid FROM pg_database WHERE datname=current_database())
+			AND classid=0 AND objid::bigint=$1 AND objsubid=1 AND NOT granted`, key) == 1
+	})
+}
+
+func (f *memFixture) blockedPID(key int64) int32 {
+	f.Helper()
+	var pid int32
+	stepMust(f.T, f.db.QueryRow(f.ctx, `SELECT pid FROM pg_locks WHERE locktype='advisory'
+		AND database=(SELECT oid FROM pg_database WHERE datname=current_database())
+		AND classid=0 AND objid::bigint=$1 AND objsubid=1 AND NOT granted`, key).Scan(&pid))
+	return pid
+}
+
+func (f *memFixture) oldEffect(root int64, w memWait, before memState) {
+	f.Helper()
+	memEqual(f.T, "old revision and entries visible", f.state(), before)
+	memEqual(f.T, "root not woken and child not terminal", f.count(`SELECT count(*) FROM arclet_core.task r
+		JOIN arclet_core.task c ON c.parent_id=r.id WHERE r.id=$1 AND r.state='waiting'
+		AND r.wait_result IS NULL AND c.id=$2 AND c.state='running' AND c.result IS NULL`, root, w.ID), 1)
+}
+
+func (f *memFixture) crashAtCommit(which string) {
+	c, p := f.start("1", "196608")
+	before := f.state()
+	root, w := f.park(c, "crash", "crash", memArgs(f.T, "add", "memory", "", memFact))
+	const key = 23137
+	table, event, predicate := "standing_memory", "UPDATE", "NEW.revision <> OLD.revision"
+	if which == "intent" {
+		table, event, predicate = "intent", "INSERT", fmt.Sprintf("NEW.task_id=%d AND NEW.tool='memory'", w.ID)
+	}
+	release := f.commitGate(table, event, predicate, key, which == "intent")
+	f.decide(f.bound(c, "crash"), "crash", "crash", w, approvalAllow, http.StatusOK)
+	f.blocked(key)
+	f.oldEffect(root, w, before)
+	if which == "intent" {
+		memEqual(f.T, "uncommitted intent invisible", f.intents(root), 0)
+		release() // raise at COMMIT, then observe release of the first attempt
+		memUntil(f.T, f.ctx, "worker released lease after intent rollback", func() bool {
+			return f.count(`SELECT count(*) FROM arclet_core.lease WHERE session_id='crash' AND runtime_id IS NULL`) == 1
+		})
+		memEqual(f.T, "rolled back intent invisible", f.intents(root), 0)
+		memEqual(f.T, "intent rollback leaves old memory", f.state(), before)
+		return
+	}
+	f.writes("crash", root, w)
+	pid := f.blockedPID(key)
+	f.stop(p, syscall.SIGKILL)
+	// Socket death alone can leave a backend parked at the barrier. Ensure
+	// the exact blocked fixture backend exits before releasing the lock.
+	f.exec(`SELECT pg_terminate_backend(pid,3000) FROM pg_stat_activity WHERE pid=$1 AND datname=current_database()`, pid)
+	memEqual(f.T, "blocked effect backend exited", f.count(`SELECT count(*) FROM pg_stat_activity WHERE pid=$1`, pid), 0)
+	release()
+	f.oldEffect(root, w, before)
+	f.writes("crash", root, w)
+	f.exec("DROP TRIGGER d3_gate ON arclet_core." + table)
+	f.exec("DROP FUNCTION arclet_core.d3_gate()")
+	f.expireLease("crash")
+	flag := "1"
+	if which == "off" {
+		flag = "0"
+	}
+	c, p = f.start(flag, "196608")
+	m := f.model()
+	if which == "off" {
+		f.errorReply(m, "mem", "memory_write_disabled")
+		memEqual(f.T, "OFF before replay cannot apply", f.state(), before)
+		f.finish(c, "crash", "crash", root, m)
+		return
+	}
+	f.result(m, "mem", "applied", fmt.Sprint(w.ID))
+	f.writes("crash", root, w)
+	memEqual(f.T, "one revision after crash and restart", f.state().Rev, before.Rev+1)
+	memEqual(f.T, "atomic child result and root wake", f.count(`SELECT count(*) FROM arclet_core.task r
+		JOIN arclet_core.task c ON c.parent_id=r.id WHERE r.id=$1 AND c.id=$2 AND c.state='done'
+		AND r.wait_result='child' AND r.signal_value=c.result AND c.result->>'status'='applied'
+		AND NOT EXISTS(SELECT FROM arclet_core.attempt WHERE task_id=c.id AND state='running')`, root, w.ID), 1)
+	f.finish(c, "crash", "crash", root, m)
+	f.stop(p, syscall.SIGTERM)
+	c, _ = f.start("0", "196608")
+	fresh := f.submit(c, "fresh", "fresh", "fresh after restart")
+	m = f.model()
+	f.memoryBlock(m, memFact)
+	f.finish(c, "fresh", "fresh", fresh, m)
+	memEqual(f.T, "no second application after clean restart", f.state().Rev, before.Rev+1)
+}
+
+// Relay the scratch database's unencrypted backend frames. Arm only the PID
+// observed at the deferred effect COMMIT, never a global next-COMMIT fault.
+func (f *memFixture) ackRelay() (string, *atomic.Int32, <-chan struct{}) {
+	f.Helper()
+	pg := f.writer.Config()
+	if pg.Host == "" || pg.Host[0] != '/' || pg.TLSConfig != nil {
+		f.Fatal("ACK fixture requires gate's Unix PostgreSQL DSN with sslmode=disable")
+	}
+	dir := filepath.Join(filepath.Dir(f.home), "pg")
+	stepMust(f.T, os.Mkdir(dir, 0700))
+	name := fmt.Sprintf(".s.PGSQL.%d", pg.Port)
+	ln, err := net.Listen("unix", filepath.Join(dir, name))
+	stepMust(f.T, err)
+	ctx, cancel := context.WithCancel(f.ctx)
+	var wg sync.WaitGroup
+	var target atomic.Int32
+	lost := make(chan struct{})
+	joined := make(chan struct{})
+	go func() {
+		defer close(joined)
+		for {
+			client, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			wg.Go(func() {
+				defer client.Close()
+				server, err := (&net.Dialer{}).DialContext(ctx, "unix", filepath.Join(pg.Host, name))
+				if err != nil {
+					return
+				}
+				defer server.Close()
+				stop := context.AfterFunc(ctx, func() { _ = server.Close(); _ = client.Close() })
+				defer stop()
+				go func() {
+					_, _ = io.Copy(server, client)
+					_ = server.Close()
+				}()
+				var header [5]byte
+				var pid int32
+				for {
+					if _, err := io.ReadFull(server, header[:]); err != nil {
+						return
+					}
+					n := binary.BigEndian.Uint32(header[1:])
+					if n < 4 || n > 8<<20 {
+						return
+					}
+					b := make([]byte, n-4)
+					if _, err := io.ReadFull(server, b); err != nil {
+						return
+					}
+					if header[0] == 'K' && len(b) >= 4 {
+						pid = int32(binary.BigEndian.Uint32(b))
+					}
+					if header[0] == 'C' && string(b) == "COMMIT\x00" && pid > 0 && target.CompareAndSwap(pid, -1) {
+						close(lost)
+						return // never forward CommandComplete/ReadyForQuery
+					}
+					if _, err := client.Write(append(header[:], b...)); err != nil {
+						return
+					}
+				}
+			})
+		}
+	}()
+	f.Cleanup(func() {
+		cancel()
+		_ = ln.Close()
+		<-joined
+		wg.Wait()
+	})
+	u, err := url.Parse(f.dsn)
+	stepMust(f.T, err)
+	q := u.Query()
+	q.Set("host", dir)
+	u.RawQuery = q.Encode()
+	return u.String(), &target, lost
+}
+
+func (f *memFixture) lostEffectACK() {
+	dsn, target, lost := f.ackRelay()
+	original := f.dsn
+	f.dsn = dsn
+	c, p := f.start("1", "196608")
+	f.dsn = original
+	before := f.state()
+	root, w := f.park(c, "ack", "ack", memArgs(f.T, "add", "memory", "", memFact))
+	const key = 23138
+	release := f.commitGate("standing_memory", "UPDATE", "NEW.revision <> OLD.revision", key, false)
+	f.decide(f.bound(c, "ack"), "ack", "ack", w, approvalAllow, http.StatusOK)
+	f.blocked(key)
+	f.writes("ack", root, w)
+	f.oldEffect(root, w, before)
+	target.Store(f.blockedPID(key))
+	release()
+	memRecv(f.T, f.ctx, lost, "effect COMMIT reply discarded by relay")
+	memEqual(f.T, "matching ACK dropped once", target.Load(), int32(-1))
+	memEqual(f.T, "one committed effect despite lost ACK", f.state().Rev, before.Rev+1)
+	memEqual(f.T, "child and root wake committed despite lost ACK", f.count(`SELECT count(*) FROM arclet_core.task r
+		JOIN arclet_core.task c ON c.parent_id=r.id WHERE r.id=$1 AND c.id=$2 AND c.state='done'
+		AND r.wait_result='child' AND r.signal_value=c.result AND c.result->>'status'='applied'`, root, w.ID), 1)
+	// Graceful shutdown drains any continuation held at the provider. Its
+	// request is not needed to establish the lost-ACK observation above.
+	f.stop(p, syscall.SIGTERM)
+	select {
+	case m := <-f.wire:
+		memRecv(f.T, f.ctx, m.closed, "old continuation drained")
+	default:
+	}
+	f.exec("DROP TRIGGER d3_gate ON arclet_core.standing_memory")
+	f.exec("DROP FUNCTION arclet_core.d3_gate()")
+	c, _ = f.start("1", "196608")
+	m := f.model()
+	f.result(m, "mem", "applied", fmt.Sprint(w.ID))
+	f.writes("ack", root, w)
+	f.finish(c, "ack", "ack", root, m)
+	memEqual(f.T, "no second revision on lost-ACK recovery", f.state().Rev, before.Rev+1)
+}
+
+func (f *memFixture) o8() {
+	c, _ := f.start("1", "196608")
+	before := f.state()
+	for _, arm := range []string{"reject", "expiry", "stop"} {
+		root, w := f.park(c, arm, arm, memArgs(f.T, "add", "memory", "", memFact))
+		switch arm {
+		case "reject":
+			conn := f.bound(c, arm)
+			bad := w
+			bad.Bind = strings.Repeat("0", 64)
+			f.decide(conn, arm, arm, bad, approvalAllow, http.StatusConflict)
+			memEqual(f.T, "wrong bind left exact pending approval", f.pending(root), w)
+			f.decide(conn, arm, arm, w, approvalDeny, http.StatusOK)
+			m := f.model()
+			f.errorReply(m, "mem", "approval_denied")
+			f.finish(c, arm, arm, root, m)
+		case "expiry":
+			memEqual(f.T, "advanced committed wait to past DB time", f.exec(`WITH expired AS (SELECT clock_timestamp()-interval '1 second' AS ts)
+				UPDATE arclet_core.task SET wake_at=expired.ts,
+				checkpoint=jsonb_set(checkpoint,'{approval,deadline}',to_jsonb(expired.ts)) FROM expired WHERE id=$1`, w.ID), int64(1))
+			m := f.model()
+			f.errorReply(m, "mem", "approval_expired")
+			f.finish(c, arm, arm, root, m)
+		case "stop":
+			block := f.submit(c, "stop-block", "stop-block", "hold worker before apply")
+			held := f.model()
+			f.decide(f.bound(c, arm), arm, arm, w, approvalAllow, http.StatusOK)
+			cancelled, err := cancelTurn(f.ctx, c, "http://arclet/session/"+arm, arm)
+			stepMust(f.T, err)
+			memEqual(f.T, "Stop won before apply fence", cancelled.State, "cancelled")
+			f.finish(c, "stop-block", "stop-block", block, held)
+		}
+		memEqual(f.T, "refused/stopped memory unchanged", f.state(), before)
+		memEqual(f.T, "refused/stopped memory intents", f.intents(root), 0)
+	}
+	f.reoffer(c)
+}
+
+func (f *memFixture) reoffer(c *http.Client) {
+	f.Helper()
+	peerCtx, disconnect := context.WithCancel(f.ctx)
+	defer disconnect()
+	p, session := startACP(f.T, peerCtx, c)
+	memPrompt(p, 3, session, "pending memory review")
+	f.model().call(f.T, "mem", "memory", memArgs(f.T, "add", "memory", "", memFact))
+	var first memFrame
+	for first.Method != memOffer {
+		first = memDecode[memFrame](f.T, stepFrame(f.T, p))
+		if string(first.ID) == "3" {
+			f.Fatal("original prompt settled instead of offering approval")
+		}
+	}
+	root := f.admission(session, "")
+	request := f.text(`SELECT request_id FROM arclet_core.submission WHERE task_id=$1`, root)
+	w := f.pending(root)
+	old, oldReject, review := memPermission(f.T, first, session, w)
+	if old == "" {
+		f.Fatal("attested peer must get Allow once")
+	}
+	// Cancel that pipe, not the task. A new load must recover the same wait.
+	disconnect()
+	f.Setenv("ARCLET_ACP_WRITE_REVIEW", "0")
+	q, _ := startACP(f.T, f.ctx, c)
+	q.load(4, session)
+	_ = q.until(4)
+	second := memDecode[memFrame](f.T, stepFrame(f.T, q))
+	allow, secondReject, again := memPermission(f.T, second, session, w)
+	memEqual(f.T, "unqualified peer cannot Allow", allow, "")
+	if secondReject == oldReject {
+		f.Fatal("unqualified re-offer reused the old reject option")
+	}
+	memEqual(f.T, "same rendered review", string(again), string(review))
+	memEqual(f.T, "re-offered wait/digest/deadline unchanged", f.pending(root), w)
+	f.Setenv("ARCLET_ACP_WRITE_REVIEW", "1")
+	r, _ := startACP(f.T, f.ctx, c)
+	r.load(4, session)
+	_ = r.until(4)
+	third := memDecode[memFrame](f.T, stepFrame(f.T, r))
+	allow, thirdReject, again := memPermission(f.T, third, session, w)
+	if allow == "" || allow == old || thirdReject == oldReject || thirdReject == secondReject ||
+		bytes.Equal(first.ID, second.ID) || bytes.Equal(first.ID, third.ID) || bytes.Equal(second.ID, third.ID) {
+		f.Fatal("recovered review reused a wire ID or Allow option")
+	}
+	memEqual(f.T, "recovered exact rendered review", string(again), string(review))
+	memSelect(r, first, allow) // independent stale request ID with fresh option
+	memSelect(r, third, old)   // independent stale option with fresh request ID
+	r.write(map[string]any{"jsonrpc": "2.0", "id": 5, "method": "session/list", "params": map[string]any{}})
+	_ = r.until(5)
+	memEqual(f.T, "stale wire replies left original wait", f.pending(root), w)
+	memSelect(r, third, allow)
+	m := f.model()
+	f.result(m, "mem", "applied", fmt.Sprint(w.ID))
+	applied := f.state()
+	cancelled, err := cancelTurn(f.ctx, c, "http://arclet/session/"+session, request)
+	stepMust(f.T, err)
+	memEqual(f.T, "Stop after committed effect", cancelled.State, "cancelled")
+	memRecv(f.T, f.ctx, m.closed, "stopped post-apply provider stream")
+	memEqual(f.T, "Stop did not undo memory", f.state(), applied)
+	f.writes(session, root, w)
+}
+
+// Use the observed, untouched memory descriptor on the same DB and exact
+// decision tuple. An engine with no install authority must refuse at Signal,
+// not accept the grant and rely on a later apply fence. The live gateway then
+// accepts the very same wait, ruling out a malformed or expired descriptor.
+func (f *memFixture) m2() {
+	c, _ := f.start("1", "196608")
+	before := f.state()
+	root, w := f.park(c, "install", "install", memArgs(f.T, "add", "memory", "", memFact))
+	conn := f.bound(c, "install")
+	defer conn.Close()
+	status, _ := f.http(conn, "GET", "/session/install/install/approval", nil)
+	memEqual(f.T, "own install exposes exact pending review", status, http.StatusOK)
+	foreign := &engine.Engine{Pool: f.pool, Runtime: newID(), Lim: engine.DefaultLimits}
+	f.signal(foreign, "install", "install", w, approvalAllow, engine.NotFound)
+	pending, err := foreign.PendingApproval(f.ctx, "install", "install")
+	stepMust(f.T, err)
+	memEqual(f.T, "no install authority cannot read review", len(pending), 0)
+	memEqual(f.T, "refused Allow leaves identical unsignalled wait", f.pending(root), w)
+	memEqual(f.T, "install refusal has no effect", f.state(), before)
+	f.decide(conn, "install", "install", w, approvalAllow, http.StatusOK)
+	m := f.model()
+	f.result(m, "mem", "applied", fmt.Sprint(w.ID))
+	f.writes("install", root, w)
+	f.finish(c, "install", "install", root, m)
+}
+
+func (f *memFixture) o9() {
+	a, p := f.start("1", "196608")
+	id := f.mutation(a, "home-a", memArgs(f.T, "add", "memory", "", memFact), "")
+	root := f.submit(a, "shared", "shared", "same prompt")
+	m := f.model()
+	f.memoryBlock(m, memFact)
+	f.finish(a, "shared", "shared", root, m)
+	pin := f.snapshot(root)
+	e := &engine.Engine{Pool: f.pool, Runtime: newID(), Lim: engine.DefaultLimits}
+	stepMust(f.T, e.CreateSession(f.ctx, "wrong-home-probe"))
+	lease, err := e.Acquire(f.ctx, "wrong-home-probe")
+	stepMust(f.T, err)
+	release := sync.OnceFunc(func() { stepMust(f.T, lease.Release(f.ctx)) })
+	defer release()
+	queued := f.submit(a, "wrong-home-probe", "queued", "queued before wrong home")
+	f.stop(p, syscall.SIGTERM)
+	release() // Runnable before the wrong home attempts startup.
+
+	b := memNew(f.T, true)
+	calls := f.calls.Load()
+	b.refusal(b.env(b.home, f.dsn, "0", "196608"), b.home, "scope")
+	memEqual(f.T, "wrong home never picked runnable root", f.count(`SELECT count(*) FROM arclet_core.attempt WHERE task_id=$1`, queued), 0)
+	memEqual(f.T, "wrong home never opened provider", b.calls.Load(), int64(0))
+	memEqual(f.T, "wrong home never ran original provider", f.calls.Load(), calls)
+	bc, bp := b.start("0", "196608")
+	broot := b.submit(bc, "shared", "shared", "same prompt")
+	m = b.model()
+	b.noMemory(m)
+	b.finish(bc, "shared", "shared", broot, m)
+	for _, method := range []string{"GET", "DELETE"} {
+		status, body := b.http(bc.Transport, method, "/memory/"+id, nil)
+		memEqual(f.T, "foreign ID is absent", status, http.StatusNotFound)
+		if strings.Contains(body, memFact) {
+			f.Fatal("foreign ID response leaked memory text")
+		}
+	}
+	memEqual(f.T, "other database memory untouched", b.state(), memState{0, "[]"})
+	b.stop(bp, syscall.SIGTERM)
+
+	a, _ = f.start("0", "196608")
+	var out bytes.Buffer
+	stepMust(f.T, run(f.ctx, []string{"memory", "list"}, nil, &out))
+	if !strings.Contains(out.String(), id) || !strings.Contains(out.String(), "memory") || strings.Contains(out.String(), memFact) {
+		f.Fatal("list must show own ID/kind but not the body")
+	}
+	out.Reset()
+	stepMust(f.T, run(f.ctx, []string{"memory", "show", id}, nil, &out))
+	if !strings.Contains(out.String(), memFact) {
+		f.Fatal("show did not return own stored entry")
+	}
+	before := f.state()
+	stepMust(f.T, run(f.ctx, []string{"memory", "rm", id}, nil, io.Discard))
+	memEqual(f.T, "owner rm succeeds while model writes OFF", f.state(), memState{before.Rev + 1, "[]"})
+	status, _ := f.http(a.Transport, "DELETE", "/memory/"+id, nil)
+	memEqual(f.T, "rm of an absent ID reported not_found", status, http.StatusNotFound)
+	memEqual(f.T, "repeat rm did not increment revision", f.state().Rev, before.Rev+1)
+	memEqual(f.T, "deduped request is still the original", f.submit(a, "shared", "shared", "same prompt"), root)
+	memEqual(f.T, "rm did not rewrite admitted snapshot", f.snapshot(root), pin)
+	peer, _ := startACP(f.T, f.ctx, a)
+	peer.load(4, "shared")
+	if replay := peer.replayed("shared", peer.until(4)[1:]); !reflect.DeepEqual(replay, []string{"user_message_chunk:same prompt", "agent_message_chunk:" + memAnswer}) {
+		f.Fatalf("rm changed own canonical replay: %v", replay)
+	}
+}
+
+func (m memRequest) estimate(t *testing.T) int {
+	t.Helper()
+	// Re-encode only the two fields A6 charges, from real adapter wire, and
+	// independently apply the published byte estimator and framing charges.
+	return len(memJSON(t, m)) + 256 + 8*len(m.Messages) + 16*len(m.Tools)
+}
+
+func (f *memFixture) budget() {
+	c, p := f.start("1", "196608")
+	// Non-ASCII, quote, backslash and HTML escaping are present in the
+	// mandatory data block. Use a stable root with no session history.
+	escaped := "D3 escaped " + strings.Repeat("é\"\\<", 100)
+	f.seed([]memEntry{{"1", "user", escaped}})
+	prompt := strings.Repeat("p", 9000)
+	const args = `{"path":"note.txt"}`
+	begin := func(c *http.Client, session string) (int64, memRequest) {
+		root := f.submit(c, session, session, prompt)
+		m := f.model()
+		if s := m.systems(f.T); len(s) != 2 || s[0] != memSkill || !strings.Contains(s[1], "D3 escaped") || !m.offered(f.T, "memory") {
+			f.Fatal("budget sample lacks memory, skill or tool declaration")
+		}
+		m.call(f.T, "budget-read", "read_file", args)
+		return root, m
+	}
+	root, _ := begin(c, "calibrate")
+	follow := f.model()
+	memEqual(f.T, "calibration paired tool result", memDecode[struct{ Content string }](f.T, []byte(follow.reply(f.T, "budget-read"))).Content, memControl)
+	limit := follow.estimate(f.T)
+	f.finish(c, "calibrate", "calibrate", root, follow)
+	f.stop(p, syscall.SIGTERM)
+	c, p = f.start("1", strconv.Itoa(limit))
+	root, _ = begin(c, "exact")
+	follow = f.model()
+	memEqual(f.T, "exact-fit serialized tool-loop charge", follow.estimate(f.T), limit)
+	f.finish(c, "exact", "exact", root, follow)
+	f.stop(p, syscall.SIGTERM)
+	c, p = f.start("1", strconv.Itoa(limit-1))
+	root, _ = begin(c, "over")
+	memEqual(f.T, "one-byte-over request refused", f.terminal(c, "over", "over").Error, "context_budget_exceeded")
+	memEqual(f.T, "oversize event committed", f.count(`SELECT count(*) FROM arclet_core.context_event WHERE root_task_id=$1 AND disposition='context_budget_exceeded'`, root), 1)
+	memEqual(f.T, "no over-budget second dispatch", f.calls.Load(), int64(5))
+	f.stop(p, syscall.SIGTERM)
+
+	c, _ = f.start("1", "8192")
+	// The prompt alone fits the mandatory budget. The escaped memory block
+	// is what pushes the mandatory message array across the boundary.
+	var mandatoryEntries []memEntry
+	for i := 1; i <= 7; i++ {
+		mandatoryEntries = append(mandatoryEntries, memEntry{fmt.Sprint(i), "user", escaped})
+	}
+	f.seed(mandatoryEntries)
+	calls := f.calls.Load()
+	root = f.submit(c, "mandatory", "mandatory", strings.Repeat("p", 7500))
+	memEqual(f.T, "mandatory budget refusal", f.terminal(c, "mandatory", "mandatory").Error, "context_budget_exceeded")
+	memEqual(f.T, "mandatory event", f.count(`SELECT count(*) FROM arclet_core.context_event WHERE root_task_id=$1
+		AND disposition='context_budget_exceeded' AND reason='mandatory'`, root), 1)
+	memEqual(f.T, "mandatory overflow never opens provider", f.calls.Load(), calls)
+}
+
+func (f *memFixture) compaction() {
+	c, p := f.start("1", "196608")
+	f.seed([]memEntry{{"1", "memory", memFact}})
+	const session = "compact"
+	var original string
+	for i, n := range []int{3600, 3600, 100, 100} {
+		id := fmt.Sprintf("history-%d", i)
+		root := f.submit(c, session, id, id+strings.Repeat("x", n))
+		m := f.model()
+		original = f.memoryBlock(m, memFact)
+		f.finish(c, session, id, root, m)
+	}
+	f.stop(p, syscall.SIGTERM)
+	c, _ = f.start("1", "8192")
+	root := f.submit(c, session, "compaction", strings.Repeat("c", 1500))
+	m := f.model()
+	if s := m.systems(f.T); len(s) != 1 || !strings.HasPrefix(s[0], "Summarize facts") || strings.Contains(string(memJSON(f.T, m)), memFact) {
+		f.Fatal("compaction leaf should summarize history without memory/skill injection")
+	}
+	m.finish()
+	m = f.model()
+	memEqual(f.T, "compaction preserved original system block", f.memoryBlock(m, memFact), original)
+	memEqual(f.T, "compaction committed nonempty coverage", f.count(`SELECT count(*) FROM arclet_core.context_event WHERE root_task_id=$1
+		AND disposition='compacted' AND jsonb_array_length(coverage)>0`, root), 1)
+	f.finish(c, session, "compaction", root, m)
+}
+
+func (f *memFixture) upgrade() {
+	// The runner pins all issued migrations. Apply exactly 0001–0007 and
+	// their checksums, then let the shipping migrator append only 0008.
+	files, err := filepath.Glob("../../internal/engine/migrations/000[1-7]_*.sql")
+	stepMust(f.T, err)
+	memEqual(f.T, "issued migration count", len(files), 7)
+	stepMust(f.T, pgx.BeginFunc(f.ctx, f.writer, func(tx pgx.Tx) error {
+		for i, file := range files {
+			data, err := os.ReadFile(file)
+			if err != nil {
+				return err
+			}
+			if _, err := tx.Exec(f.ctx, string(data), pgx.QueryExecModeSimpleProtocol); err != nil {
+				return err
+			}
+			if i == 0 {
+				if _, err := tx.Exec(f.ctx, `CREATE TABLE arclet_core.schema_version
+					(version integer PRIMARY KEY CHECK(version>0), checksum text NOT NULL CHECK(checksum COLLATE "C" ~ '^[0-9a-f]{64}$'))`); err != nil {
+					return err
+				}
+			}
+			if _, err := tx.Exec(f.ctx, `INSERT INTO arclet_core.schema_version VALUES($1,$2)`, i+1, fmt.Sprintf("%x", sha256.Sum256(data))); err != nil {
+				return err
+			}
+		}
+		return nil
+	}))
+	f.exec(`INSERT INTO arclet_core.session(id) VALUES ('old')`)
+	f.exec(`INSERT INTO arclet_core.lease(session_id) VALUES ('old')`)
+	f.exec(`INSERT INTO arclet_core.task(session_id,kind,state,input,result) VALUES ('old','turn','done','"old prompt"','{"text":"old reply"}')`)
+	f.exec(`INSERT INTO arclet_core.submission SELECT 'old','old',decode('abcd','hex'),id FROM arclet_core.task`)
+	f.exec(`INSERT INTO arclet_core.entry(session_id,task_id,kind,body) SELECT 'old',id,'inbox',jsonb_build_object('input',input) FROM arclet_core.task`)
+	f.exec(`INSERT INTO arclet_core.outbox(entry_id) SELECT id FROM arclet_core.entry`)
+	const rows = `SELECT jsonb_build_array(to_jsonb(s),to_jsonb(l),to_jsonb(t),to_jsonb(u),to_jsonb(e),to_jsonb(o))::text
+		FROM arclet_core.session s JOIN arclet_core.lease l ON l.session_id=s.id JOIN arclet_core.task t ON t.session_id=s.id
+		JOIN arclet_core.submission u ON u.task_id=t.id JOIN arclet_core.entry e ON e.task_id=t.id JOIN arclet_core.outbox o ON o.entry_id=e.id`
+	before := f.text(rows)
+	const ledger = `SELECT jsonb_agg(to_jsonb(v) ORDER BY version)::text FROM arclet_core.schema_version v WHERE version<=7`
+	oldLedger := f.text(ledger)
+	memEqual(f.T, "only 0007 before upgrade", f.count(`SELECT max(version) FROM arclet_core.schema_version`), 7)
+	catalog, err := os.ReadFile("../../internal/engine/migrations/catalog.sql")
+	stepMust(f.T, err)
+	_, err = f.db.Exec(f.ctx, "SET search_path = pg_catalog")
+	stepMust(f.T, err)
+	memEqual(f.T, "issued 0007 catalog", f.text(string(catalog)), "39ba2a86fead8660fa5480feab39936602bf10cb89aab9421f8a13d11cdd1bb6")
+	plan, err := engine.Migrate(f.ctx, f.pool, true, nil)
+	stepMust(f.T, err)
+	if !reflect.DeepEqual(plan, []string{"apply 0008_memory.sql"}) {
+		f.Fatalf("upgrade plan: %v", plan)
+	}
+	memEqual(f.T, "plan did not change old rows", f.text(rows), before)
+	_, err = engine.Migrate(f.ctx, f.pool, false, nil)
+	stepMust(f.T, err)
+	stepMust(f.T, engine.SchemaReady(f.ctx, f.pool))
+	memEqual(f.T, "old rows survive 0008 exactly", f.text(rows), before)
+	memEqual(f.T, "issued ledger unchanged", f.text(ledger), oldLedger)
+	memEqual(f.T, "0008 added once", f.count(`SELECT count(*) FROM arclet_core.schema_version WHERE version=8`), 1)
+	f.start("0", "196608")
+	memEqual(f.T, "no migration-derived memory", f.state(), memState{0, "[]"})
+
+	// Entirely synthetic snapshot; no live Hermes state is read.
+	path := filepath.Join(f.home, "archive-fixture.db")
+	archive, err := sql.Open("sqlite", path)
+	stepMust(f.T, err)
+	_, err = archive.Exec(`CREATE TABLE sessions(id TEXT PRIMARY KEY, title TEXT, parent_session_id TEXT, started_at REAL NOT NULL, ended_at REAL, end_reason TEXT);
+		CREATE TABLE messages(id INTEGER PRIMARY KEY, session_id TEXT NOT NULL, role TEXT NOT NULL, content TEXT, tool_calls TEXT, timestamp REAL NOT NULL);
+		INSERT INTO sessions(id,started_at) VALUES ('d3-archive',1);
+		INSERT INTO messages VALUES (1,'d3-archive','user','remember the archive sample',NULL,1),
+		(2,'d3-archive','assistant','archived reply',NULL,2),(3,'d3-archive','tool','inert historical tool',NULL,3)`)
+	stepMust(f.T, errors.Join(err, archive.Close()))
+	f.Setenv("ARCLET_DSN", f.dsn)
+	stepMust(f.T, run(f.ctx, []string{"import", "hermes", "--from", path, "--apply"}, nil, io.Discard))
+	memEqual(f.T, "archive commits exactly two message texts and inert tool", f.count(`SELECT count(*) FROM arclet_core.hermes_message`), 3)
+	memEqual(f.T, "archive produced no executable tasks", f.count(`SELECT count(*) FROM arclet_core.task`), 1)
+	memEqual(f.T, "archive produced no tool intents", f.count(`SELECT count(*) FROM arclet_core.intent`), 0)
+	memEqual(f.T, "archive produced no standing memory", f.state(), memState{0, "[]"})
+	memEqual(f.T, "archive did not open provider", f.calls.Load(), int64(0))
+}
+
+// O1 is first and uses only APIs and schema on the adopted tree. Its Fatal
+// stops that arm alone, preserving the GREEN-only census in the RED receipt.
+func TestStandingMemory(t *testing.T) {
+	if os.Getenv("ARCLET_D3_CHILD") == "1" {
+		ctx, stop := signal.NotifyContext(t.Context(), syscall.SIGTERM)
+		defer stop()
+		stepMust(t, run(ctx, []string{"serve"}, nil, io.Discard))
+		return
+	}
+	mode := os.Args[len(os.Args)-1]
+	if mode != "red" && mode != "green" {
+		t.Fatal("fixture requires explicit red|green argv")
+	}
+	t.Run("O1_committed_memory_approval", func(t *testing.T) { memNew(t, true).o1(mode == "green") })
+	for _, arm := range []struct {
+		name   string
+		schema bool
+		run    func(*memFixture)
+	}{
+		{"O2_off_and_bypass", true, (*memFixture).o2},
+		{"O3_shape_and_match", true, (*memFixture).o3},
+		{"O4_caps_and_stale_races", true, (*memFixture).o4},
+		{"O5_frozen_injection", true, (*memFixture).o5},
+		{"O6_retry_and_corruption", true, (*memFixture).o6},
+		{"O7_intent_commit_rollback", true, func(f *memFixture) { f.crashAtCommit("intent") }},
+		{"O7_post_intent_pre_effect_crash", true, func(f *memFixture) { f.crashAtCommit("effect") }},
+		{"O7_off_before_replay", true, func(f *memFixture) { f.crashAtCommit("off") }},
+		{"O7_effect_commit_ack_loss", true, (*memFixture).lostEffectACK},
+		{"O8_review_stop_and_reoffer", true, (*memFixture).o8},
+		{"M2_install_discriminator", true, (*memFixture).m2},
+		{"O9_home_and_cli", true, (*memFixture).o9},
+		{"O10_budget", true, (*memFixture).budget},
+		{"O10_compaction", true, (*memFixture).compaction},
+		{"O10_upgrade_and_archive", false, (*memFixture).upgrade},
+	} {
+		t.Run(arm.name, func(t *testing.T) {
+			if mode == "red" {
+				t.Skip("GREEN only: " + arm.name)
+			}
+			arm.run(memNew(t, arm.schema))
+		})
+	}
+}

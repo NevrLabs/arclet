@@ -1,0 +1,107 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestEditorRevokeDuringCommit(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 12*time.Second)
+	defer cancel()
+	opened, release := make(chan struct{}, 1), make(chan struct{})
+	e, client := editorHTTPFixture(t, func(ctx context.Context, _ json.RawMessage) (io.ReadCloser, error) {
+		opened <- struct{}{}
+		select {
+		case <-release:
+			return io.NopCloser(strings.NewReader("fixture answer")), nil
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	})
+	const base = "http://arclet/session/during-commit"
+	token := strings.Repeat("a", 32) // synthetic
+	stepMust(t, e.CreateSession(ctx, "during-commit"))
+	// This trigger fires only on COMMIT, after submitTx has bound the provisional root.
+	_, err := e.Pool.Exec(ctx, `
+		CREATE FUNCTION arclet_core.fixture_hold_commit() RETURNS trigger LANGUAGE plpgsql AS $$
+		BEGIN
+			PERFORM pg_catalog.pg_advisory_xact_lock(139470, 1);
+			RETURN NULL;
+		END;
+		$$;
+		CREATE CONSTRAINT TRIGGER fixture_hold_commit
+		AFTER INSERT ON arclet_core.submission DEFERRABLE INITIALLY DEFERRED
+		FOR EACH ROW WHEN (NEW.session_id='during-commit' AND NEW.request_id='root')
+		EXECUTE FUNCTION arclet_core.fixture_hold_commit();`)
+	stepMust(t, err)
+	lock, err := e.Pool.Begin(ctx)
+	stepMust(t, err)
+	defer lock.Rollback(context.WithoutCancel(ctx))
+	_, err = lock.Exec(ctx, `SELECT pg_catalog.pg_advisory_xact_lock(139470, 1)`)
+	stepMust(t, err)
+	var locker int32
+	stepMust(t, lock.QueryRow(ctx, `SELECT pg_catalog.pg_backend_pid()`).Scan(&locker))
+
+	var ack map[string]json.RawMessage
+	submitted := make(chan error, 1)
+	go func() {
+		submitted <- exchangeEditor(ctx, client, http.MethodPost, base, &turn{Request: "root", Prompt: "hello"}, &ack, token, http.StatusAccepted)
+	}()
+	blocked := func() bool {
+		var waiting bool
+		stepMust(t, e.Pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_stat_activity
+			WHERE datname=current_database() AND lower(query)='commit' AND wait_event_type='Lock'
+			AND $1::integer = ANY(pg_catalog.pg_blocking_pids(pid)))`, locker).Scan(&waiting))
+		return waiting
+	}
+	stepWait(t, "exact admission blocked inside COMMIT", blocked)
+	const root = `FROM arclet_core.submission s JOIN arclet_core.task t ON t.id=s.task_id
+		WHERE s.session_id='during-commit' AND s.request_id='root'`
+	post := func(suffix string, want int) {
+		t.Helper()
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, base+suffix, nil)
+		stepMust(t, err)
+		req.Header.Set(editorTokenHeader, token)
+		res, err := client.Do(req)
+		stepMust(t, err)
+		defer res.Body.Close()
+		if res.StatusCode != want {
+			t.Fatalf("%s: HTTP %d, want %d", suffix, res.StatusCode, want)
+		}
+	}
+	post("/root/editor/revoke", http.StatusNoContent)
+	post("/root/editor/revoke", http.StatusNotFound)
+	var visible bool
+	stepMust(t, e.Pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 `+root+`)`).Scan(&visible))
+	if visible || !blocked() {
+		t.Fatal("revoke did not finish while the inserted root was still uncommitted")
+	}
+	stepMust(t, lock.Commit(ctx))
+	select {
+	case err := <-submitted:
+		stepMust(t, err)
+	case <-ctx.Done():
+		t.Fatal("original admission did not complete after COMMIT was released")
+	}
+	if _, granted := ack["editorAccepted"]; granted || string(ack["request"]) != `"root"` {
+		t.Fatal("original admission did not commit as text-only")
+	}
+	select {
+	case <-opened:
+	case <-ctx.Done():
+		t.Fatal("revoked admission did not open its text model")
+	}
+	post("/root/live", http.StatusNotFound)
+	close(release)
+	stepWait(t, "one answer on the original root", func() bool {
+		var settled bool
+		stepMust(t, e.Pool.QueryRow(ctx, `SELECT t.state='done' AND coalesce(t.result->>'text'='fixture answer',false)
+			AND (SELECT count(*) FROM arclet_core.entry WHERE task_id=t.id AND kind='answer')=1 `+root).Scan(&settled))
+		return settled
+	})
+}

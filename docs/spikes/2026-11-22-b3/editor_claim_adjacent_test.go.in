@@ -1,0 +1,121 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestEditorClaimAdjacentRoots(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+	defer cancel()
+	opened := make(chan string, 2)
+	release := make(chan struct{})
+	e, client := editorHTTPFixture(t, func(ctx context.Context, raw json.RawMessage) (io.ReadCloser, error) {
+		var input struct {
+			Messages []struct{ Role, Content string }
+			Tools    []json.RawMessage
+		}
+		if json.Unmarshal(raw, &input) != nil || len(input.Messages) == 0 || len(input.Tools) != 0 {
+			t.Error("expected a text-only model request")
+			return nil, context.Canceled
+		}
+		prompt := input.Messages[len(input.Messages)-1].Content
+		select {
+		case opened <- prompt:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+		if prompt == "first" {
+			select {
+			case <-release:
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+		}
+		return io.NopCloser(strings.NewReader(prompt + " answer")), nil
+	})
+	const token = "0123456789abcdef0123456789abcdef" // synthetic
+	call := func(path, body, header string, status int) string {
+		t.Helper()
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://arclet"+path, strings.NewReader(body))
+		stepMust(t, err)
+		if header != "" {
+			req.Header.Set(editorTokenHeader, header)
+		}
+		res, err := client.Do(req)
+		stepMust(t, err)
+		defer res.Body.Close()
+		b, err := io.ReadAll(res.Body)
+		stepMust(t, err)
+		if res.StatusCode != status {
+			t.Fatalf("%s: HTTP %d, want %d", path, res.StatusCode, status)
+		}
+		return string(b)
+	}
+	waitOpen := func(want string) {
+		t.Helper()
+		select {
+		case prompt := <-opened:
+			if prompt != want {
+				t.Fatal("model opened for the wrong root")
+			}
+		case <-ctx.Done():
+			t.Fatal("model did not open")
+		}
+	}
+	if strings.Contains(call("/session/s", `{"request":"plain","prompt":"first"}`, "", 202), `"editorAccepted"`) {
+		t.Fatal("plain root advertised editor acceptance")
+	}
+	waitOpen("first")
+	if !strings.Contains(call("/session/s", `{"request":"paired","prompt":"second"}`, token, 202), `"editorAccepted":true`) {
+		t.Fatal("successor lacked editor acceptance")
+	}
+	const states = `SELECT p.task_id, n.task_id, pt.state, nt.state
+		FROM arclet_core.submission p JOIN arclet_core.task pt ON pt.id=p.task_id
+		JOIN arclet_core.submission n ON n.session_id=p.session_id AND n.request_id='paired'
+		JOIN arclet_core.task nt ON nt.id=n.task_id WHERE p.session_id='s' AND p.request_id='plain'`
+	var plain, paired int64
+	var pstate, nstate string
+	stepMust(t, e.Pool.QueryRow(ctx, states).Scan(&plain, &paired, &pstate, &nstate))
+	if plain >= paired || pstate != "running" || nstate != "ready" {
+		t.Fatal("fixture did not queue a successor behind the running root")
+	}
+	if call("/session/s/plain/live", "", token, 404) != "404 page not found\n" {
+		t.Fatal("successor token was not uniformly refused on its predecessor")
+	}
+	close(release)
+	stepWait(t, "plain settlement and successor first pick", func() bool {
+		var ready bool
+		stepMust(t, e.Pool.QueryRow(ctx, `SELECT EXISTS (
+			SELECT 1 FROM arclet_core.task p JOIN arclet_core.task n ON n.id=$2
+			JOIN arclet_core.attempt a ON a.task_id=n.id AND a.attempt_no=1
+			WHERE p.id=$1 AND p.result->>'text'='first answer' AND n.state='running' AND a.state='running')`, plain, paired).Scan(&ready))
+		return ready
+	})
+	select {
+	case <-opened:
+		t.Fatal("successor opened without its own holder confirmation")
+	case <-time.After(150 * time.Millisecond):
+	}
+	call("/session/s/paired/live", "", token, 200)
+	waitOpen("second")
+	stepWait(t, "successor text settlement", func() bool {
+		var settled bool
+		stepMust(t, e.Pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM arclet_core.task
+			WHERE id=$1 AND result->>'text'='second answer')`, paired).Scan(&settled))
+		return settled
+	})
+	var answers, tasks, intents int
+	stepMust(t, e.Pool.QueryRow(ctx, `SELECT
+		(SELECT count(*) FROM arclet_core.entry WHERE session_id='s' AND kind='answer'),
+		(SELECT count(*) FROM arclet_core.task WHERE session_id='s'),
+		(SELECT count(*) FROM arclet_core.intent i JOIN arclet_core.task t ON t.id=i.task_id WHERE t.session_id='s')`).Scan(&answers, &tasks, &intents))
+	if answers != 2 || tasks != 2 || intents != 0 {
+		t.Fatalf("answers/tasks/intents = %d/%d/%d, want 2/2/0", answers, tasks, intents)
+	}
+}

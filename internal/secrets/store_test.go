@@ -57,10 +57,13 @@ func TestReadToken(t *testing.T) {
 	}
 }
 
+const testOrigin = "https://a.example:443"
+
 func TestSealWireFormat(t *testing.T) {
+	origin := testOrigin
 	key := make([]byte, 32)
 	token := bytes.Repeat([]byte{'a'}, 4096)
-	sealed, err := seal(key, "fixture", token)
+	sealed, err := seal(key, "fixture", origin, token)
 	if err != nil || len(sealed) != 24+len(token)+16 {
 		t.Fatal("max token not sealed with nonce and tag")
 	}
@@ -68,33 +71,40 @@ func TestSealWireFormat(t *testing.T) {
 	if err != nil {
 		t.Fatal("invalid fixture key")
 	}
-	plain, err := aead.Open(nil, sealed[:24], sealed[24:], []byte("arclet:provider:v1:fixture"))
+	plain, err := aead.Open(nil, sealed[:24], sealed[24:], []byte("arclet:provider:v2:fixture\x00"+testOrigin))
 	if err != nil || !bytes.Equal(plain, token) {
 		t.Fatal("sealed value not compatible with the nonce prefix and exact AAD")
 	}
-	got, err := unseal(key, "fixture", sealed)
+	got, err := unseal(key, "fixture", &origin, sealed)
 	if err != nil || got != string(token) {
 		t.Fatal("max token failed round trip")
 	}
-	other, err := seal(key, "fixture", token)
+	other, err := seal(key, "fixture", origin, token)
 	if err != nil || len(other) != len(sealed) || bytes.Equal(sealed[:24], other[:24]) {
 		t.Fatal("seal did not generate a fresh nonce")
 	}
-	short, err := seal(key, "fixture", []byte("!"))
+	short, err := seal(key, "fixture", origin, []byte("!"))
 	if err != nil || len(short) != 24+1+16 {
 		t.Fatal("one-byte token failed to seal")
 	}
-	if got, err := unseal(key, "fixture", short); err != nil || got != "!" {
+	if got, err := unseal(key, "fixture", &origin, short); err != nil || got != "!" {
 		t.Fatal("one-byte token failed round trip")
 	}
 }
 
 func TestUnsealRejectsInvalidRecords(t *testing.T) {
+	origin := testOrigin
 	key := make([]byte, 32)
 	wrongKey := bytes.Repeat([]byte{1}, 32)
-	sealed, err := seal(key, "fixture", []byte("abc"))
+	sealed, err := seal(key, "fixture", origin, []byte("abc"))
 	if err != nil {
 		t.Fatal("could not seal fixture token")
+	}
+	otherOrigin := "https://b.example:443"
+	for _, binding := range []*string{&otherOrigin, nil} {
+		if got, err := unseal(key, "fixture", binding, sealed); err == nil || got != "" {
+			t.Fatal("bound envelope accepted a different origin or legacy AAD")
+		}
 	}
 	badNonce, badTag := bytes.Clone(sealed), bytes.Clone(sealed)
 	badNonce[0] ^= 1
@@ -106,7 +116,7 @@ func TestUnsealRejectsInvalidRecords(t *testing.T) {
 	nonce := make([]byte, aead.NonceSize())
 	makeRecord := func(plain []byte) []byte {
 		nonce[0]++
-		return aead.Seal(bytes.Clone(nonce), nonce, plain, []byte("arclet:provider:v1:fixture"))
+		return aead.Seal(bytes.Clone(nonce), nonce, plain, []byte("arclet:provider:v2:fixture\x00"+testOrigin))
 	}
 	for _, tc := range []struct {
 		test, name string
@@ -124,17 +134,17 @@ func TestUnsealRejectsInvalidRecords(t *testing.T) {
 		{"authenticated space", "fixture", key, makeRecord([]byte("abc def"))},
 	} {
 		t.Run(tc.test, func(t *testing.T) {
-			if got, err := unseal(tc.key, tc.name, tc.data); err == nil || got != "" {
+			if got, err := unseal(tc.key, tc.name, &origin, tc.data); err == nil || got != "" {
 				t.Fatal("invalid record accepted or plaintext returned")
 			}
 		})
 	}
 	for _, token := range [][]byte{nil, []byte("abc\n"), bytes.Repeat([]byte{'a'}, 4097)} {
-		if got, err := seal(key, "fixture", token); err == nil || got != nil {
+		if got, err := seal(key, "fixture", origin, token); err == nil || got != nil {
 			t.Fatal("invalid input was sealed")
 		}
 	}
-	if got, err := seal(key[:31], "fixture", []byte("abc")); err == nil || got != nil {
+	if got, err := seal(key[:31], "fixture", origin, []byte("abc")); err == nil || got != nil {
 		t.Fatal("invalid key accepted")
 	}
 }
@@ -216,6 +226,30 @@ func TestInitKeyRetriesDirectorySync(t *testing.T) {
 				t.Fatal("retry did not preserve the published key")
 			}
 		})
+	}
+}
+
+func TestReadKeyReportsDescriptorExhaustion(t *testing.T) {
+	home := t.TempDir()
+	if err := InitKey(home); err != nil {
+		t.Fatal(err)
+	}
+	// Do not run in parallel: lower the limit only for the key read.
+	var original syscall.Rlimit
+	if err := syscall.Getrlimit(syscall.RLIMIT_NOFILE, &original); err != nil {
+		t.Fatal(err)
+	}
+	limited := original
+	limited.Cur = 3 // stdin, stdout, and stderr already occupy these slots
+	if err := syscall.Setrlimit(syscall.RLIMIT_NOFILE, &limited); err != nil {
+		t.Fatal(err)
+	}
+	key, err := ReadKey(home)
+	if restore := syscall.Setrlimit(syscall.RLIMIT_NOFILE, &original); restore != nil {
+		t.Fatal(restore)
+	}
+	if key != nil || err == nil || err.Error() != "cannot open secret key: too many open files" {
+		t.Fatalf("descriptor exhaustion should refuse with a path-free diagnostic, got %v", err)
 	}
 }
 

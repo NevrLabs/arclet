@@ -6,12 +6,12 @@ import (
 	"context"
 	"crypto/sha256"
 	"crypto/tls"
-	_ "embed"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net/netip"
 	"net/url"
+	"os"
 	"strconv"
 	"strings"
 	"sync"
@@ -22,9 +22,6 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
-
-//go:embed schema.sql
-var Schema string
 
 // Limits are the ADR 0001 defaults (unmeasured); tests shorten some.
 type Limits struct {
@@ -107,6 +104,20 @@ type Engine struct {
 	Model    Model
 	Skill    string // operator skill snapshot for turns the gateway admits itself (schedules)
 
+	ContextTokens int            // zero uses the default; set before admitting work
+	InputProfile  *InputProfile  // immutable operator-installed route; nil means text only
+	standing      *memoryInstall // bound by the standalone gateway before workers start
+
+	// EditorReady waits for local holder confirmation of a picked root and
+	// returns its original deadline, or zero. Set before starting workers.
+	EditorReady func(context.Context, string, int64) time.Time
+	// EditorDeclarationCurrent checks the exact live gateway entry for the
+	// fixed declaration, inert spawn and intent. No I/O or wait; set before workers.
+	EditorDeclarationCurrent func(session string, root int64, originalDeadline time.Time) bool
+	// EditorRelay is called only by the child attempt that acknowledged fresh
+	// intent. It owns the in-memory gateway slot, not durable settlement.
+	EditorRelay func(EditorStart) (EditorReceipt, error)
+
 	// test hooks
 	noRenew            bool              // no background renewal
 	trace              func(string, int) // engine events
@@ -147,17 +158,23 @@ const (
 	outDone
 	outSleep
 	outSpawn
+	outNoop // no further settlement (reserved child already handled)
 )
 
 type Outcome struct {
-	kind       outKind
-	checkpoint json.RawMessage
-	result     json.RawMessage
-	signal     string
-	until      *time.Time
-	childKind  string
-	childInput json.RawMessage
-	bind       *string
+	kind           outKind
+	checkpoint     json.RawMessage
+	result         json.RawMessage
+	signal         string
+	until          *time.Time
+	childKind      string
+	childInput     json.RawMessage
+	bind           *string
+	omission       *contextOmission
+	compact        *compactInput // only the turn planner may spawn this kind
+	contextRefusal bool
+	memoryBound    bool
+	memoryStep     *toolInput // settle a standing-memory prepare or effect under the attempt fence
 }
 
 // Bound binds a sleep to the hash of the resolved arguments it approves; a
@@ -199,86 +216,154 @@ func Spawn(cp any, kind string, input any) Outcome {
 // ---- sessions and admission -------------------------------------------------
 
 func (e *Engine) CreateSession(ctx context.Context, id string) error {
-	_, err := e.Pool.Exec(ctx, `WITH s AS (INSERT INTO arclet_core.session(id) VALUES ($1) ON CONFLICT DO NOTHING RETURNING id)
+	return createSession(ctx, e.Pool, id)
+}
+
+func createSession(ctx context.Context, db interface {
+	Exec(context.Context, string, ...any) (pgconn.CommandTag, error)
+}, id string) error {
+	_, err := db.Exec(ctx, `WITH s AS (INSERT INTO arclet_core.session(id) VALUES ($1) ON CONFLICT DO NOTHING RETURNING id)
 		INSERT INTO arclet_core.lease(session_id) SELECT id FROM s`, id)
 	return err
+}
+
+func lockSessionAdmission(ctx context.Context, tx pgx.Tx, session string) error {
+	var one int
+	return tx.QueryRow(ctx, `SELECT 1 FROM arclet_core.session WHERE id=$1 FOR NO KEY UPDATE`, session).Scan(&one)
 }
 
 // Submit admits a task and its inbox entry exactly once per (session, requestID).
 func (e *Engine) Submit(ctx context.Context, session, requestID, kind string, input any) (int64, error) {
 	raw := mustJSON(input)
-	return e.submit(ctx, session, requestID, kind, raw, raw)
-}
-
-func (e *Engine) submit(ctx context.Context, session, requestID, kind string, raw, request json.RawMessage) (int64, error) {
-	var id int64
-	err := pgx.BeginFunc(ctx, e.Pool, func(tx pgx.Tx) error {
-		var err error
-		id, err = e.submitTx(ctx, tx, session, requestID, kind, raw, request)
-		return err
-	})
+	id, _, err := e.submit(ctx, session, requestID, kind, raw, raw, nil)
 	return id, err
 }
 
+func (e *Engine) submit(ctx context.Context, session, requestID, kind string, raw, request json.RawMessage, candidate func(int64)) (int64, bool, error) {
+	var id int64
+	var inserted bool
+	err := pgx.BeginFunc(ctx, e.Pool, func(tx pgx.Tx) error {
+		var err error
+		id, inserted, err = e.submitTx(ctx, tx, session, requestID, kind, raw, request, candidate)
+		return err
+	})
+	return id, inserted && err == nil, err
+}
+
 // submitTx is admission inside an existing transaction; FireDueSchedules uses
-// it so the occurrence claim and its admission commit together.
-func (e *Engine) submitTx(ctx context.Context, tx pgx.Tx, session, requestID, kind string, raw, request json.RawMessage) (int64, error) {
+// it so the occurrence claim and its admission commit together. The insert
+// flag is provisional until the caller successfully commits.
+func (e *Engine) submitTx(ctx context.Context, tx pgx.Tx, session, requestID, kind string, raw, request json.RawMessage, candidate func(int64)) (int64, bool, error) {
 	if requestID == "" {
-		return 0, errors.New("request_id is required")
+		return 0, false, errors.New("request_id is required")
+	}
+	if kind == compactKind || kind == subagentKind {
+		return 0, false, errors.New("reserved task kind")
+	}
+	var media storedTurn
+	var structured bool
+	if kind == TurnKind {
+		var refusal *InputRefusal
+		media, structured, refusal = decodePartsTurn(raw, false)
+		if refusal != nil {
+			return 0, false, refusal
+		}
+		if structured {
+			request = mustJSON(media.partInput)
+		}
 	}
 	h := sha256.Sum256(append([]byte(kind+"\x00"), request...))
 	if kind == TurnKind || kind == MemoryKind {
 		// Allocate in commit order within a conversation. A higher turn ID
 		// must not become runnable while a lower turn ID is still invisible.
-		var one int
-		if err := tx.QueryRow(ctx, `SELECT 1 FROM arclet_core.session WHERE id=$1 FOR NO KEY UPDATE`, session).Scan(&one); err != nil {
-			return 0, err
+		if err := lockSessionAdmission(ctx, tx, session); err != nil {
+			return 0, false, err
 		}
 	}
 	var id int64
 	if err := tx.QueryRow(ctx, `SELECT nextval('arclet_core.task_id_seq')`).Scan(&id); err != nil {
-		return 0, err
+		return 0, false, err
 	}
 	tag, err := tx.Exec(ctx, `INSERT INTO arclet_core.submission(session_id, request_id, payload_hash, task_id)
 		VALUES ($1,$2,$3,$4) ON CONFLICT DO NOTHING`, session, requestID, h[:], id)
 	if err != nil {
-		return 0, err
+		return 0, false, err
 	}
 	if tag.RowsAffected() == 1 {
+		if kind == TurnKind {
+			if structured {
+				// Recheck authority only for a new insert. An exact retry can
+				// recover its original ID even after the route is withdrawn.
+				if refusal := e.InputProfile.checkAdmission(media.Parts); refusal != nil {
+					return 0, false, refusal
+				}
+				media.InputRoute = e.InputProfile.route()
+			} else {
+				in, _, ok := decodeTurn(raw)
+				if !ok {
+					return 0, false, errors.New("invalid turn input")
+				}
+				media.turnInput = in
+			}
+			policy := defaultContextPolicy()
+			if e.ContextTokens != 0 {
+				policy.Tokens, policy.Explicit = e.ContextTokens, true
+			}
+			if !policy.valid() {
+				return 0, false, errors.New("invalid context window")
+			}
+			skill, err := freezeSkill(ctx, tx, session, &media)
+			if err != nil {
+				return 0, false, err
+			}
+			pin, err := e.freezeMemory(ctx, tx)
+			if err != nil {
+				return 0, false, err
+			}
+			raw = mustJSON(struct {
+				storedTurn
+				Budget        contextPolicy   `json:"context_budget"`
+				Memory        *memorySnapshot `json:"memory_snapshot,omitempty"`
+				SkillSnapshot *skillSnapshot  `json:"skill_snapshot,omitempty"`
+			}{media, policy, pin, skill})
+		}
 		_, err = tx.Exec(ctx, `WITH task AS (
 			INSERT INTO arclet_core.task(id, session_id, kind, input) VALUES ($1,$2,$3,$4) RETURNING id
 		), inbox AS (
 			INSERT INTO arclet_core.entry(session_id, task_id, kind, body)
-			SELECT $2, id, 'inbox', jsonb_build_object('request_id', $5::text, 'kind', $3::text, 'input', $4::jsonb)
+			SELECT $2, id, 'inbox', jsonb_build_object('request_id', $5::text, 'kind', $3::text, 'input', CASE WHEN $3::text='turn' THEN $4::jsonb-ARRAY['memory_snapshot','skill_snapshot','skill'] ELSE $4::jsonb END)
 			FROM task RETURNING id
 		)
 		INSERT INTO arclet_core.outbox(entry_id) SELECT id FROM inbox`, id, session, kind, raw, requestID)
 		if err != nil {
-			return 0, err
+			return 0, false, err
+		}
+		if candidate != nil && kind == TurnKind {
+			candidate(id)
 		}
 		if e.beforeSubmitCommit != nil {
 			e.beforeSubmitCommit()
 		}
-		return id, nil
+		return id, true, nil
 	}
 	var prev []byte
 	if err := tx.QueryRow(ctx, `SELECT payload_hash, task_id FROM arclet_core.submission WHERE session_id=$1 AND request_id=$2`,
 		session, requestID).Scan(&prev, &id); err != nil {
-		return 0, err
+		return 0, false, err
 	}
 	if string(prev) != string(h[:]) {
-		return 0, ErrConflict
+		return 0, false, ErrConflict
 	}
-	return id, nil
+	return id, false, nil
 }
 
-// Cancel settles exactly one admitted turn or memory command. The task row
-// serializes this transition with pick, finish, drain and recovery. A terminal
-// task is untouched; a missing pair returns pgx.ErrNoRows. No lease ownership
-// is needed to send Stop, but take the lease lock first to order with takeover.
+// Cancel settles one admitted turn or memory command and its unfinished engine
+// children, and discards settled editor projections. It takes
+// the lease lock before the root and children, without requiring ownership.
+// A terminal admission is untouched; a missing pair returns pgx.ErrNoRows.
 func (e *Engine) Cancel(ctx context.Context, session, request string) error {
 	return pgx.BeginFunc(ctx, e.Pool, func(tx pgx.Tx) error {
-		if err := lockRow(ctx, tx, "SHARE", session); errors.Is(err, ErrNoSession) {
+		if err := lockRow(ctx, tx, "NO KEY UPDATE", session); errors.Is(err, ErrNoSession) {
 			return pgx.ErrNoRows
 		} else if err != nil {
 			return err
@@ -294,12 +379,36 @@ func (e *Engine) Cancel(ctx context.Context, session, request string) error {
 		if state == "done" || state == "faulted" {
 			return nil
 		}
-		// Keep the task terminal without a schema migration. Cancelled results
-		// have no text and aren't replayed into the next model call.
-		if _, err := tx.Exec(ctx, `UPDATE arclet_core.task SET state='done', result='{"cancelled":true}' WHERE id=$1`, id); err != nil {
-			return err
-		}
-		if _, err := tx.Exec(ctx, `UPDATE arclet_core.attempt SET state='done' WHERE task_id=$1 AND state='running'`, id); err != nil {
+		// Only unfinished tasks are stopped. Discard settled editor projections
+		// separately in the same transaction, without rewriting their attempts.
+		if _, err := tx.Exec(ctx, `WITH editor_children AS (
+			SELECT id FROM arclet_core.task WHERE parent_id=$1 AND session_id=$2
+			AND kind='tool' AND input->>'tool'=$3
+		), stopped AS (
+			UPDATE arclet_core.task SET state='done', result='{"cancelled":true}',
+				checkpoint=CASE WHEN id=$1 AND EXISTS (SELECT 1 FROM editor_children)
+					THEN jsonb_build_object('steps', checkpoint->'steps')
+					WHEN wait_signal=$4 AND jsonb_typeof(checkpoint)='object'
+					THEN checkpoint - ARRAY['approval','approval_draft','approval_operation']
+					WHEN checkpoint ? 'context_child_id' THEN checkpoint - ARRAY['context_child_id','context_wait_phase']
+					WHEN id=$1 AND checkpoint ?| ARRAY['subagent_child_id','subagent_wait_phase']
+						THEN checkpoint - ARRAY['subagent_child_id','subagent_wait_phase']
+					ELSE checkpoint END,
+			signal_value=CASE WHEN wait_signal=$4 OR checkpoint ? 'context_child_id'
+						OR (id=$1 AND (checkpoint ?| ARRAY['subagent_child_id','subagent_wait_phase']
+							OR EXISTS (SELECT 1 FROM editor_children))) THEN NULL ELSE signal_value END,
+			wait_result=CASE WHEN wait_signal=$4 OR checkpoint ? 'context_child_id'
+						OR (id=$1 AND (checkpoint ?| ARRAY['subagent_child_id','subagent_wait_phase']
+							OR EXISTS (SELECT 1 FROM editor_children))) THEN NULL ELSE wait_result END
+			WHERE (id=$1 OR (parent_id=$1 AND kind IN ('tool',$5,$6) AND session_id=$2))
+			AND state NOT IN ('done','faulted') RETURNING id
+		), discarded AS (
+			UPDATE arclet_core.task SET result='{"discarded":"parent_cancelled"}'
+			WHERE id IN (SELECT id FROM editor_children) AND state IN ('done','faulted')
+			AND result->'providers' IS NOT NULL
+		)
+		UPDATE arclet_core.attempt SET state='done'
+		WHERE task_id IN (SELECT id FROM stopped) AND state='running'`, id, session, editorToolName, approvalSignal, compactKind, subagentKind); err != nil {
 			return err
 		}
 		_, err := tx.Exec(ctx, `SELECT pg_notify('arclet_session', $1)`, session)
@@ -343,23 +452,143 @@ func (l *Lease) runAdmission(ctx context.Context, t *task) error {
 			}
 		}
 	}()
-	err := l.run(work, t)
+	var err error
+	firstClaim := t.kind == TurnKind && t.parent == nil && t.phase == 0 && t.attempt == 1 && l.e.EditorReady != nil
+	if firstClaim {
+		err = l.claimEditor(work, t)
+		if cancelled() {
+			return nil
+		}
+	}
+	if err == nil && work.Err() == nil {
+		if firstClaim && l.draining.Load() {
+			err = l.drainAttempt(work, t, nil)
+		} else {
+			err = l.run(work, t)
+		}
+	} else if err == nil {
+		err = context.Cause(work)
+	}
 	if errors.Is(context.Cause(work), errAdmissionCancelled) {
 		return nil // Already durable; keep driving other admissions.
 	}
 	return err
 }
 
+// claimEditor waits without a transaction. The lease lock then orders the
+// exact running attempt check against Cancel and takeover. Later actions must
+// recheck both durable and live state; this is only the initial claim.
+func (l *Lease) claimEditor(ctx context.Context, t *task) error {
+	if l.draining.Load() {
+		return nil
+	}
+	// Wake only the holder wait. Drain still needs ctx to settle the attempt.
+	wait, cancel := context.WithCancel(ctx)
+	stop := context.AfterFunc(l.drainCtx, cancel)
+	deadline := l.e.EditorReady(wait, l.Session, t.id)
+	stop()
+	cancel()
+	if ctx.Err() != nil || l.draining.Load() || !time.Now().Before(deadline) {
+		return nil
+	}
+	var current bool
+	err := l.Commit(ctx, func(tx pgx.Tx) (err error) {
+		current, err = l.turnAttemptCurrent(ctx, tx, t.id, 0, 1)
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	if !current {
+		return ErrFenced
+	}
+	if ctx.Err() == nil && !l.draining.Load() && time.Now().Before(deadline) {
+		l.editorRoot, l.editorDeadline = t.id, deadline
+		l.editorBatch, l.editorSpawnSpent, l.editorChild, l.editorPending = nil, false, 0, false
+	}
+	return nil
+}
+
+// turnAttemptCurrent checks the exact current root/attempt under the lease fence.
+func (l *Lease) turnAttemptCurrent(ctx context.Context, tx pgx.Tx, id int64, phase, attempt int) (current bool, err error) {
+	err = tx.QueryRow(ctx, `SELECT EXISTS (
+		SELECT 1 FROM arclet_core.task t JOIN arclet_core.attempt a ON a.task_id=t.id
+		WHERE t.id=$1 AND t.session_id=$2 AND t.parent_id IS NULL AND t.kind=$3
+		AND t.phase=$6 AND t.state='running' AND a.attempt_no=$7 AND a.state='running'
+		AND a.runtime_id=$4 AND a.lease_generation=$5
+		AND a.attempt_no=(SELECT max(attempt_no) FROM arclet_core.attempt WHERE task_id=t.id)
+		)`, id, l.Session, TurnKind, l.e.Runtime, l.Gen, phase, attempt).Scan(&current)
+	return current, err
+}
+
+func (l *Lease) editorDeclarationLive(ctx context.Context) bool {
+	return ctx.Err() == nil && l.ctx.Err() == nil && !l.draining.Load() && time.Now().Before(l.editorDeadline)
+}
+
+func (l *Lease) editorDeclarationCurrent(ctx context.Context, root int64) bool {
+	return l.editorDeclarationLive(ctx) && l.e.EditorDeclarationCurrent(l.Session, root, l.editorDeadline) && l.editorDeclarationLive(ctx)
+}
+
+func (l *Lease) checkEditorDeclaration(ctx context.Context, t *task) (bool, error) {
+	if t.id != l.editorRoot || t.kind != TurnKind || t.parent != nil || t.phase != 0 || t.attempt != 1 ||
+		l.e.EditorDeclarationCurrent == nil || !l.editorDeclarationLive(ctx) {
+		return false, nil
+	}
+	var declare bool
+	err := pgx.BeginFunc(ctx, l.e.Pool, func(tx pgx.Tx) error {
+		ok, err := lockLease(ctx, tx, "SHARE", l.Session, l.e.Runtime, l.Gen)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return ErrFenced
+		}
+		// Same lock order as settlement. Inspect the attempt and lease clock
+		// after waiting for the root, before consulting the gateway map.
+		if ok, err = taskRunning(ctx, tx, t.id); err != nil {
+			return err
+		}
+		if !ok {
+			return ErrFenced
+		}
+		if ok, err = l.turnAttemptCurrent(ctx, tx, t.id, 0, 1); err != nil {
+			return err
+		}
+		if !ok {
+			return ErrFenced
+		}
+		if ok, err = leaseCurrent(ctx, tx, l.Session, l.e.Runtime, l.Gen); err != nil {
+			return err
+		}
+		if !ok {
+			return ErrFenced
+		}
+		declare = l.editorDeclarationCurrent(ctx, t.id)
+		return nil
+	})
+	return declare && err == nil, err
+}
+
 // ---- leases (P3) -------------------------------------------------------------
 
 type Lease struct {
-	e        *Engine
-	Session  string
-	Gen      int64
-	ctx      context.Context
-	cancel   context.CancelCauseFunc
-	draining atomic.Bool
-	pickMu   sync.Mutex // serializes Drain with starting a new attempt
+	e         *Engine
+	Session   string
+	Gen       int64
+	ctx       context.Context
+	cancel    context.CancelCauseFunc
+	drainCtx  context.Context
+	wakeDrain context.CancelFunc
+	draining  atomic.Bool
+	pickMu    sync.Mutex // serializes Drain with starting a new attempt
+
+	// Local first-attempt claim, scoped to this lease instance and generation.
+	editorRoot       int64
+	editorDeadline   time.Time
+	editorBatch      map[string]struct{} // IDs from a declared batch's acknowledged Next
+	editorPending    bool                // acknowledged batch contains a reserved call not yet processed
+	editorSpawnSpent bool
+	editorChild      int64 // acknowledged spawn receipt, not start authority
 }
 
 func ms(d time.Duration) int64 { return d.Milliseconds() }
@@ -386,6 +615,11 @@ func lockLease(ctx context.Context, tx pgx.Tx, mode, session, runtime string, ge
 		}
 		return false, err
 	}
+	return leaseCurrent(ctx, tx, session, runtime, gen)
+}
+
+// leaseCurrent requires the lease row lock to have been taken already.
+func leaseCurrent(ctx context.Context, tx pgx.Tx, session, runtime string, gen int64) (bool, error) {
 	var ok bool
 	err := tx.QueryRow(ctx, `SELECT coalesce(runtime_id = $2 AND generation = $3 AND expires_at > clock_timestamp(), false)
 		FROM arclet_core.lease WHERE session_id=$1`, session, runtime, gen).Scan(&ok)
@@ -424,17 +658,61 @@ func (e *Engine) Acquire(ctx context.Context, session string) (*Lease, error) {
 		return nil, err
 	}
 	lctx, cancel := context.WithCancelCause(context.WithoutCancel(ctx))
-	l := &Lease{e: e, Session: session, Gen: gen, ctx: lctx, cancel: cancel}
+	drainCtx, wakeDrain := context.WithCancel(context.Background())
+	l := &Lease{e: e, Session: session, Gen: gen, ctx: lctx, cancel: cancel, drainCtx: drainCtx, wakeDrain: wakeDrain}
 	if !e.noRenew {
 		go l.keep(started)
 	}
 	return l, nil
 }
 
+// RecoverLeases makes abandoned attempts runnable without occupying a task slot.
+func (e *Engine) RecoverLeases(ctx context.Context) error {
+	ctx, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+	for range 32 {
+		var found bool
+		err := pgx.BeginFunc(ctx, e.Pool, func(tx pgx.Tx) error {
+			var session string
+			err := tx.QueryRow(ctx, `SELECT l.session_id FROM arclet_core.lease l
+				WHERE (l.runtime_id IS NULL OR l.expires_at < clock_timestamp())
+				AND EXISTS (SELECT 1 FROM arclet_core.task t JOIN arclet_core.attempt a ON a.task_id=t.id
+					WHERE t.session_id=l.session_id AND a.state='running' AND a.lease_generation<=l.generation)
+				ORDER BY l.expires_at NULLS FIRST, l.session_id LIMIT 1 FOR UPDATE OF l SKIP LOCKED`).Scan(&session)
+			if errors.Is(err, pgx.ErrNoRows) {
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+			found = true
+			// Check the DB clock and owner after the row lock, as Acquire does.
+			var gen int64
+			err = tx.QueryRow(ctx, `UPDATE arclet_core.lease SET runtime_id=NULL, generation=generation+1
+				WHERE session_id=$1 AND (runtime_id IS NULL OR expires_at < clock_timestamp())
+				RETURNING generation`, session).Scan(&gen)
+			if errors.Is(err, pgx.ErrNoRows) {
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+			return e.reconcile(ctx, tx, session, gen)
+		})
+		if err != nil || !found {
+			return err
+		}
+	}
+	return nil
+}
+
 func (e *Engine) reconcile(ctx context.Context, tx pgx.Tx, session string, gen int64) error {
-	rows, _ := tx.Query(ctx, `SELECT a.task_id, a.attempt_no FROM arclet_core.attempt a
+	rows, err := tx.Query(ctx, `SELECT a.task_id, a.attempt_no FROM arclet_core.attempt a
 		JOIN arclet_core.task t ON t.id = a.task_id
 		WHERE t.session_id=$1 AND a.state='running' AND a.lease_generation < $2 ORDER BY a.task_id`, session, gen)
+	if err != nil {
+		return err
+	}
 	stale, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) ([2]int64, error) {
 		var a [2]int64
 		return a, r.Scan(&a[0], &a[1])
@@ -583,6 +861,71 @@ func (l *Lease) Drain() {
 	l.pickMu.Lock()
 	l.draining.Store(true)
 	l.pickMu.Unlock()
+	l.wakeDrain()
+}
+
+type MessageObservation = struct {
+	Bot, Channel, ChannelType, Peer, Author, ID, ReplyTo, Body string
+}
+
+type MessageReply = struct {
+	Bot, Channel, ReplyTo, OpKey, Body string
+	AllowMentions                      bool
+}
+
+type MessageCreateResult = struct {
+	Message    MessageObservation
+	NoCreate   bool          // authoritative non-acceptance of this create
+	RetryAfter time.Duration // positive only for transient non-acceptance
+}
+
+// MessagingTransport is the in-process seam. Implementations must honor
+// cancellation, authenticate observations, and never retry a create internally.
+// ReadBatch is reserved for ingress; dispatch never calls it.
+type MessagingTransport = interface {
+	ReadBatch(context.Context, string, string, int) ([]MessageObservation, error)
+	CreateReply(context.Context, MessageReply) (MessageCreateResult, error)
+	ReadMessage(context.Context, string, string, string) (MessageObservation, error)
+}
+
+// DispatchMessaging gives one due receipt a turn in the gateway's worker pass.
+// Discovery is advisory; the lease and locked receipt decide who can dispatch.
+func (e *Engine) DispatchMessaging(ctx context.Context, transport MessagingTransport) error {
+	rows, err := e.Pool.Query(ctx, `SELECT d.root_task_id, r.session_id, d.bot_id, d.channel_id
+		FROM arclet_core.delivery_receipt d JOIN arclet_core.messaging_route r USING (bot_id, channel_id)
+		JOIN arclet_core.lease l ON l.session_id=r.session_id
+		WHERE d.state IN ('queued','sent') AND (l.runtime_id IS NULL OR l.expires_at < clock_timestamp())
+		AND (d.next_due_at <= clock_timestamp() OR d.deadline <= clock_timestamp() OR NOT r.enabled
+			OR (d.state='queued' AND (d.claim_generation IS NOT NULL OR d.claim_attempt IS NOT NULL)))
+		ORDER BY d.next_due_at, d.root_task_id LIMIT 32`)
+	if err != nil {
+		return err
+	}
+	candidates, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (messageTarget, error) {
+		var target messageTarget
+		err := row.Scan(&target.root, &target.session, &target.bot, &target.channel)
+		return target, err
+	})
+	if err != nil {
+		return err
+	}
+	for _, target := range candidates {
+		lease, err := e.Acquire(ctx, target.session)
+		if errors.Is(err, ErrLeaseHeld) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		worked, err := lease.dispatchMessage(ctx, transport, target)
+		release, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+		releaseErr := lease.Release(release)
+		cancel()
+		if worked || err != nil || releaseErr != nil {
+			return errors.Join(err, releaseErr)
+		}
+	}
+	return nil
 }
 
 // ---- running tasks (P2) ---------------------------------------------------------
@@ -596,33 +939,50 @@ type task struct {
 	input, cp     []byte
 	sigval        []byte
 	waitResult    *string
+	waitSignal    *string
+	waitBind      *string
 	faulted       bool
 }
 
 // Drive runs the session's ready and due tasks until none is left, the lease
 // is lost or a drain completes.
-func (l *Lease) Drive(ctx context.Context) error {
+func (l *Lease) Drive(ctx context.Context) error { return l.drive(ctx, false) }
+
+// DriveQuantum runs one pick, except for runnable work needed to keep a live
+// editor call on its original lease. The ordinary picker still decides order.
+func (l *Lease) DriveQuantum(ctx context.Context) error { return l.drive(ctx, true) }
+
+func (l *Lease) drive(ctx context.Context, quantum bool) error {
 	ctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
 	stop := context.AfterFunc(l.ctx, func() { cancel(context.Cause(l.ctx)) })
 	defer stop()
+	var root int64
 	for !l.draining.Load() {
-		t, err := l.pick(ctx)
+		t, err := l.pickForRoot(ctx, root)
 		if err != nil {
 			return errOr(ctx, err)
 		}
 		if t == nil {
 			return nil
 		}
-		if t.faulted {
-			continue
+		editorChild := t.id == l.editorChild
+		if !t.faulted {
+			// Subagents use runAdmission for durable Stop observation, then runSubagent.
+			run := l.run
+			if t.kind == TurnKind || t.kind == MemoryKind || t.kind == compactKind || t.kind == subagentKind ||
+				(t.kind == "tool" && t.parent != nil) {
+				run = l.runAdmission
+			}
+			if err := run(ctx, t); err != nil {
+				return errOr(ctx, err)
+			}
 		}
-		run := l.run
-		if t.kind == TurnKind || t.kind == MemoryKind {
-			run = l.runAdmission
-		}
-		if err := run(ctx, t); err != nil {
-			return errOr(ctx, err)
+		if quantum {
+			if editorChild || (!l.editorPending && l.editorChild == 0) {
+				return nil
+			}
+			root = l.editorRoot
 		}
 	}
 	return nil
@@ -635,7 +995,9 @@ func errOr(ctx context.Context, err error) error {
 	return err
 }
 
-func (l *Lease) pick(ctx context.Context) (*task, error) {
+func (l *Lease) pick(ctx context.Context) (*task, error) { return l.pickForRoot(ctx, 0) }
+
+func (l *Lease) pickForRoot(ctx context.Context, root int64) (*task, error) {
 	var t *task
 	locked := false
 	defer func() {
@@ -648,11 +1010,13 @@ func (l *Lease) pick(ctx context.Context) (*task, error) {
 		var x task
 		var state string
 		var sigval []byte
-		err := tx.QueryRow(ctx, `SELECT id, parent_id, kind, phase, crash_count, input, checkpoint, signal_value, wait_result, state
+		// A child sorts with its parent, so a turn's tool runs before any later turn.
+		// ponytail: one level of nesting; order by root id if children spawn children.
+		err := tx.QueryRow(ctx, `SELECT id, parent_id, kind, phase, crash_count, input, checkpoint, signal_value, wait_result, state, wait_signal, wait_bind
 			FROM arclet_core.task WHERE session_id=$1
 			AND (state='ready' OR (state='sleeping' AND wake_at <= clock_timestamp()))
-			ORDER BY id LIMIT 1 FOR UPDATE`, l.Session).Scan(
-			&x.id, &x.parent, &x.kind, &x.phase, &x.crash, &x.input, &x.cp, &sigval, &x.waitResult, &state)
+			ORDER BY coalesce(parent_id, id), id LIMIT 1 FOR UPDATE`, l.Session).Scan(
+			&x.id, &x.parent, &x.kind, &x.phase, &x.crash, &x.input, &x.cp, &sigval, &x.waitResult, &state, &x.waitSignal, &x.waitBind)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
 		}
@@ -670,7 +1034,21 @@ func (l *Lease) pick(ctx context.Context) (*task, error) {
 		if l.draining.Load() {
 			return nil
 		}
+		if root != 0 {
+			// Do not filter the SELECT by root: a newly runnable older task
+			// wins the normal order and ends this editor quantum instead.
+			if (x.id != root && (x.parent == nil || *x.parent != root)) ||
+				!l.editorDeclarationCurrent(ctx, root) {
+				return nil
+			}
+		}
 		t = &x
+		if x.kind == subagentKind && x.crash >= l.e.Lim.RestartLimit {
+			// Unlike A6's inline fault/wake below, return the original task
+			// without task writes or an attempt. After pick drops the child lock,
+			// runSubagent settles in a separate root-before-child transaction.
+			return nil
+		}
 		if state == "sleeping" { // due: the timeout wins this race
 			to := "timeout"
 			x.waitResult, x.sigval = &to, nil
@@ -681,8 +1059,16 @@ func (l *Lease) pick(ctx context.Context) (*task, error) {
 		if x.crash >= l.e.Lim.RestartLimit {
 			x.faulted = true
 			res := json.RawMessage(`{"error":"restart_limit"}`)
+			if x.kind == TurnKind && subagentTagged(x.cp) {
+				if err := clearSubagentWait(ctx, tx, x.id); err != nil {
+					return err
+				}
+			}
 			if _, err := tx.Exec(ctx, `UPDATE arclet_core.task SET state='faulted', result=$2 WHERE id=$1`, x.id, res); err != nil {
 				return err
+			}
+			if x.kind == compactKind {
+				return wakeCompaction(ctx, tx, l.Session, &x, compactWake{Failure: "restart_limit"})
 			}
 			return settleParent(ctx, tx, x.parent, res)
 		}
@@ -708,7 +1094,39 @@ func settleParent(ctx context.Context, tx pgx.Tx, parent *int64, res json.RawMes
 	return err
 }
 
+func finishDone(ctx context.Context, tx pgx.Tx, id int64, parent *int64, result json.RawMessage) error {
+	if _, err := tx.Exec(ctx, `UPDATE arclet_core.task SET state='done', result=$2 WHERE id=$1`, id, result); err != nil {
+		return err
+	}
+	return settleParent(ctx, tx, parent, result)
+}
+
 func (l *Lease) run(ctx context.Context, t *task) error {
+	if t.kind == subagentKind {
+		return l.runSubagent(ctx, t)
+	}
+	var writeInput toolInput
+	parsedTool := t.kind == "tool" && json.Unmarshal(t.input, &writeInput) == nil
+	if parsedTool && writeInput.Tool == memoryToolName {
+		return l.runStandingWrite(ctx, t, writeInput)
+	}
+	if parsedTool && isWorkspaceWrite(writeInput.Tool) {
+		if t.approvalWake() || t.phase != 0 {
+			return l.resumeWorkspaceWrite(ctx, t, writeInput)
+		}
+		tool, _ := l.e.registeredTool(writeInput.Tool)
+		out, err := l.prepareWorkspaceWrite(ctx, t, writeInput, tool)
+		if err != nil {
+			return err
+		}
+		if out.kind == outSleep {
+			return l.finish(ctx, t, out, nil)
+		}
+		return l.finishWorkspaceWrite(ctx, t, writeInput, out)
+	}
+	if t.approvalWake() {
+		return l.resumeApproval(ctx, t)
+	}
 	var out Outcome
 	var err error
 	switch t.kind {
@@ -718,6 +1136,8 @@ func (l *Lease) run(ctx context.Context, t *task) error {
 		return l.runTurn(ctx, t)
 	case MemoryKind:
 		return l.runMemory(ctx, t)
+	case compactKind:
+		return l.runCompaction(ctx, t)
 	case "tool":
 		if out, err = l.runTool(ctx, t); err != nil {
 			return err // fence or storage, not a tool result
@@ -740,21 +1160,198 @@ func (l *Lease) run(ctx context.Context, t *task) error {
 	if err != nil {
 		out = Done(map[string]string{"error": err.Error()})
 	}
+	if out.kind == outNoop {
+		return nil
+	}
 	return l.finish(ctx, t, out, nil)
 }
 
+const editorToolName = "orchestrator_capabilities"
+
 func (l *Lease) finish(ctx context.Context, t *task, out Outcome, extra func(pgx.Tx) error) error {
+	_, err := l.finishWithChild(ctx, t, out, extra)
+	return err
+}
+
+// finishWithChild returns the spawned child ID only after an acknowledged commit.
+// Zero means no confirmed spawn, including when the commit outcome is unknown.
+func (l *Lease) finishWithChild(ctx context.Context, t *task, out Outcome, extra func(pgx.Tx) error) (int64, error) {
+	child, _, err := l.finishAttempt(ctx, t, out, extra, nil)
+	return child, err
+}
+
+var errEditorSpawnDeclined = errors.New("editor spawn declined")
+
+// finishAttempt also reports an acknowledged Next that actually advanced the task.
+// An editorCall asks the same settlement transaction to decide an inert spawn.
+func (l *Lease) finishAttempt(ctx context.Context, t *task, out Outcome, extra func(pgx.Tx) error, editorCall *toolCall) (int64, bool, error) {
+	if t.kind == subagentKind {
+		if out.kind != outDone || extra != nil {
+			return 0, false, errors.New("subagent must settle as a leaf")
+		}
+		return 0, false, l.settleSubagent(ctx, t, out.result, false)
+	}
 	if out.kind == outSleep && out.bind != nil && *out.bind == "" {
 		// '' is the unbound marker in signal rows; a bound wait needs a real hash.
 		out = Done(map[string]string{"error": "bound wait with an empty hash"})
 	}
-	return l.Commit(ctx, func(tx pgx.Tx) error {
-		running, err := taskRunning(ctx, tx, t.id)
-		if err != nil || !running {
-			return err // Stop already committed. Do not write reply entries.
+	var in toolInput
+	toolChild := t.kind == "tool" && t.parent != nil && json.Unmarshal(t.input, &in) == nil
+	editor := out.kind == outDone && toolChild && in.Tool == editorToolName
+	writeChild := toolChild && (isWorkspaceWrite(in.Tool) || in.Tool == memoryToolName)
+	var childID int64
+	var advanced, declined bool
+	spawnCompact := out.kind == outSpawn && out.childKind == compactKind
+	if spawnCompact && (out.compact == nil || t.kind != TurnKind || t.parent != nil) {
+		return 0, false, errors.New("reserved task kind")
+	}
+	spawnSubagent := out.kind == outSpawn && out.childKind == subagentKind
+	if spawnSubagent && (t.kind != TurnKind || t.parent != nil) {
+		return 0, false, errors.New("reserved task kind")
+	}
+	subagentWait := t.kind == TurnKind && subagentTagged(t.cp)
+	if subagentWait && out.kind != outDone && out.kind != outNext && !spawnSubagent {
+		return 0, false, ErrFenced
+	}
+	checkRoot := out.contextRefusal || spawnCompact || spawnSubagent || subagentWait || editorCall != nil ||
+		(out.kind == outNext && t.id == l.editorRoot)
+	err := l.Commit(ctx, func(tx pgx.Tx) error {
+		if spawnSubagent {
+			// Lease -> session -> root. A lease SHARE lock alone does not
+			// serialize concurrent check/insert transactions of this generation.
+			var one int
+			if err := tx.QueryRow(ctx, `SELECT 1 FROM arclet_core.session WHERE id=$1 FOR NO KEY UPDATE`, l.Session).Scan(&one); err != nil {
+				return err
+			}
 		}
-		if _, err := tx.Exec(ctx, `UPDATE arclet_core.attempt SET state='done' WHERE task_id=$1 AND attempt_no=$2`, t.id, t.attempt); err != nil {
+		var waiting bool
+		if editor || writeChild {
+			// Take the parent lock before the child, under the lease fence.
+			if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM arclet_core.task
+				WHERE id=$1 AND session_id=$2 AND parent_id IS NULL AND kind=$3
+				AND state='waiting' FOR NO KEY UPDATE)`, *t.parent, l.Session, TurnKind).Scan(&waiting); err != nil {
+				return err
+			}
+		}
+		state, err := lockTaskState(ctx, tx, t.id)
+		if err != nil {
 			return err
+		}
+		if checkRoot && state != "done" && state != "faulted" {
+			ok, err := l.turnAttemptCurrent(ctx, tx, t.id, t.phase, t.attempt)
+			if err != nil {
+				return err
+			}
+			if !ok {
+				return ErrFenced
+			}
+			// Resample the database clock after acquiring the root lock.
+			ok, err = leaseCurrent(ctx, tx, l.Session, l.e.Runtime, l.Gen)
+			if err != nil {
+				return err
+			}
+			if !ok {
+				return ErrFenced
+			}
+		}
+		if state != "running" {
+			return nil // Do not write reply entries on a stopped task.
+		}
+		if writeChild && !waiting {
+			return ErrFenced
+		}
+		if out.memoryStep != nil {
+			in := *out.memoryStep
+			out, err = l.standingWrite(ctx, tx, t, in, t.phase != 0)
+			if err == nil && out.kind == outDone && out.omission == nil && !out.memoryBound {
+				out, err = l.boundMemoryResult(ctx, tx, in, out)
+			}
+			if err != nil {
+				return err
+			}
+		}
+		if subagentWait {
+			if _, err := l.subagentResult(ctx, tx, t); err != nil {
+				return err
+			}
+		}
+		var subagentState turnState
+		if spawnSubagent {
+			var brief subagentInput
+			refusal, err := l.prepareSubagentSpawn(ctx, tx, t, out.childInput, &brief)
+			if err != nil {
+				return err
+			}
+			if refusal != nil {
+				out = Done(refusal)
+			} else {
+				if json.Unmarshal(out.checkpoint, &subagentState) != nil || len(subagentState.Pending) != 0 ||
+					subagentState.ContextChild != 0 || subagentState.ContextPhase != 0 {
+					return ErrFenced
+				}
+				out.childInput = mustJSON(brief)
+			}
+		}
+		if spawnCompact {
+			reason, err := l.compactionSpawnReason(ctx, tx, out.compact.Predecessor)
+			if err != nil {
+				return err
+			}
+			if reason != "" {
+				if err := l.writeContextEvent(ctx, tx, t, contextEvent{disposition: "context_compaction_failed", reason: reason}); err != nil {
+					return err
+				}
+				out = Done(map[string]string{"error": "context_compaction_failed"})
+				spawnCompact = false
+			}
+		}
+		if editorCall != nil {
+			_, inBatch := l.editorBatch[editorCall.ID]
+			allowed := t.id == l.editorRoot && t.attempt == t.phase+1 && inBatch &&
+				!l.editorSpawnSpent && editorCall.Function.Arguments == "{}" &&
+				l.e.EditorDeclarationCurrent != nil && l.editorDeclarationCurrent(ctx, t.id)
+			if ctx.Err() != nil || l.ctx.Err() != nil {
+				return errOr(ctx, ErrFenced)
+			}
+			if !allowed {
+				declined = true
+				return nil // Continue only after the fence transaction ends successfully.
+			}
+			l.editorSpawnSpent = true // Never restore, even on rollback or lost COMMIT reply.
+		}
+		if editor {
+			if !waiting {
+				return ErrFenced
+			}
+			if err := l.finishEditorAttempt(ctx, tx, t); err != nil {
+				return err
+			}
+		} else if writeChild || (out.kind == outSleep && out.signal == approvalSignal) || t.approvalWake() {
+			ok, err := leaseCurrent(ctx, tx, l.Session, l.e.Runtime, l.Gen)
+			if err != nil {
+				return err
+			}
+			if !ok {
+				return ErrFenced
+			}
+			closed, err := tx.Exec(ctx, `UPDATE arclet_core.attempt SET state='done'
+				WHERE task_id=$1 AND attempt_no=$2 AND runtime_id=$3 AND lease_generation=$4 AND state='running'
+				AND attempt_no=(SELECT max(attempt_no) FROM arclet_core.attempt WHERE task_id=$1)
+				AND EXISTS (SELECT 1 FROM arclet_core.task WHERE id=$1 AND session_id=$5 AND phase=$6)`,
+				t.id, t.attempt, l.e.Runtime, l.Gen, l.Session, t.phase)
+			if err != nil {
+				return err
+			}
+			if closed.RowsAffected() != 1 {
+				return ErrFenced
+			}
+		} else if _, err := tx.Exec(ctx, `UPDATE arclet_core.attempt SET state='done' WHERE task_id=$1 AND attempt_no=$2`, t.id, t.attempt); err != nil {
+			return err
+		}
+		if out.omission != nil {
+			if err := l.writeContextEvent(ctx, tx, t, out.omission.event()); err != nil {
+				return err
+			}
 		}
 		if extra != nil {
 			if err := extra(tx); err != nil {
@@ -763,23 +1360,55 @@ func (l *Lease) finish(ctx context.Context, t *task, out Outcome, extra func(pgx
 		}
 		switch out.kind {
 		case outDone:
-			if _, err = tx.Exec(ctx, `UPDATE arclet_core.task SET state='done', result=$2 WHERE id=$1`, t.id, out.result); err == nil {
-				err = settleParent(ctx, tx, t.parent, out.result)
+			if subagentWait {
+				if err := clearSubagentWait(ctx, tx, t.id); err != nil {
+					return err
+				}
 			}
+			if t.kind == TurnKind && t.parent == nil {
+				if _, err := tx.Exec(ctx, `UPDATE arclet_core.task SET checkpoint=checkpoint-ARRAY['context_child_id','context_wait_phase'],
+     signal_value=NULL, wait_result=NULL WHERE id=$1 AND checkpoint ? 'context_child_id'`, t.id); err != nil {
+					return err
+				}
+			}
+			return finishDone(ctx, tx, t.id, t.parent, out.result)
 		case outNext:
-			_, err = tx.Exec(ctx, `UPDATE arclet_core.task SET phase=phase+1, checkpoint=$2, crash_count=0, state='ready',
+			if subagentWait && subagentTagged(out.checkpoint) {
+				return ErrFenced
+			}
+			updated, err := tx.Exec(ctx, `UPDATE arclet_core.task SET phase=phase+1, checkpoint=$2, crash_count=0, state='ready',
 				wait_result=NULL, signal_value=NULL WHERE id=$1`, t.id, out.checkpoint)
+			advanced = err == nil && updated.RowsAffected() == 1
+			return err
 		case outSpawn:
-			if _, err = tx.Exec(ctx, `INSERT INTO arclet_core.task(session_id, parent_id, kind, input) VALUES ($1,$2,$3,$4)`,
-				l.Session, t.id, out.childKind, out.childInput); err == nil {
+			if err = tx.QueryRow(ctx, `INSERT INTO arclet_core.task(session_id, parent_id, kind, input)
+						VALUES ($1,$2,$3,$4) RETURNING id`, l.Session, t.id, out.childKind, out.childInput).Scan(&childID); err == nil {
+				if spawnCompact {
+					var st turnState
+					if err := json.Unmarshal(out.checkpoint, &st); err != nil {
+						return err
+					}
+					st.ContextChild, st.ContextPhase = childID, t.phase+1
+					out.checkpoint = mustJSON(st)
+				}
+				if spawnSubagent {
+					subagentState.SubagentChild, subagentState.SubagentPhase = childID, t.phase+1
+					out.checkpoint = mustJSON(subagentState)
+				}
 				_, err = tx.Exec(ctx, `UPDATE arclet_core.task SET phase=phase+1, checkpoint=$2, crash_count=0, state='waiting',
 					wait_result=NULL, signal_value=NULL WHERE id=$1`, t.id, out.checkpoint)
 			}
 		case outSleep:
 			wait := t.phase + 1
+			if out.signal == approvalSignal {
+				if err := l.publishApproval(ctx, tx, t, &out); err != nil {
+					return err
+				}
+			}
 			if _, err = tx.Exec(ctx, `UPDATE arclet_core.task SET phase=$2, checkpoint=$3, crash_count=0, state='sleeping',
 				wait_signal=$4, wake_at=$5, wait_bind=$6, wait_result=NULL, signal_value=NULL WHERE id=$1`,
-				t.id, wait, out.checkpoint, out.signal, out.until, out.bind); err != nil {
+				t.id, wait, out.checkpoint, out.signal, out.until, out.bind); err != nil || out.signal == approvalSignal {
+				// Reserved waits never consume an early signal, even with an exact bind.
 				break
 			}
 			// Early signals are stored per binding. Under this task-row lock,
@@ -795,14 +1424,43 @@ func (l *Lease) finish(ctx context.Context, t *task, out Outcome, extra func(pgx
 		}
 		return err
 	})
+	if err != nil {
+		return 0, false, err
+	}
+	if declined {
+		return 0, false, errEditorSpawnDeclined
+	}
+	return childID, advanced, nil
 }
 
-// taskRunning serializes a worker transition with Cancel. Use a lock that
-// does not conflict with foreign-key references to this task.
+// finishEditorAttempt requires the lease, root and child to be locked in that order.
+func (l *Lease) finishEditorAttempt(ctx context.Context, tx pgx.Tx, t *task) error {
+	updated, err := tx.Exec(ctx, `UPDATE arclet_core.attempt SET state='done'
+		WHERE task_id=$1 AND attempt_no=$2 AND runtime_id=$3 AND lease_generation=$4
+		AND state='running' AND attempt_no=(SELECT max(attempt_no) FROM arclet_core.attempt WHERE task_id=$1)
+		AND EXISTS (SELECT 1 FROM arclet_core.task WHERE id=$1 AND session_id=$5 AND parent_id=$6
+			AND kind='tool' AND input->>'tool'=$7)`,
+		t.id, t.attempt, l.e.Runtime, l.Gen, l.Session, *t.parent, editorToolName)
+	if err != nil {
+		return err
+	}
+	if updated.RowsAffected() != 1 {
+		return ErrFenced
+	}
+	return nil
+}
+
 func taskRunning(ctx context.Context, tx pgx.Tx, id int64) (bool, error) {
+	state, err := lockTaskState(ctx, tx, id)
+	return state == "running", err
+}
+
+// lockTaskState serializes a worker transition with Cancel without conflicting
+// with foreign-key references to this task.
+func lockTaskState(ctx context.Context, tx pgx.Tx, id int64) (string, error) {
 	var state string
 	err := tx.QueryRow(ctx, `SELECT state FROM arclet_core.task WHERE id=$1 FOR NO KEY UPDATE`, id).Scan(&state)
-	return state == "running", err
+	return state, err
 }
 
 // ---- signals ------------------------------------------------------------------
@@ -818,18 +1476,42 @@ const (
 	Rejected  SignalStatus = "rejected" // bound to other arguments than the wait approves
 )
 
-// Signal delivers (taskID, waitID, name). bind is the hash of the resolved
-// arguments an approval approves ("" = unbound). Delivery, timeout and wake
-// are serialized on the task row; the first transition wins.
-func (e *Engine) Signal(ctx context.Context, taskID int64, waitID int, name, bind string, value any, sender string) (SignalStatus, error) {
-	raw := mustJSON(value)
+// Signal accepts a trusted session and server-derived sender from its caller.
+// Approval also requires the exact admitted request; generic waits are scoped
+// to the session and retain early delivery. No status is confirmed on error.
+func (e *Engine) Signal(ctx context.Context, session, request, sender string, taskID int64, waitID int, name, bind string, value any) (SignalStatus, error) {
 	var st SignalStatus
 	err := pgx.BeginFunc(ctx, e.Pool, func(tx pgx.Tx) error {
-		var session, state string
+		var root int64
+		var rootState string
+		approval := name == approvalSignal
+		if approval {
+			// Same lease lock as Cancel, without a claim to worker ownership.
+			if err := lockRow(ctx, tx, "NO KEY UPDATE", session); errors.Is(err, ErrNoSession) {
+				st = NotFound
+				return nil
+			} else if err != nil {
+				return err
+			}
+			err := tx.QueryRow(ctx, `SELECT r.id, r.state FROM arclet_core.submission s
+				JOIN arclet_core.task r ON r.id=s.task_id AND r.session_id=s.session_id
+				WHERE s.session_id=$1 AND s.request_id=$2 AND r.parent_id IS NULL AND r.kind IN ($4,$5)
+				AND EXISTS (SELECT 1 FROM arclet_core.task t WHERE t.id=$3 AND t.session_id=$1
+					AND (t.id=r.id OR (t.parent_id=r.id AND t.kind='tool')))
+				FOR NO KEY UPDATE OF r`, session, request, taskID, TurnKind, MemoryKind).Scan(&root, &rootState)
+			if errors.Is(err, pgx.ErrNoRows) {
+				st = NotFound
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+		}
+		var state string
 		var phase int
 		var waitSig, waitBind *string
-		err := tx.QueryRow(ctx, `SELECT session_id, state, phase, wait_signal, wait_bind FROM arclet_core.task WHERE id=$1 FOR UPDATE`,
-			taskID).Scan(&session, &state, &phase, &waitSig, &waitBind)
+		err := tx.QueryRow(ctx, `SELECT state, phase, wait_signal, wait_bind FROM arclet_core.task
+			WHERE id=$1 AND session_id=$2 FOR UPDATE`, taskID, session).Scan(&state, &phase, &waitSig, &waitBind)
 		if errors.Is(err, pgx.ErrNoRows) {
 			st = NotFound
 			return nil
@@ -840,43 +1522,158 @@ func (e *Engine) Signal(ctx context.Context, taskID int64, waitID int, name, bin
 		if e.afterSignalLock != nil {
 			e.afterSignalLock()
 		}
-		var same bool // one signal per (task, wait, name, binding)
-		err = tx.QueryRow(ctx, `SELECT value = $5::jsonb FROM arclet_core.signal
-			WHERE task_id=$1 AND wait_id=$2 AND name=$3 AND bind=$4`, taskID, waitID, name, bind, raw).Scan(&same)
-		if err == nil {
-			st = Closed
-			if same {
-				st = Duplicate
-			}
+		if session == "" || !approvalDisplayText(sender) {
+			st = Rejected
 			return nil
 		}
-		if !errors.Is(err, pgx.ErrNoRows) {
+		sleepingHere := phase == waitID && state == "sleeping" && waitSig != nil && *waitSig == name
+		wrongBind := (waitBind == nil) != (bind == "") || (waitBind != nil && *waitBind != bind)
+		if approval {
+			st = Closed
+			if (taskID != root && rootState != "waiting") || phase != waitID || waitSig == nil || *waitSig != name ||
+				(state != "sleeping" && state != "ready") {
+				return nil
+			}
+			// Sample time in a separate statement: a locking SELECT may evaluate
+			// its clock expression before the lock-only wait has ended.
+			var cp []byte
+			var deadline *time.Time
+			var wake *string
+			var unexpired bool
+			if err := tx.QueryRow(ctx, `SELECT checkpoint, wake_at, wait_result, coalesce(clock_timestamp() < wake_at, false)
+				FROM arclet_core.task WHERE id=$1`, taskID).Scan(&cp, &deadline, &wake, &unexpired); err != nil {
+				return err
+			}
+			descriptor := committedApproval(cp, session, root, taskID, phase, waitBind, deadline)
+			var variant string
+			if descriptor != nil {
+				var authorized bool
+				variant, authorized = e.approvalInstall(cp)
+				if !authorized {
+					st = NotFound
+					return nil
+				}
+			}
+			if (sleepingHere && !unexpired) || (!sleepingHere && (wake == nil || *wake != "signal")) {
+				return nil
+			}
+			decision, _ := value.(string)
+			if descriptor == nil || wrongBind || (decision != "allow_once" && decision != "reject_once") ||
+				(variant == memoryFormat && sender != memorySender()) ||
+				(decision == "allow_once" && (variant == writeFormat && !writeReviewAllows(descriptor) ||
+					variant == memoryFormat && !memoryReviewAllows(descriptor))) {
+				st = Rejected
+				return nil
+			}
+		}
+		raw, err := json.Marshal(value)
+		if err != nil {
 			return err
 		}
-		sleepingHere := phase == waitID && state == "sleeping" && waitSig != nil && *waitSig == name
+		if !approval || !sleepingHere {
+			var same bool // one signal per (task, wait, name, binding)
+			err := tx.QueryRow(ctx, `SELECT value = $5::jsonb FROM arclet_core.signal
+				WHERE task_id=$1 AND wait_id=$2 AND name=$3 AND bind=$4`, taskID, waitID, name, bind, raw).Scan(&same)
+			if err == nil {
+				st = Closed
+				if same {
+					st = Duplicate
+				}
+				return nil
+			}
+			if !errors.Is(err, pgx.ErrNoRows) {
+				return err
+			}
+		}
 		switch {
 		case state == "done" || state == "faulted", phase > waitID, phase == waitID && !sleepingHere:
 			st = Closed
 			return nil
-		case sleepingHere && (waitBind == nil) != (bind == ""),
-			sleepingHere && waitBind != nil && *waitBind != bind:
+		case sleepingHere && wrongBind:
 			st = Rejected
 			return nil
 		case sleepingHere:
 			st = Delivered
+		default:
+			st = Stored
+		}
+		inserted, err := tx.Exec(ctx, `INSERT INTO arclet_core.signal(task_id, wait_id, name, value, bind, sender) VALUES ($1,$2,$3,$4,$5,$6)
+			ON CONFLICT DO NOTHING`, taskID, waitID, name, raw, bind, sender)
+		if err != nil {
+			return err
+		}
+		if inserted.RowsAffected() != 1 {
+			st = Closed // An early reserved row is not a decision receipt.
+			return nil
+		}
+		if sleepingHere {
 			if _, err := tx.Exec(ctx, `UPDATE arclet_core.task SET state='ready', wait_result='signal', signal_value=$2 WHERE id=$1`,
 				taskID, raw); err != nil {
 				return err
 			}
-		default:
-			st = Stored
-		}
-		if _, err := tx.Exec(ctx, `INSERT INTO arclet_core.signal(task_id, wait_id, name, value, bind, sender) VALUES ($1,$2,$3,$4,$5,$6)`,
-			taskID, waitID, name, raw, bind, sender); err != nil {
-			return err
 		}
 		_, err = tx.Exec(ctx, `SELECT pg_notify('arclet_session', $1)`, session)
 		return err
 	})
-	return st, err
+	if err != nil {
+		return "", err
+	}
+	return st, nil
+}
+
+// approvalInstall checks an already validated committed approval. Persistent
+// variants must never take the inert approval's install-independent path.
+func (e *Engine) approvalInstall(cp []byte) (variant string, authorized bool) {
+	var c approvalCheckpoint
+	if json.Unmarshal(cp, &c) != nil {
+		return "", false
+	}
+	if memoryVariant(c.Operation) {
+		var p memoryPlan
+		tool := e.memoryTool()
+		return memoryFormat, tool.memory && json.Unmarshal(c.Operation, &p) == nil &&
+			p.Scope == tool.Scope && p.Authority == tool.authority()
+	}
+	if !workspaceVariant(c.Operation) {
+		return "", true
+	}
+	var plan writePlan
+	if json.Unmarshal(c.Operation, &plan) != nil {
+		return writeFormat, false
+	}
+	tool, _ := e.registeredTool(plan.Tool)
+	return writeFormat, tool.write != nil && tool.write.scope == plan.Scope && tool.authority() == plan.Authority &&
+		plan.Post.UID == uint32(os.Geteuid())
+}
+
+// PendingApproval reads the current pending descriptor for a trusted exact
+// admission. It does not expose the private operation, wakes or receipts.
+func (e *Engine) PendingApproval(ctx context.Context, session, request string) (json.RawMessage, error) {
+	var root, target int64
+	var phase int
+	var bind *string
+	var deadline *time.Time
+	var cp []byte
+	err := e.Pool.QueryRow(ctx, `SELECT r.id, t.id, t.phase, t.wait_bind, t.wake_at, t.checkpoint
+		FROM arclet_core.submission s JOIN arclet_core.task r ON r.id=s.task_id AND r.session_id=s.session_id
+		JOIN arclet_core.task t ON t.session_id=r.session_id
+			AND (t.id=r.id OR (t.parent_id=r.id AND t.kind='tool' AND r.state='waiting'))
+		WHERE s.session_id=$1 AND s.request_id=$2 AND r.parent_id IS NULL AND r.kind IN ($4,$5)
+		AND t.state='sleeping' AND t.wait_signal=$3 AND t.wait_result IS NULL AND t.signal_value IS NULL
+		AND clock_timestamp() < t.wake_at
+		AND jsonb_typeof(t.checkpoint->'approval')='object'`, session, request, approvalSignal, TurnKind, MemoryKind).
+		Scan(&root, &target, &phase, &bind, &deadline, &cp)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	descriptor := committedApproval(cp, session, root, target, phase, bind, deadline)
+	if descriptor != nil {
+		if _, authorized := e.approvalInstall(cp); !authorized {
+			return nil, nil
+		}
+	}
+	return descriptor, nil
 }

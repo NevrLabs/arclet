@@ -5,7 +5,7 @@ deterministic request ID, one claim transaction. Stdlib only.
 
 ## Model
 
-DDL appended to `internal/engine/schema.sql` under `-- lane: sched`:
+DDL in [migration 0002](../../internal/engine/migrations/0002_schedules.sql):
 
     schedule(id, session_id, name, prompt, cron, tz, next_run_at, enabled, created_at)
 
@@ -81,10 +81,10 @@ time. `list` shows `done` for a one-shot whose occurrence was admitted;
 
 ## Existing databases
 
-The table is created only by `arclet init`. On a database initialized before
-this lane, back it up and apply the `-- lane: sched` block of
-`internal/engine/schema.sql` in a transaction; until then `arclet serve`
-refuses to start. Versioned migrations are backlog A7.
+`arclet init` creates the schedule table on a new database. For an existing
+preview database, back it up and stop Arclet writers, then run
+`arclet migrate --plan` and `arclet migrate` before starting the new binary.
+See the [A7 migration notes](../spikes/2026-11-21-migrate/README.md).
 
 ## Not in this lane
 

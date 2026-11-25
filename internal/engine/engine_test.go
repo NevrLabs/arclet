@@ -165,7 +165,7 @@ func TestSignals(t *testing.T) {
 	must(t, err)
 	sig := func(t *testing.T, id int64, wait int, bind string, v any, want SignalStatus) {
 		t.Helper()
-		st, err := e.Signal(ctx, id, wait, "approve", bind, v, "test")
+		st, err := e.Signal(ctx, "s", "", "test", id, wait, "approve", bind, v)
 		must(t, err)
 		wantEq(t, fmt.Sprintf("signal(wait %d, bind %q, %v)", wait, bind, v), st, want)
 	}
@@ -270,10 +270,10 @@ func TestTimeoutRacesSignal(t *testing.T) {
 		})
 		return e, l, id
 	}
-	signal := func(t *testing.T, e *Engine, id int64) chan SignalStatus {
+	signal := func(t *testing.T, e *Engine, session string, id int64) chan SignalStatus {
 		out := make(chan SignalStatus, 1)
 		go func() {
-			st, err := e.Signal(ctx, id, 1, "approve", "", "sig", "test")
+			st, err := e.Signal(ctx, session, "r", "test", id, 1, "approve", "", "sig")
 			check(t, err)
 			out <- st
 		}()
@@ -285,7 +285,7 @@ func TestTimeoutRacesSignal(t *testing.T) {
 		inLock, release := make(chan struct{}), make(chan struct{})
 		var once sync.Once
 		e.afterSignalLock = func() { once.Do(func() { close(inLock); <-release }) }
-		st := signal(t, e, id)
+		st := signal(t, e, l.Session, id)
 		<-inLock
 		drive := make(chan error, 1)
 		go func() { drive <- l.Drive(ctx) }()
@@ -303,7 +303,7 @@ func TestTimeoutRacesSignal(t *testing.T) {
 		drive := make(chan error, 1)
 		go func() { drive <- l.Drive(ctx) }()
 		<-inLock
-		st := signal(t, e, id)
+		st := signal(t, e, l.Session, id)
 		waitFor(t, "the signal to wait on the task row", 5*time.Second, func() bool { return pgWaitingN(t, e, "wait_signal, wait_bind FROM arclet_core.task") > 0 })
 		close(release)
 		must(t, <-drive)
@@ -1477,7 +1477,7 @@ func TestKill9(t *testing.T) {
 			func(t *testing.T, e *Engine, l *Lease, _, _ string, id int64, _ string) {
 				must(t, l.Drive(ctx))
 				wantEq(t, "state", taskState(t, e, id), "sleeping")
-				st, err := e.Signal(ctx, id, 1, "approve", "", "yes", "test")
+				st, err := e.Signal(ctx, l.Session, "r", "test", id, 1, "approve", "", "yes")
 				must(t, err)
 				wantEq(t, "signal", st, Delivered)
 				must(t, l.Drive(ctx))

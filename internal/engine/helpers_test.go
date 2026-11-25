@@ -35,10 +35,11 @@ func newDB(t *testing.T) string {
 	c.Close(ctx)
 	dsn, err := WithDatabase(admin, name)
 	must(t, err)
-	c, err = pgx.Connect(ctx, dsn)
+	pool, err := Connect(ctx, dsn, DefaultLimits)
 	must(t, err)
-	must(t, c.PgConn().Exec(ctx, Schema).Close())
-	c.Close(ctx)
+	_, err = Migrate(ctx, pool, false, nil)
+	pool.Close()
+	must(t, err)
 	t.Cleanup(func() {
 		c, err := pgx.Connect(ctx, admin)
 		if err == nil {

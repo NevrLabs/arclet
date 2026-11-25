@@ -1,0 +1,1148 @@
+package engine
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+const (
+	a8Session = "a8"
+	a8Kind    = "subagent"
+	a8Prompt  = "original root only"
+	a8Brief   = "synthetic child brief"
+	a8Text    = "a8-result"
+	a8Result  = `{"text":"a8-result"}`
+	a8Answer  = `{"text":"a8-parent-answer"}`
+	a8Stop    = `{"cancelled":true}`
+)
+
+// A8 uses existing rows. GREEN's JSON names are local to this fixture so RED
+// can compile without new production symbols: subagent_child_id and
+// subagent_wait_phase in the checkpoint, wait_phase in the child input, and
+// child_id and wait_phase (only) in the wake.
+type a8Fixture struct {
+	ctx     context.Context
+	dsn     string
+	e, read *Engine
+}
+
+func a8Setup(t *testing.T) a8Fixture {
+	t.Helper()
+	if os.Getenv("ARCLET_TEST_DSN") == "" {
+		t.Fatal("setup: disposable PostgreSQL DSN required")
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 35*time.Second)
+	t.Cleanup(cancel)
+	dsn := newDB(t)
+	f := a8Fixture{ctx, dsn, newEngine(t, dsn, "a8-owner", fastLimits()), newEngine(t, dsn, "a8-observer", fastLimits())}
+	must(t, f.e.CreateSession(ctx, a8Session))
+	return f
+}
+
+func (f a8Fixture) submit(t *testing.T, session, request, prompt string) int64 {
+	t.Helper()
+	id, err := f.e.SubmitTurn(f.ctx, session, request, prompt, "")
+	must(t, err)
+	return id
+}
+
+func (f a8Fixture) acquire(t *testing.T, e *Engine, session string) *Lease {
+	t.Helper()
+	l, err := e.Acquire(f.ctx, session)
+	must(t, err)
+	return l
+}
+
+func (f a8Fixture) recover(t *testing.T, before int64, limit int) *Lease {
+	t.Helper()
+	waitFor(t, "database lease expiry after SIGKILL", 12*time.Second, func() bool {
+		return q[bool](t, f.read, `SELECT runtime_id='a8-killed' AND expires_at < clock_timestamp()
+			FROM arclet_core.lease WHERE session_id=$1`, a8Session)
+	})
+	e := newEngine(t, f.dsn, "a8-recovered", fastLimits())
+	e.Lim.RestartLimit = limit
+	l := f.acquire(t, e, a8Session)
+	wantEq(t, "new lease generation", l.Gen, before+1)
+	return l
+}
+
+func a8Pick(t *testing.T, ctx context.Context, l *Lease, id int64, kind string) *task {
+	t.Helper()
+	x, err := l.pick(ctx)
+	must(t, err)
+	if x == nil {
+		t.Fatalf("pick returned no task, want %s %d", kind, id)
+	}
+	wantEq(t, "picked task", x.id, id)
+	wantEq(t, "picked kind", x.kind, kind)
+	return x
+}
+
+func a8Spawn(t *testing.T, ctx context.Context, l *Lease, root *task, cp turnState, brief string) int64 {
+	t.Helper()
+	child, err := l.finishWithChild(ctx, root, Spawn(cp, a8Kind, map[string]string{"prompt": brief}), nil)
+	must(t, err)
+	if child == 0 {
+		t.Fatal("spawn did not acknowledge a child")
+	}
+	return child
+}
+
+func (f a8Fixture) children(t *testing.T, root int64, outstanding bool) int {
+	t.Helper()
+	return q[int](t, f.read, `SELECT count(*) FROM arclet_core.task WHERE session_id=$1 AND parent_id=$2 AND kind=$3
+		AND (NOT $4 OR state NOT IN ('done','faulted'))`, a8Session, root, a8Kind, outstanding)
+}
+
+func (f a8Fixture) child(t *testing.T, root int64) int64 {
+	t.Helper()
+	wantEq(t, "one direct subagent", f.children(t, root, false), 1)
+	return q[int64](t, f.read, `SELECT id FROM arclet_core.task WHERE session_id=$1 AND parent_id=$2 AND kind=$3`, a8Session, root, a8Kind)
+}
+
+func (f a8Fixture) row(t *testing.T, id int64) string {
+	t.Helper()
+	return q[string](t, f.read, `SELECT to_jsonb(t)::text FROM arclet_core.task t WHERE id=$1`, id)
+}
+
+func (f a8Fixture) parked(t *testing.T, root int64, phase int) {
+	t.Helper()
+	wantEq(t, "original root parked without result or wake", q[bool](t, f.read, `SELECT state='waiting' AND phase=$2
+		AND session_id=$3 AND kind='turn' AND parent_id IS NULL AND result IS NULL AND signal_value IS NULL AND wait_result IS NULL
+		FROM arclet_core.task WHERE id=$1`, root, phase, a8Session), true)
+}
+
+func (f a8Fixture) tag(t *testing.T, root, child int64, phase int) {
+	t.Helper()
+	wantEq(t, "engine-written child and phase tag", q[bool](t, f.read, `SELECT checkpoint @> jsonb_build_object(
+		'subagent_child_id',$2::bigint,'subagent_wait_phase',$3::int) FROM arclet_core.task WHERE id=$1`, root, child, phase), true)
+	wantEq(t, "engine-written input phase", q[bool](t, f.read, `SELECT input @> jsonb_build_object('wait_phase',$2::int)
+		FROM arclet_core.task WHERE id=$1`, child, phase), true)
+}
+
+func (f a8Fixture) ready(t *testing.T, root int64, phase int) {
+	t.Helper()
+	wantEq(t, "original root ready in same child wait phase", q[bool](t, f.read, `SELECT state='ready' AND phase=$2
+		AND wait_result IS NOT DISTINCT FROM 'child' AND signal_value IS NOT NULL AND result IS NULL
+		FROM arclet_core.task WHERE id=$1`, root, phase), true)
+}
+
+func (f a8Fixture) wake(t *testing.T, root, child int64, phase int) {
+	t.Helper()
+	n := q[int](t, f.read, `SELECT count(*) FROM arclet_core.task WHERE id=$1 AND session_id=$2 AND phase=$3
+		AND state='ready' AND wait_result='child'
+		AND signal_value=jsonb_build_object('child_id',$4::bigint,'wait_phase',$3::int)`, root, a8Session, phase, child)
+	wantEq(t, "correlated child wakes for recovered parent", n, 1)
+}
+
+func (f a8Fixture) cleared(t *testing.T, root int64) {
+	t.Helper()
+	wantEq(t, "root wait tag and wake retired", q[bool](t, f.read, `SELECT wait_result IS NULL AND signal_value IS NULL
+		AND NOT (checkpoint ?| ARRAY['subagent_child_id','subagent_wait_phase']) FROM arclet_core.task WHERE id=$1`, root), true)
+}
+
+func (f a8Fixture) answers(t *testing.T, root int64, n int) {
+	t.Helper()
+	wantEq(t, "root answers", q[int](t, f.read, `SELECT count(*) FROM arclet_core.entry WHERE task_id=$1 AND kind='answer'`, root), n)
+	wantEq(t, "root answer/outbox pairs", q[int](t, f.read, `SELECT count(*) FROM arclet_core.entry e JOIN arclet_core.outbox o
+		ON o.entry_id=e.id WHERE e.task_id=$1 AND e.kind='answer'`, root), n)
+}
+
+func (f a8Fixture) privateChild(t *testing.T, child int64) {
+	t.Helper()
+	wantEq(t, "child created no live, transcript/outbox, B6, or tool intent record", q[int](t, f.read, `SELECT
+		(SELECT count(*) FROM arclet_core.live WHERE task_id=$1) +
+		(SELECT count(*) FROM arclet_core.entry WHERE task_id=$1) +
+		(SELECT count(*) FROM arclet_core.context_event WHERE task_id=$1) +
+		(SELECT count(*) FROM arclet_core.delivery_receipt WHERE root_task_id=$1) +
+		(SELECT count(*) FROM arclet_core.intent WHERE task_id=$1)`, child), 0)
+}
+
+func a8ResultIs(t *testing.T, e *Engine, id int64, payload string) {
+	t.Helper()
+	wantEq(t, "complete result envelope", q[bool](t, e, `SELECT result IS NOT DISTINCT FROM $2::jsonb FROM arclet_core.task WHERE id=$1`, id, payload), true)
+}
+
+func a8Green(t *testing.T) {
+	t.Helper()
+	if os.Getenv("ARCLET_A8_SUBAGENT_MODE") != "green" {
+		t.Skip("GREEN order; use runner <digest> green")
+	}
+}
+
+type a8Request struct {
+	Messages []message         `json:"messages"`
+	Tools    []json.RawMessage `json:"tools"`
+}
+
+func a8ChildRequest(in json.RawMessage, brief string) error {
+	var req a8Request
+	if err := json.Unmarshal(in, &req); err != nil {
+		return err
+	}
+	if len(req.Tools) != 0 || len(req.Messages) != 2 || req.Messages[0].Role != "system" ||
+		strings.TrimSpace(req.Messages[0].Content) == "" || strings.Contains(req.Messages[0].Content, a8Prompt) ||
+		req.Messages[1].Role != "user" || req.Messages[1].Content != brief {
+		return errors.New("subagent request must have only a fixed instruction and explicit brief, with no tools")
+	}
+	return nil
+}
+
+// Use l.runAdmission for tests which must stop between child and parent picks.
+// R3 also exercises Drive's engine.go:851 admission branch in the subprocess
+// and running-Cancel orders: the reserved kind must reach the A8 start fence
+// and model reader via that branch, not the generic unknown-kind default.
+func a8RunChild(t *testing.T, ctx context.Context, l *Lease, child int64, brief string, body io.ReadCloser) {
+	t.Helper()
+	calls := 0
+	l.e.Model = fixtureModel(func(_ context.Context, in json.RawMessage) (io.ReadCloser, error) {
+		calls++
+		must(t, a8ChildRequest(in, brief))
+		return body, nil
+	})
+	must(t, l.runAdmission(ctx, a8Pick(t, ctx, l, child, a8Kind)))
+	wantEq(t, "subagent Model.Open calls", calls, 1)
+}
+
+// Accept a complete raw text or complete JSON text field inside a labeled data
+// message. Do not pin the label spelling or require a particular JSON layout.
+func a8FullMessages(t *testing.T, in json.RawMessage, ordered []string, banned string) {
+	t.Helper()
+	var req a8Request
+	must(t, json.Unmarshal(in, &req))
+	last := -1
+	for _, text := range ordered {
+		escaped := string(mustJSON(text))
+		escaped = escaped[1 : len(escaped)-1]
+		count, at := 0, -1
+		for i, m := range req.Messages {
+			n := strings.Count(m.Content, text)
+			if n == 0 {
+				n = strings.Count(m.Content, escaped)
+			}
+			if n != 0 {
+				count += n
+				at = i
+				if m.Role == "tool" || m.ToolCallID != "" || len(m.ToolCalls) != 0 || m.Content == text {
+					t.Fatal("child result was not a labeled data message")
+				}
+			}
+		}
+		if count != 1 || at <= last {
+			t.Fatalf("full child result occurs %d times at message %d, after %d required", count, at, last)
+		}
+		last = at
+	}
+	if banned != "" && strings.Contains(string(in), banned) {
+		t.Fatal("rejected result marker reached the parent wire")
+	}
+}
+
+func (f a8Fixture) finishParent(t *testing.T, l *Lease, root int64, ordered ...string) {
+	t.Helper()
+	calls := 0
+	l.e.Model = fixtureModel(func(_ context.Context, in json.RawMessage) (io.ReadCloser, error) {
+		calls++
+		a8FullMessages(t, in, ordered, "")
+		return io.NopCloser(strings.NewReader("a8-parent-answer")), nil
+	})
+	before := f.children(t, root, false)
+	must(t, l.Drive(f.ctx))
+	wantEq(t, "original root settled", taskState(t, f.read, root), "done")
+	wantJSON(t, f.read, root, a8Answer)
+	f.cleared(t, root)
+	f.answers(t, root, 1)
+	row, history := f.row(t, root), attempts(t, f.read, root)
+	must(t, l.Drive(f.ctx))
+	must(t, l.Release(f.ctx))
+	l = f.acquire(t, l.e, a8Session)
+	must(t, l.Drive(f.ctx))
+	wantEq(t, "one parent model request across repeated Drive and Acquire", calls, 1)
+	wantEq(t, "no duplicate child", f.children(t, root, false), before)
+	wantEq(t, "unchanged terminal root", f.row(t, root), row)
+	wantEq(t, "unchanged root attempts", attempts(t, f.read, root), history)
+	f.answers(t, root, 1)
+}
+
+// Test-binary worker modes share the exact same database and no in-memory
+// handles. Only "picked" injects an inert body; the other cuts use real Drive.
+func TestA8Worker(t *testing.T) {
+	mode := os.Getenv("ARCLET_A8_WORKER_MODE")
+	if mode == "" {
+		t.Skip("SIGKILL fixture worker only")
+	}
+	ctx := t.Context()
+	dir := os.Getenv("ARCLET_A8_WORKER_DIR")
+	dsn := os.Getenv("ARCLET_A8_WORKER_DSN")
+	brief := os.Getenv("ARCLET_A8_WORKER_BRIEF")
+	lim := DefaultLimits
+	lim.LeaseTTL = 3 * time.Second
+	e := newEngine(t, dsn, "a8-killed", lim)
+	e.noRenew = false
+	l, err := e.Acquire(ctx, a8Session)
+	must(t, err)
+	mark := func() { must(t, os.WriteFile(filepath.Join(dir, "ready"), nil, 0o600)) }
+	switch mode {
+	case "picked":
+		root := q[int64](t, e, `SELECT task_id FROM arclet_core.submission WHERE session_id=$1 AND request_id='root'`, a8Session)
+		child := a8Spawn(t, ctx, l, a8Pick(t, ctx, l, root, TurnKind), turnState{}, brief)
+		a8Pick(t, ctx, l, child, a8Kind)
+		mark()
+		<-ctx.Done()
+	case "stream", "committed":
+		// A normal turn could offer this tool. An A8 child must not.
+		e.Tools["ordinary"] = Tool{Version: 1, Schema: json.RawMessage(`{"type":"object"}`),
+			Run: func(context.Context, json.RawMessage, string) (any, error) {
+				return nil, errors.New("unexpected tool run")
+			}}
+		if mode == "committed" {
+			picks := 0
+			e.afterPickLock = func() {
+				picks++
+				if picks == 2 {
+					// Settlement COMMIT returned. The root pick has locked
+					// its row but has made no state or attempt write yet.
+					mark()
+					<-ctx.Done()
+				}
+			}
+		}
+		e.Model = fixtureModel(func(work context.Context, in json.RawMessage) (io.ReadCloser, error) {
+			if err := a8ChildRequest(in, brief); err != nil {
+				return nil, err
+			}
+			text := os.Getenv("ARCLET_A8_WORKER_TEXT")
+			if mode == "stream" {
+				return &a8HeldStream{Reader: strings.NewReader("a8-uncommitted-prefix"), ctx: work, entered: mark}, nil
+			}
+			return io.NopCloser(strings.NewReader(text)), nil
+		})
+		must(t, l.Drive(ctx))
+	default:
+		t.Fatalf("unknown worker mode %q", mode)
+	}
+	t.Fatal("worker exited without SIGKILL")
+}
+
+func (f a8Fixture) worker(t *testing.T, mode, brief, text string) func() {
+	t.Helper()
+	dir := t.TempDir()
+	cmd := exec.CommandContext(f.ctx, os.Args[0], "-test.run=^TestA8Worker$", "-test.v")
+	cmd.Env = append(os.Environ(), "ARCLET_A8_WORKER_MODE="+mode, "ARCLET_A8_WORKER_DIR="+dir,
+		"ARCLET_A8_WORKER_DSN="+f.dsn, "ARCLET_A8_WORKER_BRIEF="+brief, "ARCLET_A8_WORKER_TEXT="+text)
+	out, err := os.Create(filepath.Join(dir, "worker.log"))
+	must(t, err)
+	defer out.Close()
+	cmd.Stdout, cmd.Stderr = out, out
+	must(t, cmd.Start())
+	reaped := false
+	t.Cleanup(func() {
+		if !reaped {
+			_ = cmd.Process.Kill()
+			_ = cmd.Wait()
+		}
+	})
+	deadline := time.Now().Add(12 * time.Second)
+	for !exists(dir, "ready") {
+		if time.Now().After(deadline) {
+			b, _ := os.ReadFile(out.Name())
+			t.Fatalf("worker did not reach %s cut:\n%s", mode, b)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	return func() {
+		t.Helper()
+		must(t, cmd.Process.Kill())
+		err := cmd.Wait()
+		reaped = true
+		var exit *exec.ExitError
+		if !errors.As(err, &exit) || exit.Sys().(syscall.WaitStatus).Signal() != syscall.SIGKILL {
+			t.Fatalf("owned worker did not exit by SIGKILL: %v", err)
+		}
+	}
+}
+
+func TestA8Kill9ChildSettlement(t *testing.T) {
+	f := a8Setup(t)
+	root := f.submit(t, a8Session, "root", a8Prompt)
+	kill := f.worker(t, "picked", a8Brief, "")
+	child := f.child(t, root)
+	f.parked(t, root, 1)
+	wantEq(t, "parked root spawn attempt", attempts(t, f.read, root), "done")
+	wantEq(t, "running v1 phase-zero child without result", q[bool](t, f.read, `SELECT state='running' AND result IS NULL
+		AND kind_version=1 AND phase=0 FROM arclet_core.task WHERE id=$1`, child), true)
+	wantEq(t, "old child attempts", attempts(t, f.read, child), "running")
+	gen := q[int64](t, f.read, `SELECT generation FROM arclet_core.lease WHERE session_id=$1`, a8Session)
+	wantEq(t, "old running attempt belongs to killed worker generation", q[bool](t, f.read, `SELECT runtime_id='a8-killed'
+		AND lease_generation=$2 FROM arclet_core.attempt WHERE task_id=$1 AND attempt_no=1`, child, gen), true)
+	input := q[string](t, f.read, `SELECT input::text FROM arclet_core.task WHERE id=$1`, child)
+	kill()
+	l := f.recover(t, gen, DefaultLimits.RestartLimit)
+	f.parked(t, root, 1)
+	wantEq(t, "one interrupted old attempt", attempts(t, f.read, child), "interrupted")
+	wantEq(t, "one crash charge", crashes(t, f.read, child), 1)
+	wantEq(t, "interrupted child is ready again", taskState(t, f.read, child), "ready")
+	wantEq(t, "no result before recovered finish", rawResult(t, f.read, child), "")
+	must(t, l.finish(f.ctx, a8Pick(t, f.ctx, l, child, a8Kind), Done(json.RawMessage(a8Result)), nil))
+	wantEq(t, "same sole child ID", f.child(t, root), child)
+	wantEq(t, "immutable child input", q[string](t, f.read, `SELECT input::text FROM arclet_core.task WHERE id=$1`, child), input)
+	wantEq(t, "immutable brief", q[string](t, f.read, `SELECT input->>'prompt' FROM arclet_core.task WHERE id=$1`, child), a8Brief)
+	wantEq(t, "recovered child state", taskState(t, f.read, child), "done")
+	wantEq(t, "recovered child attempts", attempts(t, f.read, child), "interrupted,done")
+	wantJSON(t, f.read, child, a8Result)
+	f.ready(t, root, 1)
+	// First behavioral oracle: adopted settleParent has committed a wake, but
+	// its raw result does not name the child or the wait phase.
+	f.wake(t, root, child, 1)
+	if os.Getenv("ARCLET_A8_SUBAGENT_MODE") == "green" {
+		f.tag(t, root, child, 1)
+		f.finishParent(t, l, root, a8Text)
+	}
+}
+
+// The second Read is an entry barrier after a nonempty chunk, not a finish.
+type a8HeldStream struct {
+	*strings.Reader
+	ctx     context.Context
+	entered func()
+	closed  chan struct{}
+	once    sync.Once
+}
+
+func (s *a8HeldStream) Read(p []byte) (int, error) {
+	if s.Len() != 0 {
+		return s.Reader.Read(p)
+	}
+	s.entered()
+	select {
+	case <-s.ctx.Done():
+		return 0, s.ctx.Err()
+	case <-s.closed:
+		return 0, io.EOF
+	}
+}
+
+func (s *a8HeldStream) Close() error {
+	if s.closed != nil {
+		// Both the reader defer and context cancellation may close it.
+		s.once.Do(func() { close(s.closed) })
+	}
+	return nil
+}
+
+func (f a8Fixture) start(t *testing.T) (*Lease, int64, int64) {
+	t.Helper()
+	root := f.submit(t, a8Session, "root", a8Prompt)
+	l := f.acquire(t, f.e, a8Session)
+	child := a8Spawn(t, f.ctx, l, a8Pick(t, f.ctx, l, root, TurnKind), turnState{}, a8Brief)
+	f.parked(t, root, 1)
+	f.tag(t, root, child, 1)
+	return l, root, child
+}
+
+func (f a8Fixture) exec(t *testing.T, sql string, args ...any) {
+	t.Helper()
+	_, err := f.read.Pool.Exec(f.ctx, sql, args...)
+	must(t, err)
+}
+
+func (f a8Fixture) noResult(t *testing.T, child int64, attemptState string) {
+	t.Helper()
+	wantEq(t, "no published child result", rawResult(t, f.read, child), "")
+	wantEq(t, "child attempts before settlement", attempts(t, f.read, child), attemptState)
+	f.privateChild(t, child)
+}
+
+func TestA8SettlementOrders(t *testing.T) {
+	a8Green(t)
+	for _, mode := range []string{"stream_SIGKILL", "post_commit_SIGKILL", "R2_at_restart_limit"} {
+		t.Run(mode, func(t *testing.T) {
+			f := a8Setup(t)
+			l, root, child := f.start(t)
+			must(t, l.Release(f.ctx))
+			cut, wantAttempts, limit := "stream", "interrupted,done", DefaultLimits.RestartLimit
+			if mode == "post_commit_SIGKILL" {
+				cut, wantAttempts = "committed", "done"
+			}
+			if mode == "R2_at_restart_limit" {
+				limit, wantAttempts = 1, "interrupted"
+			}
+			kill := f.worker(t, cut, a8Brief, a8Text)
+			gen := q[int64](t, f.read, `SELECT generation FROM arclet_core.lease WHERE session_id=$1`, a8Session)
+			if cut == "stream" {
+				f.parked(t, root, 1)
+				wantEq(t, "subagent is running on real dispatch", taskState(t, f.read, child), "running")
+				f.noResult(t, child, "running")
+			} else {
+				f.wake(t, root, child, 1)
+				wantJSON(t, f.read, child, a8Result)
+				wantEq(t, "no uncommitted parent pick leaked", attempts(t, f.read, root), "done")
+			}
+			kill()
+			l = f.recover(t, gen, limit)
+			switch mode {
+			case "stream_SIGKILL":
+				f.parked(t, root, 1)
+				f.noResult(t, child, "interrupted")
+				wantEq(t, "one charged stream interruption", crashes(t, f.read, child), 1)
+				a8RunChild(t, f.ctx, l, child, a8Brief, io.NopCloser(strings.NewReader(a8Text)))
+			case "post_commit_SIGKILL":
+				wantEq(t, "no crash charge for committed child", crashes(t, f.read, child), 0)
+			case "R2_at_restart_limit":
+				f.parked(t, root, 1)
+				f.noResult(t, child, "interrupted")
+				wantEq(t, "crash count reached limit", crashes(t, f.read, child), limit)
+				before := f.row(t, child)
+				// Unlike A6's inline fault/wake, A8 pick returns the
+				// ready child without publishing or creating an attempt.
+				a8Pick(t, f.ctx, l, child, a8Kind)
+				wantEq(t, "at-limit pick wrote no child state", f.row(t, child), before)
+				f.noResult(t, child, "interrupted")
+				f.parked(t, root, 1)
+				// Observe the only wake while Drive has locked the root
+				// for pick but before it can consume the reference.
+				picks := 0
+				l.e.afterPickLock = func() {
+					picks++
+					if picks == 2 {
+						f.wake(t, root, child, 1)
+						wantEq(t, "restart-limit child state", taskState(t, f.read, child), "faulted")
+						wantJSON(t, f.read, child, `{"error":"restart_limit"}`)
+					}
+				}
+				l.e.Model = fixtureModel(func(_ context.Context, in json.RawMessage) (io.ReadCloser, error) {
+					if picks < 2 || a8ChildRequest(in, a8Brief) == nil {
+						t.Error("restart exhaustion invoked the child model")
+					}
+					return io.NopCloser(strings.NewReader("a8-parent-answer")), nil
+				})
+				must(t, l.Drive(f.ctx))
+				if picks < 2 {
+					t.Fatal("Drive never reached the woken parent")
+				}
+				wantEq(t, "restart-limit attempts after Drive", attempts(t, f.read, child), wantAttempts)
+				wantEq(t, "root consumed restart-limit wake", taskState(t, f.read, root), "done")
+				f.cleared(t, root)
+				f.privateChild(t, child)
+				return
+			}
+			f.wake(t, root, child, 1)
+			f.privateChild(t, child)
+			wantEq(t, "recovered child attempts", attempts(t, f.read, child), wantAttempts)
+			f.finishParent(t, l, root, a8Text)
+			wantEq(t, "no child replay after parent resumes", attempts(t, f.read, child), wantAttempts)
+		})
+	}
+	t.Run("rollback_at_wake", func(t *testing.T) {
+		f := a8Setup(t)
+		l, root, child := f.start(t)
+		x := a8Pick(t, f.ctx, l, child, a8Kind)
+		// The trigger sees the tentative child write in this transaction.
+		// Refusing all parent writes would not establish this crash cut.
+		f.exec(t, `CREATE FUNCTION arclet_core.a8_fail_wake() RETURNS trigger LANGUAGE plpgsql AS $$
+		BEGIN
+			IF NEW.parent_id IS NULL AND OLD.state='waiting' AND NEW.state='ready' THEN
+				IF NOT EXISTS (SELECT 1 FROM arclet_core.task WHERE id=(NEW.signal_value->>'child_id')::bigint
+					AND parent_id=NEW.id AND state='done' AND result='{"text":"a8-result"}') THEN
+					RAISE EXCEPTION 'wake preceded child result';
+				END IF;
+				RAISE EXCEPTION 'fixture refused parent wake' USING ERRCODE='P8001';
+			END IF;
+			RETURN NEW;
+		END $$;
+		CREATE TRIGGER a8_fail_wake BEFORE UPDATE ON arclet_core.task FOR EACH ROW EXECUTE FUNCTION arclet_core.a8_fail_wake()`)
+		err := l.finish(f.ctx, x, Done(json.RawMessage(a8Result)), nil)
+		var pg *pgconn.PgError
+		if !errors.As(err, &pg) || pg.Code != "P8001" {
+			t.Fatalf("expected injected error after result SQL at wake write, got %v", err)
+		}
+		f.parked(t, root, 1)
+		wantEq(t, "rolled-back child state", taskState(t, f.read, child), "running")
+		f.noResult(t, child, "running")
+		f.exec(t, `DROP TRIGGER a8_fail_wake ON arclet_core.task`)
+		expire(t, f.read, a8Session)
+		fresh := newEngine(t, f.dsn, "rollback-recovery", fastLimits())
+		recovered := f.acquire(t, fresh, a8Session)
+		f.noResult(t, child, "interrupted")
+		wantEq(t, "rollback charged one crash", crashes(t, f.read, child), 1)
+		if err := l.finish(f.ctx, x, Done(map[string]string{"text": "stale generation"}), nil); !errors.Is(err, ErrFenced) {
+			t.Fatalf("old owner was not fenced during active parent wait: %v", err)
+		}
+		f.parked(t, root, 1)
+		f.noResult(t, child, "interrupted")
+		a8RunChild(t, f.ctx, recovered, child, a8Brief, io.NopCloser(strings.NewReader(a8Text)))
+		f.wake(t, root, child, 1)
+		wantJSON(t, f.read, child, a8Result)
+		f.finishParent(t, recovered, root, a8Text)
+	})
+	t.Run("lost_settlement_COMMIT_reply", func(t *testing.T) {
+		f := a8Setup(t)
+		l, root, child := f.start(t)
+		must(t, l.Release(f.ctx))
+		var armed atomic.Bool
+		var dropped atomic.Int32
+		cfg := f.e.Pool.Config()
+		dial := cfg.ConnConfig.DialFunc
+		cfg.ConnConfig.DialFunc = func(ctx context.Context, network, addr string) (net.Conn, error) {
+			c, err := dial(ctx, network, addr)
+			if err != nil {
+				return nil, err
+			}
+			// Scope the loss to the only transaction run after arming:
+			// finish. There is no renewal or provider on this pool.
+			return &a8CommitConn{dropCommitReply: dropCommitReply{Conn: c, dropped: &dropped}, armed: &armed}, nil
+		}
+		pool, err := pgxpool.NewWithConfig(f.ctx, cfg)
+		must(t, err)
+		t.Cleanup(pool.Close)
+		fault := &Engine{Pool: pool, Runtime: "a8-lost-ack", Lim: fastLimits(), noRenew: true}
+		l = f.acquire(t, fault, a8Session)
+		x := a8Pick(t, f.ctx, l, child, a8Kind)
+		armed.Store(true)
+		err = l.finish(f.ctx, x, Done(json.RawMessage(a8Result)), nil)
+		armed.Store(false)
+		wantEq(t, "one true COMMIT reply discarded", dropped.Load(), int32(1))
+		if err == nil {
+			t.Fatal("uncertain settlement reported success")
+		}
+		f.wake(t, root, child, 1)
+		wantJSON(t, f.read, child, a8Result)
+		wantEq(t, "committed attempt", attempts(t, f.read, child), "done")
+		expire(t, f.read, a8Session)
+		recovered := f.acquire(t, f.e, a8Session)
+		f.finishParent(t, recovered, root, a8Text)
+		wantEq(t, "no publication retry", attempts(t, f.read, child), "done")
+		wantEq(t, "no crash charge after acknowledged-to-server commit", crashes(t, f.read, child), 0)
+	})
+	for _, field := range []string{"subagent_child_id", "subagent_wait_phase"} {
+		t.Run("stale_"+field, func(t *testing.T) {
+			f := a8Setup(t)
+			l, root, child := f.start(t)
+			x := a8Pick(t, f.ctx, l, child, a8Kind)
+			f.exec(t, `UPDATE arclet_core.task SET checkpoint=jsonb_set(checkpoint, ARRAY[$2::text], '99999') WHERE id=$1`, root, field)
+			before := f.row(t, root)
+			if err := l.finish(f.ctx, x, Done(json.RawMessage(a8Result)), nil); err == nil {
+				t.Fatal("settlement accepted a nonmatching active wait")
+			}
+			wantEq(t, "nonmatching parent unchanged", f.row(t, root), before)
+			f.noResult(t, child, "running")
+		})
+	}
+}
+
+type a8CommitConn struct {
+	dropCommitReply
+	armed *atomic.Bool
+}
+
+func (c *a8CommitConn) Write(p []byte) (int, error) {
+	if c.armed.Load() {
+		return c.dropCommitReply.Write(p)
+	}
+	return c.Conn.Write(p)
+}
+
+func a8FanoutResult(scope, reason string, limit int) string {
+	return fmt.Sprintf(`{"error":"child_fanout_limit","scope":%q,"reason":%q,"limit":%d}`, scope, reason, limit)
+}
+
+// Only the trusted root's choice of outcome/cursor is injected. On each new
+// phase its fixture orchestration derives that choice from the picked durable
+// checkpoint and the correlated terminal result, never an in-memory cursor.
+func (f a8Fixture) cursor(t *testing.T, root *task, child int64, n int, text string) turnState {
+	t.Helper()
+	wantEq(t, "wait phase", root.phase, n)
+	if root.waitResult == nil || *root.waitResult != "child" {
+		t.Fatal("picked parent has no child wake")
+	}
+	var ref struct {
+		Child int64 `json:"child_id"`
+		Phase int   `json:"wait_phase"`
+	}
+	must(t, json.Unmarshal(root.sigval, &ref))
+	wantEq(t, "cursor wake child", ref.Child, child)
+	wantEq(t, "cursor wake phase", ref.Phase, root.phase)
+	var cp turnState
+	must(t, json.Unmarshal(root.cp, &cp))
+	wantEq(t, "committed cursor", cp.Steps, n-1)
+	wantEq(t, "committed result-message count", len(cp.Msgs), n-1)
+	wantEq(t, "cursor child result", q[string](t, f.read, `SELECT result->>'text' FROM arclet_core.task
+		WHERE id=$1 AND session_id=$2 AND parent_id=$3 AND kind='subagent' AND state='done'`, ref.Child, a8Session, root.id), text)
+	cp.Steps++
+	cp.Msgs = append(cp.Msgs, message{Role: "user", Content: "Fixture child result: " + text})
+	return cp
+}
+
+func TestA8Fanout(t *testing.T) {
+	a8Green(t)
+	f := a8Setup(t)
+	root := f.submit(t, a8Session, "root", a8Prompt)
+	later := f.submit(t, a8Session, "later", "Later root")
+	l := f.acquire(t, f.e, a8Session)
+	x := a8Pick(t, f.ctx, l, root, TurnKind)
+	var cp turnState
+	rows := map[int64]string{}
+	for i := 1; i <= 4; i++ {
+		brief, text := fmt.Sprintf("distinct brief %d", i), fmt.Sprintf("distinct result %d", i)
+		child := a8Spawn(t, f.ctx, l, x, cp, brief)
+		f.parked(t, root, i)
+		f.tag(t, root, child, i)
+		wantEq(t, "one parent outstanding", f.children(t, root, true), 1)
+		wantEq(t, "one session outstanding", q[int](t, f.read, `SELECT count(*) FROM arclet_core.task
+			WHERE session_id=$1 AND kind='subagent' AND state NOT IN ('done','faulted')`, a8Session), 1)
+		wantEq(t, "later root remains unpicked", attempts(t, f.read, later), "")
+		a8RunChild(t, f.ctx, l, child, brief, io.NopCloser(strings.NewReader(text)))
+		f.wake(t, root, child, i)
+		wantEq(t, "outstanding slot freed", f.children(t, root, true), 0)
+		rows[child] = f.row(t, child)
+		x = a8Pick(t, f.ctx, l, root, TurnKind)
+		cp = f.cursor(t, x, child, i, text)
+	}
+	child, err := l.finishWithChild(f.ctx, x, Spawn(cp, a8Kind, map[string]string{"prompt": "forbidden fifth"}), nil)
+	must(t, err)
+	wantEq(t, "no fifth child receipt", child, int64(0))
+	wantEq(t, "fifth request closes root", taskState(t, f.read, root), "done")
+	wantJSON(t, f.read, root, a8FanoutResult("parent", "total", 4))
+	wantEq(t, "refusal did not advance phase", q[int](t, f.read, `SELECT phase FROM arclet_core.task WHERE id=$1`, root), 4)
+	wantEq(t, "five closed proposing attempts", attempts(t, f.read, root), "done,done,done,done,done")
+	f.answers(t, root, 0)
+	f.cleared(t, root)
+	wantEq(t, "only four original children", f.children(t, root, false), 4)
+	for id, row := range rows {
+		wantEq(t, "refusal left child unchanged", f.row(t, id), row)
+		wantEq(t, "one attempt per admitted child", attempts(t, f.read, id), "done")
+	}
+	latter := a8Spawn(t, f.ctx, l, a8Pick(t, f.ctx, l, later, TurnKind), turnState{}, a8Brief)
+	f.parked(t, later, 1)
+	picked := a8Pick(t, f.ctx, l, latter, a8Kind)
+	if picked.parent == nil || *picked.parent != later {
+		t.Fatal("later child did not get its own parent quota")
+	}
+	grandchild, err := l.finishWithChild(f.ctx, picked, Spawn(turnState{}, a8Kind, map[string]string{"prompt": "forbidden grandchild"}), nil)
+	wantEq(t, "leaf cannot get a child receipt", grandchild, int64(0))
+	wantEq(t, "leaf cannot spawn", f.children(t, latter, false), 0)
+	wantEq(t, "rejected leaf did not advance its phase", q[int](t, f.read, `SELECT phase FROM arclet_core.task WHERE id=$1`, latter), 0)
+	if err == nil && taskState(t, f.read, latter) == "waiting" {
+		t.Fatal("rejected leaf was parked")
+	}
+	if id, err := f.e.Submit(f.ctx, a8Session, "reserved", a8Kind, map[string]string{"prompt": a8Brief}); err == nil || id != 0 {
+		t.Fatalf("top-level reserved submission admitted id=%d, err=%v", id, err)
+	}
+	wantEq(t, "no top-level subagent rows", q[int](t, f.read, `SELECT count(*) FROM arclet_core.task
+		WHERE kind='subagent' AND parent_id IS NULL`), 0)
+	f.e.Tools[a8Kind] = Tool{Version: 1, Schema: json.RawMessage(`{"type":"object"}`),
+		Run: func(context.Context, json.RawMessage, string) (any, error) {
+			return nil, errors.New("unexpected ordinary tool run")
+		}}
+	_, offered := f.e.toolDecls()
+	if _, ok := offered[a8Kind]; ok {
+		t.Fatal("ordinary tool registry exposed the reserved subagent kind")
+	}
+}
+
+func TestA8SpawnDefense(t *testing.T) {
+	a8Green(t)
+	for _, scope := range []string{"parent", "session", "unrelated_session"} {
+		t.Run(scope, func(t *testing.T) {
+			f := a8Setup(t)
+			root := f.submit(t, a8Session, "root", a8Prompt)
+			l := f.acquire(t, f.e, a8Session)
+			x := a8Pick(t, f.ctx, l, root, TurnKind)
+			session, parent := a8Session, root
+			switch scope {
+			case "session":
+				parent = f.submit(t, session, "other", "other root")
+			case "unrelated_session":
+				session = "unrelated"
+				must(t, f.e.CreateSession(f.ctx, session))
+				parent = f.submit(t, session, "other", "other root")
+			}
+			// Impossible under serial dispatch. This conflict is not pickable.
+			injected := q[int64](t, f.read, `INSERT INTO arclet_core.task(session_id,parent_id,kind,state,input)
+				VALUES ($1,$2,'subagent','waiting','{"prompt":"conflict","wait_phase":1}') RETURNING id`, session, parent)
+			before := f.row(t, injected)
+			child, err := l.finishWithChild(f.ctx, x, Spawn(turnState{}, a8Kind, map[string]string{"prompt": a8Brief}), nil)
+			must(t, err)
+			want := 1
+			if scope == "unrelated_session" {
+				if child == 0 {
+					t.Fatal("unrelated session blocked a valid spawn")
+				}
+				f.parked(t, root, 1)
+				f.tag(t, root, child, 1)
+				want++
+			} else {
+				wantEq(t, "quota refusal returned no child", child, int64(0))
+				wantEq(t, "refusal is terminal", taskState(t, f.read, root), "done")
+				wantJSON(t, f.read, root, a8FanoutResult(scope, "outstanding", 1))
+				wantEq(t, "refusal left phase unchanged", q[int](t, f.read, `SELECT phase FROM arclet_core.task WHERE id=$1`, root), 0)
+			}
+			wantEq(t, "no extra subagent row", q[int](t, f.read, `SELECT count(*) FROM arclet_core.task WHERE kind='subagent'`), want)
+			wantEq(t, "injected work unchanged", f.row(t, injected), before)
+			wantEq(t, "no child attempts", q[int](t, f.read, `SELECT count(*) FROM arclet_core.attempt a
+				JOIN arclet_core.task t ON t.id=a.task_id WHERE t.kind='subagent'`), 0)
+			f.answers(t, root, 0)
+		})
+	}
+	t.Run("contender_counts_after_session_lock", func(t *testing.T) {
+		f := a8Setup(t)
+		a := f.submit(t, a8Session, "root", a8Prompt)
+		b := f.submit(t, a8Session, "other", "second root")
+		l := f.acquire(t, f.e, a8Session)
+		first := a8Pick(t, f.ctx, l, a, TurnKind)
+		second := a8Pick(t, f.ctx, l, b, TurnKind)
+		out := Spawn(turnState{}, a8Kind, map[string]string{"prompt": a8Brief})
+		entered, release := make(chan struct{}), make(chan struct{})
+		var once sync.Once
+		unblock := func() { once.Do(func() { close(release) }) }
+		defer unblock()
+		errA, errB := make(chan error, 1), make(chan error, 1)
+		go func() {
+			errA <- l.finish(f.ctx, first, out, func(pgx.Tx) error {
+				close(entered)
+				select {
+				case <-release:
+					return nil
+				case <-f.ctx.Done():
+					return f.ctx.Err()
+				}
+			})
+		}()
+		select {
+		case <-entered:
+		case err := <-errA:
+			t.Fatalf("first spawn failed before settlement barrier: %v", err)
+		case <-f.ctx.Done():
+			t.Fatal("first spawn did not reach settlement barrier")
+		}
+		go func() { errB <- l.finish(f.ctx, second, out, nil) }()
+		waitFor(t, "contender waiting on session row before its root/count", time.Second, func() bool {
+			return q[bool](t, f.read, `SELECT EXISTS(SELECT 1 FROM pg_stat_activity
+				WHERE datname=current_database() AND wait_event_type='Lock'
+				AND query ILIKE '%arclet_core.session%' AND query ILIKE '%FOR NO KEY UPDATE%')`)
+		})
+		// NOWAIT proves the contender has not locked its root first.
+		check := sqlBlocker(t, f.read, `SELECT 1 FROM arclet_core.task WHERE id=$1 FOR UPDATE NOWAIT`, b)
+		check()
+		unblock()
+		must(t, <-errA)
+		must(t, <-errB)
+		child := f.child(t, a)
+		f.parked(t, a, 1)
+		f.tag(t, a, child, 1)
+		wantJSON(t, f.read, b, a8FanoutResult("session", "outstanding", 1))
+		wantEq(t, "contender inserted no child", f.children(t, b, false), 0)
+		wantEq(t, "first child was not invoked", attempts(t, f.read, child), "")
+		f.answers(t, b, 0)
+	})
+}
+
+func TestA8CancelChild(t *testing.T) {
+	a8Green(t)
+	for _, mode := range []string{"queued", "picked_before_start", "held_running", "child_committed", "root_terminal"} {
+		t.Run(mode, func(t *testing.T) {
+			f := a8Setup(t)
+			l, root, child := f.start(t)
+			must(t, f.e.CreateSession(f.ctx, "other"))
+			other := f.submit(t, "other", "root", "same request ID in other session")
+			before := f.row(t, other)
+			var opens atomic.Int32
+			noOpen := fixtureModel(func(context.Context, json.RawMessage) (io.ReadCloser, error) {
+				opens.Add(1)
+				return nil, errors.New("stopped admission opened model")
+			})
+			l.e.Model = noOpen
+			var picked *task
+			var drive chan error
+			var work context.Context
+			var closed chan struct{}
+			if mode == "picked_before_start" {
+				picked = a8Pick(t, f.ctx, l, child, a8Kind)
+			}
+			if mode == "held_running" {
+				opened := make(chan context.Context, 1)
+				entered := make(chan struct{})
+				closed = make(chan struct{})
+				var once sync.Once
+				l.e.Model = fixtureModel(func(ctx context.Context, in json.RawMessage) (io.ReadCloser, error) {
+					if opens.Add(1) != 1 {
+						return nil, errors.New("unexpected second model open")
+					}
+					if err := a8ChildRequest(in, a8Brief); err != nil {
+						return nil, err
+					}
+					opened <- ctx
+					return &a8HeldStream{Reader: strings.NewReader("a8-late-prefix"), ctx: ctx,
+						entered: func() { once.Do(func() { close(entered) }) }, closed: closed}, nil
+				})
+				drive = make(chan error, 1)
+				go func() { drive <- l.Drive(f.ctx) }()
+				select {
+				case <-entered:
+					work = <-opened
+				case err := <-drive:
+					t.Fatalf("Drive did not reach held subagent reader: %v", err)
+				case <-f.ctx.Done():
+					t.Fatal("subagent reader did not start")
+				}
+				f.parked(t, root, 1)
+				f.noResult(t, child, "running")
+			}
+			if mode == "child_committed" || mode == "root_terminal" {
+				a8RunChild(t, f.ctx, l, child, a8Brief, io.NopCloser(strings.NewReader(a8Text)))
+				f.wake(t, root, child, 1)
+			}
+			if mode == "root_terminal" {
+				f.finishParent(t, l, root, a8Text)
+				rootBefore, childBefore := f.row(t, root), f.row(t, child)
+				must(t, f.read.Cancel(f.ctx, a8Session, "root"))
+				wantEq(t, "terminal root unchanged by Stop", f.row(t, root), rootBefore)
+				wantEq(t, "terminal child unchanged by Stop", f.row(t, child), childBefore)
+				wantEq(t, "other session untouched", f.row(t, other), before)
+				f.answers(t, root, 1)
+				return
+			}
+			wantEq(t, "Cancel targets exact pair", errors.Is(f.read.Cancel(f.ctx, a8Session, "missing"), pgx.ErrNoRows), true)
+			must(t, f.read.Cancel(f.ctx, a8Session, "root"))
+			wantAttempts, wantOpens, result := "done", int32(0), a8Stop
+			switch mode {
+			case "queued":
+				wantAttempts = ""
+			case "picked_before_start":
+				// Bypass runAdmission's preflight poll: the runner's exact
+				// fenced start must catch an already picked stopped child.
+				must(t, l.run(f.ctx, picked))
+				must(t, l.finish(f.ctx, picked, Done(map[string]string{"text": "a8-late-prefix"}), nil))
+			case "held_running":
+				wantOpens = 1
+				select {
+				case <-work.Done():
+					wantEq(t, "R3 Drive used runAdmission's durable Cancel observation", errors.Is(context.Cause(work), errAdmissionCancelled), true)
+				case <-time.After(2 * time.Second):
+					t.Fatal("durable Cancel did not stop the running child context")
+				}
+				select {
+				case <-closed:
+				case <-time.After(2 * time.Second):
+					t.Fatal("running child stream was not closed")
+				}
+				must(t, <-drive)
+			case "child_committed":
+				result = a8Result
+			}
+			must(t, l.Release(f.ctx))
+			fresh := newEngine(t, f.dsn, "a8-after-stop", fastLimits())
+			fresh.Model = noOpen
+			must(t, f.acquire(t, fresh, a8Session).Drive(f.ctx))
+			wantEq(t, "no new calls after Stop and takeover", opens.Load(), wantOpens)
+			wantJSON(t, f.read, root, a8Stop)
+			wantJSON(t, f.read, child, result)
+			wantEq(t, "cancelled root terminal", taskState(t, f.read, root), "done")
+			wantEq(t, "child terminal", taskState(t, f.read, child), "done")
+			wantEq(t, "no retry after Cancel", attempts(t, f.read, child), wantAttempts)
+			wantEq(t, "no crash charged to Cancel", crashes(t, f.read, child), 0)
+			wantEq(t, "other session untouched", f.row(t, other), before)
+			f.cleared(t, root)
+			f.answers(t, root, 0)
+			f.privateChild(t, child)
+		})
+	}
+}
+
+type a8Framed struct {
+	io.ReadCloser
+	finished bool
+	calls    json.RawMessage
+}
+
+func (s a8Framed) FinishedText() bool         { return s.finished }
+func (s a8Framed) ToolCalls() json.RawMessage { return s.calls }
+
+func TestA8ResultBounds(t *testing.T) {
+	a8Green(t)
+	const limit = 16 << 10
+	const marker = "A8_REJECTED_PREFIX"
+	for _, mode := range []string{"exact", "one_over", "premature_EOF", "tool_finish", "invalid_UTF8", "NUL", "parent_budget"} {
+		t.Run(mode, func(t *testing.T) {
+			f := a8Setup(t)
+			// The two encodings differ by a byte even though the text fits
+			// raw. Include quoting, a backslash, and multibyte UTF-8.
+			prefix := marker + " é雪\"\\\n"
+			envelope := func(text string) string { return string(mustJSON(map[string]string{"text": text})) }
+			size := func(text string) int {
+				return q[int](t, f.read, `SELECT octet_length($1::jsonb::text)`, envelope(text))
+			}
+			text := prefix + strings.Repeat("x", limit-size(prefix))
+			wantEq(t, "exact independently sized jsonb result", size(text), limit)
+			wantEq(t, "exact compact encoding before one-over control", len(envelope(text)), limit-1)
+			childError := ""
+			finished := true
+			var calls json.RawMessage
+			switch mode {
+			case "one_over":
+				text += "!"
+				wantEq(t, "one byte over jsonb ceiling", size(text), limit+1)
+				wantEq(t, "compact form still fits", len(envelope(text)), limit)
+				childError = "child_result_too_large"
+			case "premature_EOF":
+				text, childError, finished = prefix, "child_incomplete", false
+			case "tool_finish":
+				text, childError, finished = prefix, "child_tool_calls", false
+				calls = json.RawMessage(`[{"id":"unused","type":"function","function":{"name":"unused","arguments":"{}"}}]`)
+			case "invalid_UTF8":
+				text = prefix + "\xff"
+				childError = "child_incomplete"
+			case "NUL":
+				text = prefix + "\x00"
+				childError = "child_incomplete"
+			}
+			root := f.submit(t, a8Session, "root", a8Prompt)
+			l := f.acquire(t, f.e, a8Session)
+			var cp turnState
+			if mode == "parent_budget" {
+				cp.Msgs = []message{{Role: "assistant", Content: strings.Repeat("p", 50<<10)}}
+				// The existing mandatory projection fits; the additional
+				// complete result cannot fit even without its label.
+				base := len(mustJSON(append([]message{{Role: "user", Content: a8Prompt}}, cp.Msgs...)))
+				if base >= 64<<10 || base+len(text) <= 64<<10 {
+					t.Fatal("fixture did not isolate the parent message boundary")
+				}
+			}
+			child := a8Spawn(t, f.ctx, l, a8Pick(t, f.ctx, l, root, TurnKind), cp, a8Brief)
+			a8RunChild(t, f.ctx, l, child, a8Brief, a8Framed{io.NopCloser(strings.NewReader(text)), finished, calls})
+			f.wake(t, root, child, 1)
+			f.privateChild(t, child)
+			if childError == "" {
+				a8ResultIs(t, f.read, child, envelope(text))
+			} else {
+				a8ResultIs(t, f.read, child, fmt.Sprintf(`{"error":%q}`, childError))
+				if strings.Contains(f.row(t, root), marker) || strings.Contains(f.row(t, child), marker) {
+					t.Fatal("settlement persisted the rejected prefix before parent consumption")
+				}
+			}
+			if mode == "exact" {
+				f.finishParent(t, l, root, text)
+				return
+			}
+			parentCalls := 0
+			l.e.Model = fixtureModel(func(_ context.Context, in json.RawMessage) (io.ReadCloser, error) {
+				parentCalls++
+				a8FullMessages(t, in, nil, marker)
+				return io.NopCloser(strings.NewReader("local refusal should not answer")), nil
+			})
+			must(t, l.Drive(f.ctx))
+			wantEq(t, "original root settled without clipping", taskState(t, f.read, root), "done")
+			f.cleared(t, root)
+			if mode == "parent_budget" {
+				wantEq(t, "no provider request for oversized complete parent message", parentCalls, 0)
+				wantJSON(t, f.read, root, `{"error":"child_result_exceeds_parent_budget"}`)
+				a8ResultIs(t, f.read, child, envelope(text))
+				f.answers(t, root, 0)
+			} else if strings.Contains(f.row(t, child), marker) {
+				t.Fatal("child persisted rejected prefix")
+			}
+			if strings.Contains(f.row(t, root), marker) || q[bool](t, f.read, `SELECT
+				EXISTS(SELECT 1 FROM arclet_core.entry WHERE session_id=$1 AND strpos(body::text,$2)>0) OR
+				EXISTS(SELECT 1 FROM arclet_core.live WHERE task_id=$3 AND strpos(text,$2)>0)`, a8Session, marker, root) {
+				t.Fatal("rejected prefix persisted on root or transcript")
+			}
+		})
+	}
+}
+
+func TestA8RestartFanout(t *testing.T) {
+	a8Green(t)
+	for _, cut := range []string{"stream", "committed"} {
+		t.Run(cut, func(t *testing.T) {
+			f := a8Setup(t)
+			l, root, first := f.start(t)
+			a8RunChild(t, f.ctx, l, first, a8Brief, io.NopCloser(strings.NewReader("ordered result one")))
+			f.wake(t, root, first, 1)
+			x := a8Pick(t, f.ctx, l, root, TurnKind)
+			cp := f.cursor(t, x, first, 1, "ordered result one")
+			second := a8Spawn(t, f.ctx, l, x, cp, "brief two")
+			f.parked(t, root, 2)
+			f.tag(t, root, second, 2)
+			firstRow := f.row(t, first)
+			input := q[string](t, f.read, `SELECT input::text FROM arclet_core.task WHERE id=$1`, second)
+			checkpoint := q[string](t, f.read, `SELECT checkpoint::text FROM arclet_core.task WHERE id=$1`, root)
+			must(t, l.Release(f.ctx))
+			kill := f.worker(t, cut, "brief two", "ordered result two")
+			gen := q[int64](t, f.read, `SELECT generation FROM arclet_core.lease WHERE session_id=$1`, a8Session)
+			later := f.submit(t, a8Session, "later", "Later root")
+			if cut == "stream" {
+				f.parked(t, root, 2)
+				f.noResult(t, second, "running")
+			} else {
+				f.wake(t, root, second, 2)
+				wantJSON(t, f.read, second, `{"text":"ordered result two"}`)
+			}
+			kill()
+			l = f.recover(t, gen, DefaultLimits.RestartLimit)
+			wantEq(t, "parent cursor survives on disk", q[string](t, f.read, `SELECT checkpoint::text FROM arclet_core.task WHERE id=$1`, root), checkpoint)
+			wantEq(t, "same second-child input", q[string](t, f.read, `SELECT input::text FROM arclet_core.task WHERE id=$1`, second), input)
+			wantEq(t, "no duplicate child after restart", f.children(t, root, false), 2)
+			wantAttempts := "done"
+			if cut == "stream" {
+				f.parked(t, root, 2)
+				f.noResult(t, second, "interrupted")
+				wantEq(t, "one child-two crash", crashes(t, f.read, second), 1)
+				a8RunChild(t, f.ctx, l, second, "brief two", io.NopCloser(strings.NewReader("ordered result two")))
+				wantAttempts = "interrupted,done"
+			} else {
+				wantEq(t, "child-two committed before crash", crashes(t, f.read, second), 0)
+			}
+			f.wake(t, root, second, 2)
+			x = a8Pick(t, f.ctx, l, root, TurnKind)
+			// Do not reuse the pre-crash cp. Resume from the new lease's
+			// picked checkpoint and correlated terminal result.
+			third := a8Spawn(t, f.ctx, l, x, f.cursor(t, x, second, 2, "ordered result two"), "brief three")
+			f.tag(t, root, third, 3)
+			wantEq(t, "child three admitted exactly once", f.children(t, root, false), 3)
+			wantEq(t, "single outstanding slot after restart", f.children(t, root, true), 1)
+			a8RunChild(t, f.ctx, l, third, "brief three", io.NopCloser(strings.NewReader("ordered result three")))
+			f.wake(t, root, third, 3)
+			wantEq(t, "later admission did not overtake any child", attempts(t, f.read, later), "")
+			calls := 0
+			l.e.Model = fixtureModel(func(_ context.Context, in json.RawMessage) (io.ReadCloser, error) {
+				calls++
+				a8FullMessages(t, in, []string{"ordered result one", "ordered result two", "ordered result three"}, "")
+				return io.NopCloser(strings.NewReader("a8-parent-answer")), nil
+			})
+			for taskState(t, f.read, root) != "done" {
+				must(t, l.runAdmission(f.ctx, a8Pick(t, f.ctx, l, root, TurnKind)))
+			}
+			wantEq(t, "one original root model request", calls, 1)
+			wantJSON(t, f.read, root, a8Answer)
+			f.answers(t, root, 1)
+			f.cleared(t, root)
+			wantEq(t, "child one result/row unchanged", f.row(t, first), firstRow)
+			wantEq(t, "child one never reran", attempts(t, f.read, first), "done")
+			wantEq(t, "child two attempts", attempts(t, f.read, second), wantAttempts)
+			wantEq(t, "child three attempts", attempts(t, f.read, third), "done")
+			wantEq(t, "durable total includes all three children", f.children(t, root, false), 3)
+			wantEq(t, "later root had no prior attempt", attempts(t, f.read, later), "")
+			laterChild := a8Spawn(t, f.ctx, l, a8Pick(t, f.ctx, l, later, TurnKind), turnState{}, "later brief")
+			a8RunChild(t, f.ctx, l, laterChild, "later brief", io.NopCloser(strings.NewReader("later child result")))
+			f.wake(t, later, laterChild, 1)
+			wantEq(t, "later child started after original root work", attempts(t, f.read, laterChild), "done")
+		})
+	}
+}

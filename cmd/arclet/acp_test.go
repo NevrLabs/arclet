@@ -54,6 +54,9 @@ func TestACPRecoveryWhenTerminalWriteFails(t *testing.T) {
 	var posts atomic.Int32
 	admitted := make(chan turn, 1)
 	client := &http.Client{Transport: tuiRoundTripper(func(r *http.Request) (*http.Response, error) {
+		if r.Method == http.MethodGet && (r.URL.Path == "/skills" || strings.HasPrefix(r.URL.Path, "/skills/")) {
+			return &http.Response{StatusCode: http.StatusNotFound, Body: io.NopCloser(strings.NewReader(""))}, nil
+		}
 		var tr turn
 		status := http.StatusOK
 		switch r.Method {

@@ -89,7 +89,8 @@ def check(provider):
     os.umask(0o077)
     config.write_text(f"ARCLET_DSN={os.environ['ARCLET_DSN']}\n"
                       f"ARCLET_ENDPOINT=http://127.0.0.1:{provider.server_port}/chat\n"
-                      "ARCLET_MODEL=fixture\nARCLET_PROVIDER_SECRET=fixture\nARCLET_SKILL=demo\n")
+                      "ARCLET_MODEL=fixture\nARCLET_PROVIDER_SECRET=fixture\n"
+                      "ARCLET_ALLOW_PLAINTEXT_SECRET=1\nARCLET_SKILL=demo\n")
     command(str(binary), 'init')
     skill = Path.home() / '.arclet/skills/demo/SKILL.md'
     skill.parent.mkdir(parents=True)

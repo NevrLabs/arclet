@@ -1,0 +1,1337 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"os/signal"
+	"path/filepath"
+	"strings"
+	"sync"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/NevrLabs/arclet/internal/engine"
+	"github.com/NevrLabs/arclet/internal/openai"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+const (
+	srAnswer = "fixture answer"
+	srURL    = "http://arclet/session/"
+	srTTL    = 30 * time.Second
+)
+
+func srOK(t *testing.T, stage string, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatalf("%s: failed (%T)", stage, err)
+	}
+}
+
+// Only call with controlled counts, states, fixture IDs or timestamps.
+func srEqual[T comparable](t *testing.T, stage string, got, want T) {
+	t.Helper()
+	if got != want {
+		t.Fatalf("%s: got %v, want %v", stage, got, want)
+	}
+}
+
+func srPoll(ctx context.Context, d time.Duration, pred func() bool) bool {
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	tick := time.NewTicker(20 * time.Millisecond)
+	defer tick.Stop()
+	for !pred() {
+		select {
+		case <-ctx.Done():
+			return false
+		case <-timer.C:
+			return false
+		case <-tick.C:
+		}
+	}
+	return true
+}
+
+type srWire struct {
+	prompt, last string
+	at           time.Time
+}
+
+type srHold struct {
+	release     func()
+	gate, ended chan struct{}
+}
+
+type srScript struct {
+	hold       *srHold
+	tool, args string
+}
+
+type srFixture struct {
+	*testing.T
+	ctx               context.Context
+	home, dsn         string
+	db                *pgx.Conn
+	engine            *engine.Engine
+	provider          *httptest.Server
+	mu                sync.Mutex
+	calls             []srWire
+	scripts           map[string]srScript
+	active, peak, bad int
+}
+
+func srNew(t *testing.T) *srFixture {
+	t.Helper()
+	srEqual(t, "setup disposable PostgreSQL", os.Getenv("ARCLET_TEST_DSN") != "", true)
+	root, err := os.MkdirTemp("/tmp", "sr03-")
+	srOK(t, "setup scratch", err)
+	t.Cleanup(func() { _ = os.RemoveAll(root) })
+	home, err := filepath.EvalSymlinks(root)
+	srOK(t, "setup short physical Unix socket path", err)
+	t.Setenv("HOME", home)
+	t.Setenv("ARCLET_HOME", home)
+	t.Setenv("PGPASSFILE", os.DevNull)
+	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Second)
+	t.Cleanup(cancel)
+	f := &srFixture{T: t, ctx: ctx, home: home, dsn: doctorTestDB(t, true), scripts: map[string]srScript{}}
+	f.db, err = pgx.Connect(ctx, f.dsn)
+	srOK(t, "setup independent reader", err)
+	t.Cleanup(func() { _ = f.db.Close(context.Background()) })
+	pool, err := engine.Connect(ctx, f.dsn, engine.DefaultLimits)
+	srOK(t, "setup fixture pool", err)
+	t.Cleanup(pool.Close)
+	f.engine = &engine.Engine{Pool: pool, Runtime: "fixture-owner", Lim: engine.DefaultLimits}
+	f.provider = httptest.NewServer(http.HandlerFunc(f.model))
+	t.Cleanup(f.provider.Close)
+	t.Cleanup(func() {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		srEqual(t, "malformed fixture provider requests", f.bad, 0)
+	})
+	return f
+}
+
+func (f *srFixture) wait(stage string, d time.Duration, pred func() bool) {
+	f.Helper()
+	if !srPoll(f.ctx, d, pred) {
+		f.Fatal(stage + ": timed out")
+	}
+}
+
+func srRead[T any](f *srFixture, q string, args ...any) T {
+	f.Helper()
+	var v T
+	srOK(f.T, "independent state query", f.db.QueryRow(f.ctx, q, args...).Scan(&v))
+	return v
+}
+
+func (f *srFixture) sql(q string, args ...any) {
+	f.Helper()
+	_, err := f.db.Exec(f.ctx, q, args...)
+	srOK(f.T, "fixture SQL write", err)
+}
+
+func (f *srFixture) hold(prompt string) *srHold {
+	gate := make(chan struct{})
+	h := &srHold{gate: gate, ended: make(chan struct{}), release: sync.OnceFunc(func() { close(gate) })}
+	f.Cleanup(h.release)
+	f.mu.Lock()
+	f.scripts[prompt] = srScript{hold: h}
+	f.mu.Unlock()
+	return h
+}
+
+func (f *srFixture) tool(prompt, name, args string) {
+	f.Helper()
+	srEqual(f.T, "fixture tool arguments JSON", json.Valid([]byte(args)), true)
+	f.mu.Lock()
+	f.scripts[prompt] = srScript{tool: name, args: args}
+	f.mu.Unlock()
+}
+
+func srSSE(w http.ResponseWriter, delta map[string]any, finish string) {
+	choice := map[string]any{"index": 0, "delta": delta}
+	if finish != "" {
+		choice["finish_reason"] = finish
+	}
+	b, _ := json.Marshal(map[string]any{"choices": []any{choice}})
+	fmt.Fprintf(w, "data: %s\n\n", b)
+}
+
+func (f *srFixture) model(w http.ResponseWriter, r *http.Request) {
+	var request struct {
+		Messages []struct{ Role, Content string }
+	}
+	var prompt, last, role string
+	if json.NewDecoder(io.LimitReader(r.Body, 2<<20)).Decode(&request) == nil {
+		for _, m := range request.Messages {
+			if m.Role == "user" {
+				prompt = m.Content
+			}
+			role, last = m.Role, m.Content
+		}
+	}
+	if prompt == "" {
+		f.mu.Lock()
+		f.bad++
+		f.mu.Unlock()
+		w.WriteHeader(http.StatusBadRequest)
+		return
+	}
+	f.mu.Lock()
+	script := f.scripts[prompt]
+	if script.hold != nil {
+		delete(f.scripts, prompt)
+	} // only hold the first dispatch (crash/restart)
+	f.calls = append(f.calls, srWire{prompt, last, time.Now()})
+	f.active++
+	f.peak = max(f.peak, f.active)
+	f.mu.Unlock()
+	end := sync.OnceFunc(func() { f.mu.Lock(); f.active--; f.mu.Unlock() })
+	defer end()
+	w.Header().Set("Content-Type", "text/event-stream")
+	if script.hold != nil {
+		defer close(script.hold.ended)
+		srSSE(w, map[string]any{"content": "partial "}, "")
+		w.(http.Flusher).Flush()
+		select {
+		case <-script.hold.gate:
+		case <-r.Context().Done():
+			return
+		}
+	}
+	finish := "stop"
+	if script.tool != "" && role == "user" {
+		finish = "tool_calls"
+		srSSE(w, map[string]any{"tool_calls": []any{map[string]any{
+			"index": 0, "id": "call_sr03", "type": "function", "function": map[string]string{"name": script.tool, "arguments": script.args},
+		}}}, "")
+	} else {
+		srSSE(w, map[string]any{"content": srAnswer}, "")
+	}
+	end() // all model work done; no overlapping execution from the final TCP flush
+	srSSE(w, map[string]any{}, finish)
+	fmt.Fprint(w, "data: [DONE]\n\n")
+}
+
+func (f *srFixture) seen(prompt string) []srWire {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var calls []srWire
+	for _, call := range f.calls {
+		if call.prompt == prompt {
+			calls = append(calls, call)
+		}
+	}
+	return calls
+}
+
+func srHeld(t *testing.T, stage string, h *srHold) {
+	t.Helper()
+	select {
+	case <-h.ended:
+		t.Fatal(stage + ": provider stream ended early")
+	default:
+	}
+}
+
+func (f *srFixture) partial(id int64, h *srHold) {
+	f.Helper()
+	f.wait("committed partial while provider held", 8*time.Second, func() bool {
+		return srRead[bool](f, `SELECT EXISTS (SELECT 1 FROM arclet_core.live WHERE task_id=$1 AND text='partial ')`, id)
+	})
+	srHeld(f.T, "partial commit", h)
+}
+
+type srProcess struct {
+	cmd    *exec.Cmd
+	done   chan struct{}
+	err    error
+	client *http.Client
+	stderr bytes.Buffer // inspect only after reap; never print raw child output
+}
+
+func (f *srFixture) start(stage string, extra ...string) *srProcess {
+	f.Helper()
+	role := "sr03-serve"
+	if len(extra) == 0 {
+		role = "sr03-cli"
+	}
+	p := &srProcess{cmd: exec.Command(os.Args[0], "-test.run=^TestFairDrive$", "--", role), done: make(chan struct{})}
+	p.cmd.Env = append([]string{"HOME=" + f.home, "TMPDIR=" + f.home, "ARCLET_HOME=" + f.home,
+		"PGPASSFILE=" + os.DevNull, "ARCLET_DSN=" + f.dsn, "ARCLET_ENDPOINT=" + f.provider.URL, "ARCLET_MODEL=sr03-fixture"}, extra...)
+	p.cmd.Stderr = &p.stderr
+	srOK(f.T, stage+": start gateway", p.cmd.Start())
+	go func() { p.err = p.cmd.Wait(); close(p.done) }()
+	f.Cleanup(func() {
+		select {
+		case <-p.done:
+			p.checkRace(f.T)
+			return
+		default:
+		}
+		_ = p.cmd.Process.Kill()
+		select {
+		case <-p.done:
+			p.checkRace(f.T)
+		case <-time.After(5 * time.Second):
+			f.Error(stage + ": gateway cleanup reap timed out")
+		}
+	})
+	var err error
+	p.client, err = gatewayClient()
+	srOK(f.T, stage+": open Unix gateway client", err)
+	p.client.Timeout = 2 * time.Second
+	f.Cleanup(p.client.CloseIdleConnections)
+	f.wait(stage+": gateway readiness", 8*time.Second, func() bool {
+		select {
+		case <-p.done:
+			status := -1
+			if p.cmd.ProcessState != nil {
+				status = p.cmd.ProcessState.ExitCode()
+			}
+			f.Fatalf("%s: gateway exited before readiness (status %d)", stage, status)
+		default:
+		}
+		var sessions []string
+		return exchange(f.ctx, p.client, "GET", "http://arclet/sessions", nil, &sessions) == nil
+	})
+	return p
+}
+
+func (p *srProcess) checkRace(t *testing.T) {
+	t.Helper()
+	if bytes.Contains(p.stderr.Bytes(), []byte("WARNING: DATA RACE")) {
+		t.Error("race detector reported a gateway subprocess data race")
+	}
+}
+
+func (p *srProcess) stop(t *testing.T, sig syscall.Signal) {
+	t.Helper()
+	srOK(t, "signal fixture gateway", p.cmd.Process.Signal(sig))
+	select {
+	case <-p.done:
+		if sig == syscall.SIGKILL {
+			srEqual(t, "gateway exited by SIGKILL", p.cmd.ProcessState.Sys().(syscall.WaitStatus).Signal(), sig)
+		} else {
+			srOK(t, "joined graceful gateway", p.err)
+		}
+	case <-time.After(9 * time.Second):
+		t.Fatal("gateway reap after signal: timed out")
+	}
+	p.client.CloseIdleConnections()
+}
+
+func (f *srFixture) root(session, request string) int64 {
+	return srRead[int64](f, `SELECT task_id FROM arclet_core.submission WHERE session_id=$1 AND request_id=$2`, session, request)
+}
+
+func (f *srFixture) admit(p *srProcess, session, request, prompt string) int64 {
+	f.Helper()
+	var ack turn
+	srOK(f.T, "admit "+session+"/"+request, exchangeEditor(f.ctx, p.client, "POST", srURL+session, &turn{Request: request, Prompt: prompt}, &ack, "", http.StatusAccepted))
+	srEqual(f.T, "admission request ID", ack.Request, request)
+	srEqual(f.T, "admission state", ack.State, "accepted")
+	return f.root(session, request)
+}
+
+func (f *srFixture) state(id int64) string {
+	return srRead[string](f, `SELECT state FROM arclet_core.task WHERE id=$1`, id)
+}
+
+func (f *srFixture) answer(id int64, text string) [2]int64 {
+	f.Helper()
+	var ids [2]int64
+	f.wait("committed answer/result/outbox", 12*time.Second, func() bool {
+		err := f.db.QueryRow(f.ctx, `SELECT e.id,o.id FROM arclet_core.task t JOIN arclet_core.entry e ON e.task_id=t.id
+			JOIN arclet_core.outbox o ON o.entry_id=e.id
+			WHERE t.id=$1 AND t.state='done' AND t.result->>'text'=$2 AND e.kind='answer' AND e.body->>'text'=$2`, id, text).Scan(&ids[0], &ids[1])
+		if errors.Is(err, pgx.ErrNoRows) {
+			return false
+		}
+		srOK(f.T, "read answer identity", err)
+		return true
+	})
+	srEqual(f.T, "answer and outbox multiplicity", srRead[int](f, `SELECT count(*) FROM arclet_core.entry e JOIN arclet_core.outbox o ON o.entry_id=e.id WHERE e.task_id=$1 AND e.kind='answer'`, id), 1)
+	return ids
+}
+
+func (f *srFixture) lease(session string) (*engine.Lease, func()) {
+	f.Helper()
+	srOK(f.T, "create fixture lease session", f.engine.CreateSession(f.ctx, session))
+	l, err := f.engine.Acquire(f.ctx, session)
+	srOK(f.T, "acquire fixture lease", err)
+	release := sync.OnceFunc(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		srOK(f.T, "release fixture lease", l.Release(ctx))
+	})
+	f.Cleanup(release)
+	return l, release
+}
+
+func srFair(t *testing.T) {
+	f := srNew(t)
+	a := f.hold("hold-a")
+	p := f.start("fairness")
+	id := f.admit(p, "a", "one", "hold-a")
+	f.partial(id, a)
+	// /live is a JSON cursor read of the upstream SSE checkpoint, not itself SSE.
+	var live liveTurn
+	srOK(t, "B4 read committed live cursor", exchange(f.ctx, p.client, "GET", srURL+"a/one/live", nil, &live))
+	srEqual(t, "B4 live partial matches before release", live.Attempt == 1 && live.Text == "partial ", true)
+	_, releaseB := f.lease("b")
+	b := f.admit(p, "b", "one", "ready-b")
+	srEqual(t, "B committed while fixture owns its lease", f.state(b), "ready")
+	srEqual(t, "B dispatches before fixture release", len(f.seen("ready-b")), 0)
+	releaseB()
+	deadline := time.Now().Add(2 * time.Second)
+	// Observe the whole window, including duplicate calls after the first one.
+	srPoll(f.ctx, time.Until(deadline), func() bool { return false })
+	srHeld(t, "2 s fairness window", a)
+	srEqual(t, "A still running when measuring B", f.state(id), "running")
+	var count int
+	for _, call := range f.seen("ready-b") {
+		if !call.at.After(deadline) {
+			count++
+		}
+	}
+	control := t.Run("CONTROL_release_A", func(t *testing.T) {
+		a.release()
+		f.answer(id, "partial "+srAnswer)
+		f.answer(b, srAnswer)
+		srEqual(t, "B dispatches after control release (total)", len(f.seen("ready-b")), 1)
+		p.stop(t, syscall.SIGTERM)
+	})
+	if control && count != 1 {
+		t.Errorf("B dispatches while A held = %d, want 1", count)
+	}
+}
+
+// Use the real serve lifecycle with its existing messaging seam. pgx tracing
+// is test-local so no recovery clock, worker, or product hook is substituted.
+func srServe() int {
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM)
+	defer stop()
+	dsn := os.Getenv("ARCLET_DSN")
+	pool, err := engine.Connect(ctx, dsn, engine.DefaultLimits)
+	if err != nil {
+		return 10
+	}
+	defer func() { pool.Close() }()
+	if path := os.Getenv("SR03_SQL_TRACE"); path != "" {
+		file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0600)
+		if err != nil {
+			return 11
+		}
+		defer file.Close()
+		cfg := pool.Config()
+		pool.Close()
+		cfg.ConnConfig.Tracer = srTrace{file}
+		pool, err = pgxpool.NewWithConfig(ctx, cfg)
+		if err != nil {
+			return 12
+		}
+	}
+	if engine.SchemaReady(ctx, pool) != nil {
+		return 13
+	}
+	e := &engine.Engine{Pool: pool, Runtime: newID(), Lim: engine.DefaultLimits, Model: openai.Client{Endpoint: os.Getenv("ARCLET_ENDPOINT"), Model: "sr03-fixture"}}
+	if path := os.Getenv("SR03_EFFECTS"); path != "" {
+		e.Tools = srTools(path)
+	}
+	if path := os.Getenv("SR03_MESSAGE"); path != "" {
+		err = serve(ctx, e, srMessage{path})
+	} else {
+		err = serve(ctx, e)
+	}
+	if err != nil {
+		return 14
+	}
+	return 0
+}
+
+type srTrace struct{ file *os.File } // only the replacement gateway writes this trace
+
+type srMessage struct{ path string }
+
+func (m srMessage) ReadBatch(context.Context, string, string, int) ([]engine.MessageObservation, error) {
+	return nil, errors.New("unexpected batch")
+}
+func (m srMessage) ReadMessage(context.Context, string, string, string) (engine.MessageObservation, error) {
+	return engine.MessageObservation{}, errors.New("unexpected read")
+}
+func (m srMessage) CreateReply(ctx context.Context, _ engine.MessageReply) (engine.MessageCreateResult, error) {
+	// Record the external effect, then withhold the acknowledgement until the
+	// gateway dies (or its real transport deadline ends).
+	if err := srAppend(m.path, "send\n"); err != nil {
+		return engine.MessageCreateResult{}, err
+	}
+	<-ctx.Done()
+	return engine.MessageCreateResult{}, ctx.Err()
+}
+
+func srAppend(path, line string) error {
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY|os.O_CREATE, 0600)
+	if err != nil {
+		return err
+	}
+	_, err = f.WriteString(line)
+	return errors.Join(err, f.Close())
+}
+
+func (f *srFixture) trace(path string) string {
+	f.Helper()
+	b, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return ""
+	}
+	srOK(f.T, "read fixture trace", err)
+	return string(b)
+}
+
+func (f *srFixture) seed(session, request, prompt string) int64 {
+	f.Helper()
+	srOK(f.T, "create seeded session", f.engine.CreateSession(f.ctx, session))
+	id, err := f.engine.SubmitTurn(f.ctx, session, request, prompt, "")
+	srOK(f.T, "seed through real turn admission", err)
+	return id
+}
+
+func (f *srFixture) countAttempts(id int64, state string) int {
+	return srRead[int](f, `SELECT count(*) FROM arclet_core.attempt WHERE task_id=$1 AND ($2='' OR state=$2)`, id, state)
+}
+
+func (f *srFixture) noDoubleWorkers() {
+	f.Helper()
+	srEqual(f.T, "no two running picks for one session", srRead[bool](f, `SELECT NOT EXISTS (
+		SELECT t.session_id FROM arclet_core.task t JOIN arclet_core.attempt a ON a.task_id=t.id
+		WHERE a.state='running' GROUP BY t.session_id HAVING count(*)>1)`), true)
+	srEqual(f.T, "maximum concurrent provider streams <= 2", func() bool { f.mu.Lock(); defer f.mu.Unlock(); return f.peak <= 2 }(), true)
+}
+
+func (f *srFixture) queuedMessage() int64 {
+	f.Helper()
+	const session = "message"
+	id := f.seed(session, "msg-104", "message-turn")
+	f.sql(`INSERT INTO arclet_core.messaging_route(bot_id,channel_id,human_id,session_id,enabled) VALUES ('101','102','103',$1,true)`, session)
+	f.sql(`INSERT INTO arclet_core.messaging_ingress(bot_id,channel_id,message_id,author_id,intent_hash,root_task_id)
+		VALUES ('101','102','104','103',decode(repeat('00',32),'hex'),$1)`, id)
+	// The real answer settlement makes the receipt; SQL supplies only ingress lineage.
+	f.engine.Model = openai.Client{Endpoint: f.provider.URL, Model: "sr03-fixture"}
+	l, err := f.engine.Acquire(f.ctx, session)
+	srOK(f.T, "own message seed lease", err)
+	err = l.Drive(f.ctx)
+	srOK(f.T, "release message seed lease", l.Release(f.ctx))
+	srOK(f.T, "settle message seed answer", err)
+	srEqual(f.T, "queued delivery for real message answer", srRead[int](f, `SELECT count(*) FROM arclet_core.delivery_receipt WHERE root_task_id=$1 AND state='queued'`, id), 1)
+	return id
+}
+
+func srPages(t *testing.T) {
+	f := srNew(t)
+	msg := f.queuedMessage()
+	f.sql(`UPDATE arclet_core.delivery_receipt SET next_due_at=clock_timestamp()+interval '1 minute' WHERE root_task_id=$1`, msg)
+	msgTrace := filepath.Join(f.home, "sends")
+	a, b := f.hold("busy-a"), f.hold("busy-b")
+	p := f.start("two workers", "SR03_MESSAGE="+msgTrace)
+	idA := f.admit(p, "a", "first", "busy-a")
+	f.partial(idA, a)
+	idB := f.admit(p, "b", "first", "busy-b")
+	f.partial(idB, b)
+	f.noDoubleWorkers()
+	// Both task slots are occupied. Neither the B7 scanner nor messaging may
+	// wait behind them. Wake the already-durable messaging receipt explicitly.
+	srOK(t, "create schedule session", f.engine.CreateSession(f.ctx, "schedule"))
+	at := time.Now().Add(-time.Second)
+	_, err := f.engine.AddSchedule(f.ctx, "schedule", "once", "scheduled-prompt", "", "UTC", &at)
+	srOK(t, "create due one-shot", err)
+	f.wait("schedule admission under two held slots", 5*time.Second, func() bool {
+		return srRead[int](f, `SELECT count(*) FROM arclet_core.submission WHERE session_id='schedule'`) == 1
+	})
+	f.sql(`UPDATE arclet_core.delivery_receipt SET next_due_at=clock_timestamp() WHERE root_task_id=$1`, msg)
+	f.wait("messaging I/O under two held slots", 5*time.Second, func() bool { return f.trace(msgTrace) != "" })
+	srEqual(t, "message claim durable before external send", srRead[int](f, `SELECT count(*) FROM arclet_core.delivery_receipt WHERE root_task_id=$1 AND send_attempts=1 AND claim_generation IS NOT NULL`, msg), 1)
+	srHeld(t, "schedule and messaging independent of task slots", a)
+	srHeld(t, "schedule and messaging independent of task slots", b)
+
+	const n = 270
+	for i := range n {
+		s := fmt.Sprintf("page-%03d", i)
+		f.seed(s, "one", s)
+	}
+	third := f.admit(p, "z-third", "first", "third-ready")
+	later := f.admit(p, "a", "next", "fifo-a-1")
+	f.admit(p, "a", "last", "fifo-a-2")
+	srEqual(t, "third session still ready with both workers occupied", f.state(third), "ready")
+	srEqual(t, "later same-session root cannot overtake", f.countAttempts(later, ""), 0)
+	b.release()
+	// Keep feeding A while the other slot crosses the 256-ID page boundary.
+	var feeds int
+	deadline := time.Now().Add(45 * time.Second)
+	for srRead[int](f, `SELECT count(*) FROM arclet_core.task WHERE session_id LIKE 'page-%' AND state='done'`) < n || f.state(third) != "done" {
+		if time.Now().After(deadline) {
+			t.Fatal("page continuation/third session while A held: timed out")
+		}
+		if feeds < 32 {
+			s := fmt.Sprintf("feed-%03d", feeds)
+			f.admit(p, "a", s, s)
+			feeds++
+		}
+		srHeld(t, "pages drained without releasing A", a)
+		f.noDoubleWorkers()
+		time.Sleep(40 * time.Millisecond)
+	}
+	srEqual(t, "page roots picked exactly once", srRead[int](f, `SELECT count(*) FROM arclet_core.task t JOIN arclet_core.attempt a ON a.task_id=t.id WHERE t.session_id LIKE 'page-%'`), n)
+	for i := range n {
+		s := fmt.Sprintf("page-%03d", i)
+		srEqual(t, "provider dispatches for "+s, len(f.seen(s)), 1)
+	}
+	srEqual(t, "third provider dispatch count", len(f.seen("third-ready")), 1)
+	srEqual(t, "same-session dispatches during A hold", len(f.seen("fifo-a-1"))+len(f.seen("fifo-a-2")), 0)
+	a.release()
+	f.answer(later, srAnswer)
+	f.answer(f.root("a", "last"), srAnswer)
+	first, last := f.seen("fifo-a-1"), f.seen("fifo-a-2")
+	srEqual(t, "FIFO exact dispatch count", len(first)+len(last), 2)
+	srEqual(t, "FIFO provider order", len(first) == 1 && len(last) == 1 && first[0].at.Before(last[0].at), true)
+	p.stop(t, syscall.SIGTERM)
+	// Re-enable the exact occurrence, as after a lost advance. Its identity
+	// (request and root) must survive a fresh gateway runtime.
+	var req string
+	srOK(t, "read original scheduled request", f.db.QueryRow(f.ctx, `SELECT request_id FROM arclet_core.submission WHERE session_id='schedule'`).Scan(&req))
+	root := f.root("schedule", req)
+	f.sql(`UPDATE arclet_core.schedule SET enabled=true,next_run_at=$1 WHERE session_id='schedule'`, at)
+	p = f.start("restart repeated schedule occurrence", "SR03_MESSAGE="+msgTrace)
+	f.wait("repeat occurrence advanced after restart", 8*time.Second, func() bool {
+		return !srRead[bool](f, `SELECT enabled FROM arclet_core.schedule WHERE session_id='schedule'`)
+	})
+	srEqual(t, "same schedule occurrence root", f.root("schedule", req), root)
+	srEqual(t, "one scheduled admission after restart", srRead[int](f, `SELECT count(*) FROM arclet_core.submission WHERE session_id='schedule'`), 1)
+	f.answer(root, srAnswer)
+	srEqual(t, "no second message send", f.trace(msgTrace) == "send\n", true)
+	p.stop(t, syscall.SIGTERM)
+}
+
+func srUncertainMessage(t *testing.T) {
+	f := srNew(t)
+	id := f.queuedMessage()
+	path := filepath.Join(f.home, "uncertain-send")
+	p := f.start("message before uncertain claim", "SR03_MESSAGE="+path)
+	f.wait("external send recorded without ACK", 5*time.Second, func() bool { return f.trace(path) == "send\n" })
+	srEqual(t, "live durable send claim before abrupt loss", srRead[int](f, `SELECT count(*) FROM arclet_core.delivery_receipt WHERE root_task_id=$1 AND state='queued' AND send_attempts=1 AND claim_generation IS NOT NULL`, id), 1)
+	p.stop(t, syscall.SIGKILL)
+	f.expireForRace("message")
+	p = f.start("message after uncertain claim", "SR03_MESSAGE="+path)
+	f.wait("uncertain receipt retired after restart", 8*time.Second, func() bool {
+		return srRead[int](f, `SELECT count(*) FROM arclet_core.delivery_receipt WHERE root_task_id=$1 AND state='failed' AND reason='send_unconfirmed' AND send_attempts=1`, id) == 1
+	})
+	srEqual(t, "no duplicate external send after uncertain claim", f.trace(path) == "send\n", true)
+	p.stop(t, syscall.SIGTERM)
+}
+
+func (f *srFixture) leaseTimes(session string) (int64, time.Time, time.Time) {
+	f.Helper()
+	var gen int64
+	var expiry, now time.Time
+	srOK(f.T, "read generation, expiry and DB clock", f.db.QueryRow(f.ctx, `SELECT generation,expires_at,clock_timestamp() FROM arclet_core.lease WHERE session_id=$1`, session).Scan(&gen, &expiry, &now))
+	return gen, expiry, now
+}
+
+func srCrash(t *testing.T) {
+	f := srNew(t)
+	dead := f.hold("crash-partial")
+	p := f.start("original gateway")
+	id := f.admit(p, "dead", "original", "crash-partial")
+	f.partial(id, dead)
+	p.stop(t, syscall.SIGKILL)
+	gen, expiry, now := f.leaseTimes("dead") // after reap: last actual committed DB expiry
+	srEqual(t, "dead attempt not already expired", now.Before(expiry), true)
+	trace := filepath.Join(f.home, "recovery")
+	a, b := f.hold("replacement-a"), f.hold("replacement-b")
+	p = f.start("replacement gateway", "SR03_SQL_TRACE="+trace)
+	f.partial(f.admit(p, "a", "replacement", "replacement-a"), a)
+	f.partial(f.admit(p, "b", "replacement", "replacement-b"), b)
+	_, _, now = f.leaseTimes("dead")
+	srEqual(t, "both replacement slots held before dead expiry", now.Before(expiry), true)
+	var eligible, committed time.Time
+	var barrier pgx.Tx
+	defer func() {
+		if barrier != nil {
+			_ = barrier.Rollback(context.Background())
+		}
+	}()
+	var pressure int
+	tick := time.NewTicker(50 * time.Millisecond)
+	defer tick.Stop()
+	// Expiry is real, and admission continues through expiry and reconcile.
+	for committed.IsZero() {
+		var at time.Time
+		var ownedOrFree, stale bool
+		var taskState string
+		var crashes, interrupted, aborted int
+		srOK(t, "independent crash timeline snapshot", f.db.QueryRow(f.ctx, `WITH snap AS MATERIALIZED (SELECT clock_timestamp() AS at)
+			SELECT snap.at,l.runtime_id IS NULL OR l.generation>$3,t.state='running' AND EXISTS (
+			 SELECT 1 FROM arclet_core.attempt WHERE task_id=$1 AND lease_generation=$3 AND state='running'),t.crash_count,
+			 (SELECT count(*) FROM arclet_core.attempt WHERE task_id=$1 AND lease_generation=$3 AND state='interrupted'),
+			 (SELECT count(*) FROM arclet_core.entry e JOIN arclet_core.outbox o ON o.entry_id=e.id
+			  WHERE e.task_id=$1 AND e.kind='aborted' AND e.body->>'text'='partial '),t.state
+			 FROM arclet_core.task t,arclet_core.lease l,snap WHERE t.id=$1 AND l.session_id=$2`, id, "dead", gen).Scan(&at, &ownedOrFree, &stale, &crashes, &interrupted, &aborted, &taskState))
+		// Briefly hold just this row across expiry so an independent MVCC
+		// snapshot cannot miss eligibility. It is released on the first
+		// eligible observation (well below the bound; no sustained lock).
+		if eligible.IsZero() && barrier == nil && at.Before(expiry) && expiry.Sub(at) < 400*time.Millisecond {
+			conn, err := pgx.Connect(f.ctx, f.dsn)
+			srOK(t, "open separate eligibility barrier connection", err)
+			t.Cleanup(func() { _ = conn.Close(context.Background()) })
+			barrier, err = conn.Begin(f.ctx)
+			srOK(t, "begin eligibility barrier", err)
+			_, err = barrier.Exec(f.ctx, `SELECT 1 FROM arclet_core.lease WHERE session_id='dead' FOR UPDATE NOWAIT`)
+			srOK(t, "briefly lock dead lease before expiry", err)
+		}
+		if eligible.IsZero() && !at.Before(expiry) && stale {
+			eligible = at
+			if barrier != nil {
+				srOK(t, "release eligibility observation barrier", barrier.Rollback(f.ctx))
+				barrier = nil
+			}
+		}
+		if !stale && ownedOrFree && taskState == "ready" && crashes == 1 && interrupted == 1 && aborted == 1 {
+			committed = at
+			break
+		}
+		if at.Sub(expiry) >= 8*time.Second {
+			t.Fatalf("reconcile before DB expiry + 8s: elapsed=%v stale=%t free-or-newer=%t task=%s crash/interrupted/aborted=%d/%d/%d, want nonstale true ready 1/1/1; trace=%q", at.Sub(expiry), stale, ownedOrFree, taskState, crashes, interrupted, aborted, f.trace(trace))
+		}
+		srHeld(t, "reconciliation with replacement slot A occupied", a)
+		srHeld(t, "reconciliation with replacement slot B occupied", b)
+		s := fmt.Sprintf("load-%04d", pressure)
+		f.admit(p, s, "one", s)
+		pressure++
+		select {
+		case <-tick.C:
+		case <-f.ctx.Done():
+			t.Fatal("continuous crash load: timed out")
+		}
+	}
+	var scan, lock time.Time
+	for _, line := range strings.Split(f.trace(trace), "\n") {
+		var ns int64
+		var rows int
+		var ok bool
+		if n, _ := fmt.Sscanf(line, "scan %d", &ns); n == 1 {
+			scan = time.Unix(0, ns)
+		}
+		if n, _ := fmt.Sscanf(line, "lock %d %d %t", &ns, &rows, &ok); n == 3 && rows == 1 && ok {
+			lock = time.Unix(0, ns)
+			break
+		}
+	}
+	srEqual(t, "independent snapshot observed DB eligibility", !eligible.IsZero(), true)
+	t.Logf("expiry=%s first_eligible=%s scan=%s lock=%s committed=%s admissions=%d", expiry.UTC(), eligible.UTC(), scan.UTC(), lock.UTC(), committed.UTC(), pressure)
+	srEqual(t, "fixture traced candidate selection and successful lease row lock", !scan.IsZero() && !lock.IsZero() && !lock.Before(scan) && !lock.Before(eligible) && !lock.After(committed), true)
+	if d := committed.Sub(expiry); d < 0 || d >= 8*time.Second {
+		t.Fatalf("committed reconcile after DB expiry = %v, want [0,8s)", d)
+	}
+	srHeld(t, "slot A still blocked after committed reconcile", a)
+	srHeld(t, "slot B still blocked after committed reconcile", b)
+	srEqual(t, "no recovery dispatch with both slots still held", len(f.seen("crash-partial")), 1)
+	// Release both slots only after measuring reconciliation, not to satisfy it.
+	a.release()
+	b.release()
+	f.wait("original provider redispatch after freeing workers (outside reconcile bound)", 40*time.Second, func() bool {
+		return len(f.seen("crash-partial")) >= 2
+	})
+	f.answer(id, srAnswer)
+	srEqual(t, "restarted admission root", f.root("dead", "original"), id)
+	calls := f.seen("crash-partial")
+	srEqual(t, "original and recovery provider dispatch count", len(calls), 2)
+	if calls[1].at.Before(committed) {
+		t.Fatal("second provider call preceded committed reconciliation")
+	}
+	t.Logf("later_dispatch=%s (not part of the 8 s bound)", calls[1].at.UTC())
+	srEqual(t, "one interrupted stale attempt", f.countAttempts(id, "interrupted"), 1)
+	p.stop(t, syscall.SIGTERM)
+}
+func srToolChild(f *srFixture, root int64, name string) int64 {
+	f.Helper()
+	return srRead[int64](f, `SELECT id FROM arclet_core.task WHERE parent_id=$1 AND input->>'tool'=$2`, root, name)
+}
+
+func srTools(path string) map[string]engine.Tool {
+	out := map[string]engine.Tool{}
+	for _, policy := range []string{"safe", "unsafe"} {
+		out["fx_"+policy] = engine.Tool{Version: 1, Replay: policy, Description: "Fixture tool", Schema: json.RawMessage(`{"type":"object"}`),
+			Run: func(ctx context.Context, _ json.RawMessage, key string) (any, error) {
+				if err := srAppend(path, policy+" "+key+"\n"); err != nil {
+					return nil, err
+				}
+				// The replacement's compatible tool returns after recording its replay.
+				if !strings.HasSuffix(path, ".replay") {
+					<-ctx.Done()
+					return nil, ctx.Err()
+				}
+				return "replayed", nil
+			}}
+	}
+	return out
+}
+
+func (f *srFixture) expireForRace(session string) {
+	f.Helper()
+	// Only Arm 3 measures natural expiry. Other orderings use a fixture-only
+	// time advance after reap to establish eligibility without waiting 30 s.
+	f.sql(`UPDATE arclet_core.lease SET expires_at=clock_timestamp()-interval '1 second' WHERE session_id=$1`, session)
+}
+
+func srChildren(t *testing.T) {
+	f := srNew(t)
+	h := f.hold("subagent-brief")
+	root := f.seed("child", "root", "parent-prompt")
+	// A8's adopted engine has no public spawn entry point. Seed the exact
+	// committed park/child lineage; Drive still picks, runs and settles it.
+	child := srRead[int64](f, `WITH c AS (
+		INSERT INTO arclet_core.task(session_id,parent_id,kind,input)
+		VALUES ('child',$1,'subagent','{"wait_phase":1,"prompt":"subagent-brief"}') RETURNING id
+	), r AS (
+		UPDATE arclet_core.task SET state='waiting',phase=1,
+		checkpoint=jsonb_build_object('subagent_child_id',(SELECT id FROM c),'subagent_wait_phase',1) WHERE id=$1
+	) SELECT id FROM c`, root)
+	p := f.start("A8 child")
+	f.wait("A8 held provider call", 8*time.Second, func() bool { return len(f.seen("subagent-brief")) == 1 })
+	later := f.admit(p, "child", "later", "after-child")
+	f.answer(f.admit(p, "other", "one", "other-a8"), srAnswer)
+	srHeld(t, "A8 unrelated session completed while child held", h)
+	srEqual(t, "A8 parent parked", f.state(root), "waiting")
+	srEqual(t, "A8 child picked before newer same-session root", f.countAttempts(later, ""), 0)
+	p.stop(t, syscall.SIGKILL)
+	f.expireForRace("child")
+	p = f.start("A8 replacement")
+	f.answer(root, srAnswer)
+	f.answer(later, srAnswer)
+	srEqual(t, "one exact A8 child", srRead[int](f, `SELECT count(*) FROM arclet_core.task WHERE parent_id=$1`, root), 1)
+	srEqual(t, "one interrupted and one finished A8 attempt", f.countAttempts(child, "interrupted") == 1 && f.countAttempts(child, "done") == 1, true)
+	srEqual(t, "one parent continuation returning child result", len(f.seen("parent-prompt")), 1)
+	srEqual(t, "exact child result consumed by parent", strings.HasPrefix(f.seen("parent-prompt")[0].last, "Subagent result (data):\n") && strings.Contains(f.seen("parent-prompt")[0].last, srAnswer), true)
+	srEqual(t, "one resumed parent pick plus final model pick", f.countAttempts(root, "done"), 2)
+	p.stop(t, syscall.SIGTERM)
+}
+
+func srChildReplay(t *testing.T) {
+	f := srNew(t)
+	path := filepath.Join(f.home, "effects")
+	p := f.start("tool children original", "SR03_EFFECTS="+path)
+	f.tool("safe-parent", "fx_safe", `{}`)
+	f.tool("unsafe-parent", "fx_unsafe", `{}`)
+	safe := f.admit(p, "safe", "root", "safe-parent")
+	unsafe := f.admit(p, "unsafe", "root", "unsafe-parent")
+	f.wait("both child intents acknowledged and invocations held", 8*time.Second, func() bool { return strings.Count(f.trace(path), "\n") == 2 })
+	s, u := srToolChild(f, safe, "fx_safe"), srToolChild(f, unsafe, "fx_unsafe")
+	op := srRead[string](f, `SELECT op_key FROM arclet_core.intent WHERE task_id=$1`, s)
+	srEqual(t, "both intents present before SIGKILL", srRead[int](f, `SELECT count(*) FROM arclet_core.intent WHERE task_id IN ($1,$2)`, s, u), 2)
+	p.stop(t, syscall.SIGKILL)
+	f.expireForRace("safe")
+	f.expireForRace("unsafe")
+	p = f.start("tool children replacement", "SR03_EFFECTS="+path+".replay")
+	f.answer(safe, srAnswer)
+	f.answer(unsafe, srAnswer)
+	srEqual(t, "exact safe replay with same operation key; zero unsafe replay", f.trace(path+".replay") == "safe "+op+"\n", true)
+	srEqual(t, "unsafe result reports interrupted", srRead[bool](f, `SELECT coalesce(result @> '{"interrupted":true}',false) FROM arclet_core.task WHERE id=$1`, u), true)
+	for _, pair := range [][2]int64{{safe, s}, {unsafe, u}} {
+		srEqual(t, "one child row across restart", srRead[int](f, `SELECT count(*) FROM arclet_core.task WHERE parent_id=$1`, pair[0]), 1)
+		srEqual(t, "one child interruption", f.countAttempts(pair[1], "interrupted"), 1)
+	}
+	srEqual(t, "exact parent follow-ups after child settlement", len(f.seen("safe-parent"))+len(f.seen("unsafe-parent")), 4)
+	p.stop(t, syscall.SIGTERM)
+}
+
+func srDurable(t *testing.T) {
+	f := srNew(t)
+	h := f.hold("durable-original")
+	p := f.start("durable original")
+	id := f.admit(p, "durable", "same", "durable-original")
+	f.partial(id, h)
+	race := func(p *srProcess, release func()) {
+		start := make(chan struct{})
+		statuses := make(chan bool, 12)
+		for i := range 12 {
+			go func() {
+				<-start
+				prompt, want := "durable-original", http.StatusAccepted
+				if i%2 != 0 {
+					prompt, want = "changed-payload", http.StatusConflict
+				}
+				var ack turn
+				err := exchange(f.ctx, p.client, "POST", srURL+"durable", &turn{Request: "same", Prompt: prompt}, &ack)
+				statuses <- (want == http.StatusAccepted && err == nil && ack.State == "accepted" && ack.Request == "same") ||
+					(want == http.StatusConflict && errors.Is(err, gatewayStatus(http.StatusConflict)))
+			}()
+		}
+		close(start)
+		release()
+		good := 0
+		for range 12 {
+			if <-statuses {
+				good++
+			}
+		}
+		srEqual(t, "exact retries accepted and changed payloads refused", good, 12)
+		srEqual(t, "one durable root/inbox/outbox across competing admissions", srRead[int](f, `SELECT count(*) FROM arclet_core.submission s
+			JOIN arclet_core.task t ON t.id=s.task_id JOIN arclet_core.entry e ON e.task_id=t.id AND e.kind='inbox'
+			JOIN arclet_core.outbox o ON o.entry_id=e.id WHERE s.session_id='durable' AND s.request_id='same' AND t.id=$1`, id), 1)
+		srEqual(t, "no orphan duplicate root", srRead[int](f, `SELECT count(*) FROM arclet_core.task WHERE session_id='durable' AND parent_id IS NULL`), 1)
+	}
+	race(p, h.release)
+	// No gateway GET or delivery consumer observes the answer before SIGKILL.
+	ids := f.answer(id, "partial "+srAnswer)
+	p.stop(t, syscall.SIGKILL)
+	p = f.start("durable restart")
+	race(p, func() {})
+	var reply turn
+	srOK(t, "recover original request over gateway", exchange(f.ctx, p.client, "GET", srURL+"durable/same", nil, &reply))
+	srEqual(t, "recovered original terminal reply", reply.Request == "same" && reply.State == "done" && reply.Text == "partial "+srAnswer, true)
+	srEqual(t, "same committed answer and outbox IDs", f.answer(id, "partial "+srAnswer), ids)
+	srEqual(t, "only one original provider dispatch", len(f.seen("durable-original")), 1)
+	srEqual(t, "no changed-payload provider dispatch", len(f.seen("changed-payload")), 0)
+	srEqual(t, "one durable attempt", f.countAttempts(id, ""), 1)
+	p.stop(t, syscall.SIGTERM)
+}
+
+func srRenew(t *testing.T) {
+	f := srNew(t)
+	h := f.hold("renew-held")
+	p := f.start("renew with busy workers", "SR03_SQL_TRACE="+filepath.Join(f.home, "renew-scans"))
+	id := f.admit(p, "a", "renew", "renew-held")
+	f.partial(id, h)
+	gen, first, start := f.leaseTimes("a")
+	prior := first
+	// Two task workers and the recovery/schedule/messaging loops share the
+	// pool. At TTL=30s there is only 5s from the nominal TTL/3 renewal to
+	// the TTL/2 ACK deadline. Check the previous expiry too: a later extension
+	// must not hide a lapse between consecutive observations.
+	for i := 0; ; i++ {
+		other := fmt.Sprintf("renew-%03d", i)
+		f.admit(p, other, "one", other)
+		g, expiry, now := f.leaseTimes("a")
+		srHeld(t, "live SSE through busy renewal window", h)
+		srEqual(t, "renew retains generation", g, gen)
+		if !now.Before(prior) || expiry.Before(prior) {
+			t.Fatalf("renewal lapsed: previous expiry=%s current expiry=%s DB now=%s", prior, expiry, now)
+		}
+		prior = expiry
+		if now.Sub(start) > srTTL {
+			srEqual(t, "expiry advanced under load", expiry.After(first), true)
+			break
+		}
+		time.Sleep(150 * time.Millisecond)
+	}
+	srEqual(t, "no interruption during healthy renewal", f.countAttempts(id, "interrupted"), 0)
+	srEqual(t, "one provider dispatch during busy renewal", len(f.seen("renew-held")), 1)
+	h.release()
+	f.answer(id, "partial "+srAnswer)
+	p.stop(t, syscall.SIGTERM)
+}
+
+func srStopRace(t *testing.T) {
+	f := srNew(t)
+	h := f.hold("cancel-held")
+	p := f.start("cancel/drain")
+	id := f.admit(p, "a", "stop", "cancel-held")
+	f.partial(id, h)
+	// Race the durable Cancel transaction with real gateway drain. Use an
+	// independent caller so HTTP shutdown cannot discard the Cancel itself.
+	started, cancelled := make(chan struct{}), make(chan error, 1)
+	go func() {
+		close(started)
+		cancelled <- f.engine.Cancel(f.ctx, "a", "stop")
+	}()
+	<-started
+	p.stop(t, syscall.SIGTERM)
+	srOK(t, "cancel raced with gateway drain", <-cancelled)
+	f.wait("in-flight provider canceled by Stop/drain", 4*time.Second, func() bool {
+		select {
+		case <-h.ended:
+			return true
+		default:
+			return false
+		}
+	})
+	p = f.start("cancel/drain restart")
+	srEqual(t, "retry canceled admission root", f.admit(p, "a", "stop", "cancel-held"), id)
+	f.answer(f.admit(p, "other", "probe", "cancel-control"), srAnswer)
+	srEqual(t, "canceled result persisted", srRead[bool](f, `SELECT result @> '{"cancelled":true}' FROM arclet_core.task WHERE id=$1`, id), true)
+	srEqual(t, "one closed canceled attempt", f.countAttempts(id, "done")+f.countAttempts(id, "drained"), 1)
+	srEqual(t, "no replacement canceled attempt", f.countAttempts(id, ""), 1)
+	srEqual(t, "no canceled reply", srRead[int](f, `SELECT count(*) FROM arclet_core.entry WHERE task_id=$1 AND kind='answer'`, id), 0)
+	srEqual(t, "no canceled redispatch", len(f.seen("cancel-held")), 1)
+	p.stop(t, syscall.SIGTERM)
+}
+
+func srStale(t *testing.T) {
+	f := srNew(t)
+	h := f.hold("renewal-fault")
+	id := f.seed("stale", "original", "renewal-fault")
+	// Shorten only this boundary check. O3 and the healthy busy arm keep 30 s.
+	lim := engine.DefaultLimits
+	lim.LeaseTTL, lim.LockTimeout = 6*time.Second, 150*time.Millisecond
+	pool, err := engine.Connect(f.ctx, f.dsn, lim)
+	srOK(t, "open renewal-failure pool", err)
+	t.Cleanup(pool.Close)
+	e := &engine.Engine{Pool: pool, Lim: lim, Runtime: "losing-owner", Model: openai.Client{Endpoint: f.provider.URL, Model: "sr03-fixture"}}
+	old, err := e.Acquire(f.ctx, "stale")
+	srOK(t, "acquire old lease", err)
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		_ = old.Release(ctx)
+	})
+	drive := make(chan error, 1)
+	go func() { drive <- old.Drive(f.ctx) }()
+	f.partial(id, h)
+	barrier, err := f.db.Begin(f.ctx)
+	srOK(t, "begin renewal-blocking transaction", err)
+	defer barrier.Rollback(context.Background())
+	_, err = barrier.Exec(f.ctx, `SELECT 1 FROM arclet_core.lease WHERE session_id='stale' FOR UPDATE`)
+	srOK(t, "lock lease across old renewal", err)
+	select {
+	case <-old.Ctx().Done():
+		srEqual(t, "failed renewal self-fenced old owner", strings.Contains(context.Cause(old.Ctx()).Error(), "renewal failed"), true)
+	case <-time.After(4 * time.Second):
+		t.Fatal("renewal failure self-fence: timed out")
+	}
+	srOK(t, "release renewal barrier", barrier.Rollback(f.ctx))
+	select {
+	case err := <-drive:
+		srEqual(t, "old Drive did not report success", err != nil, true)
+	case <-time.After(4 * time.Second):
+		t.Fatal("old Drive after renewal failure: timed out")
+	}
+	if rival, err := f.engine.Acquire(f.ctx, "stale"); rival != nil || !errors.Is(err, engine.ErrLeaseHeld) {
+		if rival != nil {
+			_ = rival.Release(f.ctx)
+		}
+		t.Fatal("takeover must not steal an unexpired lease after old self-fence")
+	}
+	f.wait("natural old-fence expiry before takeover race", 6*time.Second, func() bool {
+		_, expiry, now := f.leaseTimes("stale")
+		return now.After(expiry)
+	})
+	// Race stale write and release against a real takeover after DB expiry.
+	start := make(chan struct{})
+	write, release := make(chan error, 1), make(chan error, 1)
+	go func() {
+		<-start
+		write <- old.Commit(f.ctx, func(tx pgx.Tx) error {
+			_, err := tx.Exec(f.ctx, `INSERT INTO arclet_core.session(id) VALUES ('stale-write')`)
+			return err
+		})
+	}()
+	go func() { <-start; release <- old.Release(f.ctx) }()
+	close(start)
+	winner, done := f.lease("stale")
+	srEqual(t, "old generation write fenced", errors.Is(<-write, engine.ErrFenced), true)
+	srOK(t, "stale release returned", <-release)
+	srEqual(t, "stale release does not revoke winner", srRead[int64](f, `SELECT generation FROM arclet_core.lease WHERE session_id='stale' AND runtime_id IS NOT NULL`), winner.Gen)
+	srEqual(t, "no stale durable write", srRead[int](f, `SELECT count(*) FROM arclet_core.session WHERE id='stale-write'`), 0)
+	srOK(t, "winner still writes under fence", winner.Commit(f.ctx, func(pgx.Tx) error { return nil }))
+	srEqual(t, "exactly one stale attempt closure", f.countAttempts(id, "interrupted"), 1)
+	f.engine.Model = e.Model
+	srOK(t, "drive original root on winning fence", winner.Drive(f.ctx))
+	f.answer(id, srAnswer)
+	done()
+}
+
+func srApproval(t *testing.T) {
+	f := srNew(t)
+	f.tool("approval-first", "memory", `{"action":"add","kind":"memory","text":"fixture approved fact"}`)
+	f.tool("approval-deadline", "memory", `{"action":"add","kind":"memory","text":"fixture expired fact"}`)
+	const enabled = "ARCLET_MEMORY_WRITE=1"
+	p := f.start("approval park", enabled)
+	approved := f.admit(p, "memory", "approve", "approval-first")
+	late := f.admit(p, "timeout", "expire", "approval-deadline")
+	f.wait("both real memory children durably parked", 8*time.Second, func() bool {
+		return srRead[int](f, `SELECT count(*) FROM arclet_core.task WHERE parent_id IN ($1,$2) AND state='sleeping' AND checkpoint ? 'approval'`, approved, late) == 2
+	})
+	for _, s := range []string{"probe-one", "probe-two", "probe-three"} {
+		f.answer(f.admit(p, s, "one", s), srAnswer)
+	}
+	child := srToolChild(f, approved, "memory")
+	lateChild := srToolChild(f, late, "memory")
+	srEqual(t, "parked approval has no intent", srRead[int](f, `SELECT count(*) FROM arclet_core.intent WHERE task_id IN ($1,$2)`, child, lateChild), 0)
+	_, releaseLate := f.lease("timeout")
+	// The production memory offer is five minutes. Shorten only this fixture's
+	// persisted deadline, keeping descriptor and wake_at equal in one write.
+	f.sql(`WITH x AS (SELECT clock_timestamp()+interval '4 seconds' AS deadline)
+		UPDATE arclet_core.task SET wake_at=x.deadline,checkpoint=jsonb_set(checkpoint,'{approval,deadline}',to_jsonb(x.deadline)) FROM x WHERE id=$1`, lateChild)
+	p.stop(t, syscall.SIGKILL)
+	p = f.start("approval restart", enabled)
+	approve := f.approvalConn(p, "memory")
+	expire := f.approvalConn(p, "timeout")
+	get := func(c *http.Client, path string, id int64) approvalView {
+		var v approvalView
+		srEqual(t, "read exact bound approval", f.http(c, "GET", path, nil, "", &v), http.StatusOK)
+		srEqual(t, "view names exact committed task", v.taskID(), id)
+		srEqual(t, "view matches committed wait tuple", srRead[bool](f, `SELECT state='sleeping' AND phase=$2 AND wait_bind=$3 AND wake_at=$4 FROM arclet_core.task WHERE id=$1`, id, v.Wait, v.Bind, v.Deadline), true)
+		v.Option = approvalAllow
+		return v
+	}
+	path := srURL + "memory/approve/approval"
+	v := get(approve, path, child)
+	latePath := srURL + "timeout/expire/approval"
+	lv := get(expire, latePath, lateChild)
+	var ack map[string]string
+	srEqual(t, "approval wins before deadline", f.http(approve, "POST", path, v.approvalAnswer, "", &ack), http.StatusOK)
+	srEqual(t, "approval exact delivery receipt", ack["status"], "delivered")
+	f.wait("DB deadline crossed while late child remains parked", 8*time.Second, func() bool {
+		return srRead[bool](f, `SELECT clock_timestamp()>=wake_at FROM arclet_core.task WHERE id=$1`, lateChild)
+	})
+	// Release the selection barrier concurrently with a late exact decision.
+	errs := make(chan int, 1)
+	go func() {
+		status, err := srRequest(f.ctx, expire, "POST", latePath, lv.approvalAnswer, "", nil)
+		if err != nil {
+			status = 0
+		}
+		errs <- status
+	}()
+	releaseLate()
+	srEqual(t, "expired approval refused against timeout pick", <-errs, http.StatusConflict)
+	f.answer(approved, srAnswer)
+	f.answer(late, srAnswer)
+	srEqual(t, "exact approval signal", srRead[int](f, `SELECT count(*) FROM arclet_core.signal WHERE task_id=$1 AND wait_id=$2 AND bind=$3 AND value='"allow_once"'`, child, v.Wait, v.Bind), 1)
+	srEqual(t, "timeout produces no grant", srRead[int](f, `SELECT count(*) FROM arclet_core.signal WHERE task_id=$1`, lateChild), 0)
+	srEqual(t, "timeout remains exact disposition", srRead[string](f, `SELECT wait_result FROM arclet_core.task WHERE id=$1`, lateChild), "timeout")
+	srEqual(t, "only the approved child published an intent", srRead[int](f, `SELECT count(*) FROM arclet_core.intent WHERE tool='memory' AND task_id IN ($1,$2)`, child, lateChild), 1)
+	srEqual(t, "one memory effect", srRead[int64](f, `SELECT revision FROM arclet_core.standing_memory`), 1)
+	srEqual(t, "only approved content persisted", srRead[bool](f, `SELECT entries @> '[{"text":"fixture approved fact"}]' AND jsonb_array_length(entries)=1 FROM arclet_core.standing_memory`), true)
+	p.stop(t, syscall.SIGKILL)
+	p = f.start("approval terminal restart", enabled)
+	f.admit(p, "memory", "approve", "approval-first")
+	approve = f.approvalConn(p, "memory")
+	code := f.http(approve, "POST", path, v.approvalAnswer, "", nil)
+	srEqual(t, "durable decision cannot be re-fired", code == http.StatusConflict || code == http.StatusNotFound, true)
+	srEqual(t, "no second D3 intent", srRead[int](f, `SELECT count(*) FROM arclet_core.intent WHERE tool='memory'`), 1)
+	srEqual(t, "no second D3 effect", srRead[int64](f, `SELECT revision FROM arclet_core.standing_memory`), 1)
+	p.stop(t, syscall.SIGTERM)
+}
+
+func srRequest(ctx context.Context, c *http.Client, method, path string, body any, holder string, out any) (int, error) {
+	var r io.Reader
+	if body != nil {
+		b, err := json.Marshal(body)
+		if err != nil {
+			return 0, err
+		}
+		r = strings.NewReader(string(b))
+	}
+	req, err := http.NewRequestWithContext(ctx, method, path, r)
+	if err != nil {
+		return 0, err
+	}
+	if holder != "" {
+		req.Header.Set(editorTokenHeader, holder)
+	}
+	res, err := c.Do(req)
+	if err != nil {
+		return 0, err
+	}
+	defer res.Body.Close()
+	if res.StatusCode < 300 && out != nil {
+		err = json.NewDecoder(res.Body).Decode(out)
+	}
+	return res.StatusCode, err
+}
+
+func (f *srFixture) http(c *http.Client, method, path string, body any, holder string, out any) int {
+	f.Helper()
+	code, err := srRequest(f.ctx, c, method, path, body, holder, out)
+	srOK(f.T, method+" fixture HTTP route", err)
+	return code
+}
+
+func (f *srFixture) approvalConn(p *srProcess, session string) *http.Client {
+	f.Helper()
+	conn, err := p.client.Transport.(*unixGatewayTransport).NewClientConn(f.ctx, "http", "arclet:80")
+	srOK(f.T, "open dedicated Unix approval connection", err)
+	f.Cleanup(func() { _ = conn.Close() })
+	c := &http.Client{Transport: conn, Timeout: 3 * time.Second}
+	srEqual(f.T, "bind Unix approval connection", f.http(c, "POST", srURL+session+"/approval/open", nil, "", nil), http.StatusNoContent)
+	return c
+}
+
+func srEditor(t *testing.T) {
+	f := srNew(t)
+	const tool = "orchestrator_capabilities"
+	const prompt = "editor-fixture"
+	p := f.start("editor live custody")
+	f.tool(prompt, tool, `{}`)
+	holder := newID()
+	for _, req := range []string{"kept", "lost"} {
+		var ack struct{ EditorAccepted bool }
+		s := req // independent session for the same fixture prompt
+		base := srURL + s + "/" + req
+		srEqual(t, "editor admission accepted", f.http(p.client, "POST", srURL+s, &turn{Request: req, Prompt: prompt}, holder, &ack), http.StatusAccepted)
+		srEqual(t, "fresh holder grant", ack.EditorAccepted, true)
+		root := f.root(s, req)
+		var live struct{ EditorCall editorCall }
+		f.wait("live editor handoff delivered", 10*time.Second, func() bool {
+			srEqual(t, "holder live route", f.http(p.client, "POST", base+"/live", nil, holder, &live), http.StatusOK)
+			return live.EditorCall.ID != ""
+		})
+		srEqual(t, "handed-off reserved call", live.EditorCall.Tool, tool)
+		child := srToolChild(f, root, tool)
+		srEqual(t, "root-to-child custody stayed on one lease generation", srRead[int](f, `SELECT count(DISTINCT lease_generation) FROM arclet_core.attempt WHERE task_id IN ($1,$2)`, root, child), 1)
+		resultPath := base + "/editor/result/" + live.EditorCall.ID
+		if req == "kept" {
+			srEqual(t, "editor result accepted", f.http(p.client, "POST", resultPath, json.RawMessage(`{"providers":[]}`), holder, nil), http.StatusNoContent)
+			f.answer(root, srAnswer)
+			srEqual(t, "one successful editor child result", srRead[bool](f, `SELECT result @> '{"providers":[]}' FROM arclet_core.task WHERE id=$1`, child), true)
+			continue
+		}
+		p.stop(t, syscall.SIGKILL)
+		f.expireForRace(s)
+		p = f.start("editor replacement without custody")
+		srEqual(t, "old holder cannot receive another relay", f.http(p.client, "POST", base+"/live", nil, holder, nil), http.StatusNotFound)
+		srEqual(t, "old relay result cannot settle under replacement", f.http(p.client, "POST", resultPath, json.RawMessage(`{"providers":[]}`), holder, nil), http.StatusNotFound)
+		f.answer(root, srAnswer)
+		srEqual(t, "one immutable editor intent across restart", srRead[int](f, `SELECT count(*) FROM arclet_core.intent WHERE task_id=$1`, child), 1)
+		srEqual(t, "lost unsafe editor relay reports interrupted", srRead[bool](f, `SELECT result @> '{"interrupted":true}' FROM arclet_core.task WHERE id=$1`, child), true)
+	}
+	p.stop(t, syscall.SIGTERM)
+}
+
+func srMCP(t *testing.T) {
+	f := srNew(t)
+	trace := filepath.Join(f.home, "mcp-wire")
+	gate := filepath.Join(f.home, "mcp-release")
+	config, err := json.Marshal(map[string]any{
+		"server": "fixture", "command": os.Args[0], "args": []string{"-test.run=^TestFairDrive$", "--", "sr03-mcp", trace, gate},
+		"cwd": f.home, "env_allow": []string{}, "revision": "fixture-v1", "tools": map[string]string{"probe": "safe"},
+	})
+	srOK(t, "encode MCP fixture configuration", err)
+	p := f.start("D4 MCP gateway before child loss", "ARCLET_MCP_STDIO="+string(config))
+	f.tool("mcp-parent", "mcp__fixture__probe", `{}`)
+	r := f.admit(p, "mcp", "root", "mcp-parent")
+	f.wait("D4 child entered MCP wire call", 6*time.Second, func() bool { return f.trace(trace) != "" })
+	c := srToolChild(f, r, "mcp__fixture__probe")
+	srEqual(t, "MCP child holds its worker", f.state(c), "running")
+	f.answer(f.admit(p, "other", "one", "other-mcp"), srAnswer)
+	srEqual(t, "unrelated progress before MCP release", f.state(c), "running")
+	op := srRead[string](f, `SELECT op_key FROM arclet_core.intent WHERE task_id=$1 AND replay='safe'`, c)
+	p.stop(t, syscall.SIGKILL)
+	f.expireForRace("mcp")
+	// The old peer gets EOF on its next read; only the replacement gateway
+	// can settle an attempt or dispatch a new MCP call.
+	srOK(t, "release MCP response for replacement", os.WriteFile(gate, nil, 0600))
+	p = f.start("D4 MCP replacement", "ARCLET_MCP_STDIO="+string(config))
+	f.answer(r, srAnswer)
+	srEqual(t, "one original and one safe MCP wire invocation", f.trace(trace) == "call\ncall\n", true)
+	srEqual(t, "one MCP child across recovery", srToolChild(f, r, "mcp__fixture__probe"), c)
+	srEqual(t, "one interrupted MCP child and one settlement", f.countAttempts(c, "interrupted") == 1 && f.countAttempts(c, "done") == 1, true)
+	srEqual(t, "same durable MCP intent", srRead[string](f, `SELECT op_key FROM arclet_core.intent WHERE task_id=$1`, c), op)
+	srEqual(t, "MCP result consumed exactly once", len(f.seen("mcp-parent")) == 2 && strings.Contains(f.seen("mcp-parent")[1].last, "mcp-result"), true)
+	p.stop(t, syscall.SIGTERM)
+}
+
+func srMCPPeer(trace, gate string) int {
+	d := json.NewDecoder(os.Stdin)
+	for {
+		var req struct {
+			ID     json.RawMessage
+			Method string
+		}
+		if err := d.Decode(&req); err != nil {
+			if errors.Is(err, io.EOF) {
+				return 0
+			}
+			return 20
+		}
+		var result string
+		switch req.Method {
+		case "initialize":
+			result = `{"protocolVersion":"2025-06-18","capabilities":{"tools":{}},"serverInfo":{"name":"fixture","version":"1"}}`
+		case "tools/list":
+			result = `{"tools":[{"name":"probe","description":"Fixture read-only probe","inputSchema":{"type":"object","properties":{},"additionalProperties":false,"required":[]}}]}`
+		case "tools/call":
+			if srAppend(trace, "call\n") != nil || !srPoll(context.Background(), 3500*time.Millisecond, func() bool { _, err := os.Stat(gate); return err == nil }) {
+				return 21
+			}
+			result = `{"content":[{"type":"text","text":"mcp-result"}]}`
+		default:
+			continue
+		}
+		fmt.Printf("{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":%s}\n", req.ID, result)
+	}
+}
+
+func TestFairDrive(t *testing.T) {
+	args := flag.Args()
+	if len(args) == 1 && args[0] == "sr03-cli" {
+		os.Args = []string{os.Args[0], "serve"}
+		main()
+		os.Exit(0)
+	}
+	if len(args) == 1 && args[0] == "sr03-serve" {
+		os.Exit(srServe())
+	}
+	if len(args) == 3 && args[0] == "sr03-mcp" {
+		os.Exit(srMCPPeer(args[1], args[2]))
+	}
+	srEqual(t, "setup requires explicit red or green argv", len(args) == 1 && (args[0] == "red" || args[0] == "green"), true)
+	t.Run("O1_fair_dispatch_while_A_held", srFair)
+	for _, arm := range []struct {
+		name, why string
+		run       func(*testing.T)
+	}{
+		{"O2_pages_FIFO_cap_and_side_loops", "two workers, paged continuation and independent side loops", srPages},
+		{"O3_expiry_reconcile_under_continuous_load", "slot-independent expired-lease reconciliation", srCrash},
+		{"O4_duplicate_admission_and_committed_reply", "concurrent gateway and restart durability", srDurable},
+		{"O4_busy_renewal", "long live hold with concurrent admissions and task picks", srRenew},
+		{"O4_stale_fence_takeover", "stale write and release under concurrent takeover", srStale},
+		{"O4_cancel_drain", "stop/drain of an active gateway stream", srStopRace},
+		{"O5_A8_child_wake", "concurrent child work and restart wake", srChildren},
+		{"O5_D4_MCP", "MCP I/O occupying just one worker and safe child restart", srMCP},
+		{"O5_uncertain_message_claim", "independent messaging loop and restart after uncertain send", srUncertainMessage},
+		{"O5_safe_unsafe_child_replay", "concurrently held safe and unsafe children across restart", srChildReplay},
+		{"O5_B3_editor_custody", "gateway quantum exception and no transfer of live custody", srEditor},
+		{"O5_A2_D3_approval_timeout_restart", "approval parking, restart and exact-once standing-memory effect", srApproval},
+	} {
+		t.Run(arm.name, func(t *testing.T) {
+			if args[0] == "red" {
+				t.Skip("GREEN only: " + arm.why)
+			}
+			arm.run(t)
+		})
+	}
+}
+
+type srTraceKey struct{}
+
+func (tr srTrace) TraceQueryStart(ctx context.Context, _ *pgx.Conn, q pgx.TraceQueryStartData) context.Context {
+	sql := strings.ToUpper(strings.Join(strings.Fields(q.SQL), " "))
+	// No SQL text, arguments or DSN in the trace. With both slots occupied,
+	// the dead session is the sole candidate for the recovery lease lock.
+	if strings.Contains(sql, "ARCLET_CORE.LEASE") && strings.Contains(sql, "FOR UPDATE") && strings.Contains(sql, "SKIP LOCKED") {
+		fmt.Fprintf(tr.file, "scan %d\n", time.Now().UnixNano())
+		return context.WithValue(ctx, srTraceKey{}, true)
+	}
+	return ctx
+}
+
+func (tr srTrace) TraceQueryEnd(ctx context.Context, _ *pgx.Conn, q pgx.TraceQueryEndData) {
+	if ctx.Value(srTraceKey{}) == true {
+		fmt.Fprintf(tr.file, "lock %d %d %t\n", time.Now().UnixNano(), q.CommandTag.RowsAffected(), q.Err == nil)
+	}
+}

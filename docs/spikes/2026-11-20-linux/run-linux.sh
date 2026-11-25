@@ -19,9 +19,12 @@ cleanup() {
     docker rm -fv "$container" >/dev/null
     echo 'Removed disposable Linux container and anonymous volumes.'
   fi
+  # Automatic Go toolchain extraction can leave read-only directories even with -modcacherw.
+  if [[ -d modules ]]; then chmod -R u+w modules; fi
+  rm -rf go.tar.gz llama.tar.gz modules
 }
 umask 077
-trap 'cleanup; rm -rf go.tar.gz llama.tar.gz modules' EXIT
+trap cleanup EXIT
 # Use the Mac's trusted TLS path, then Go's checksum-verified file proxy in Linux.
 GOFLAGS=-modcacherw GOMODCACHE="$PWD/modules" go mod download
 curl -fsSL --retry 2 --max-time 120 https://go.dev/dl/go1.26.11.linux-arm64.tar.gz -o go.tar.gz

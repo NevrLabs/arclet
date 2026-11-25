@@ -1,0 +1,150 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"io"
+	"net"
+	"net/http"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/NevrLabs/arclet/internal/engine"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgproto3"
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+// Only the connection that inserted the fixture root is armed. The worker's
+// pick, schedules and lease transactions retain their normal replies.
+type admissionCommitTrace struct{}
+
+func (admissionCommitTrace) TraceQueryStart(ctx context.Context, c *pgx.Conn, q pgx.TraceQueryStartData) context.Context {
+	if strings.HasPrefix(q.SQL, "WITH task AS (") && len(q.Args) == 5 && q.Args[4] == "lost" {
+		c.PgConn().Conn().(*admissionCommitConn).armed.Store(true)
+	}
+	return ctx
+}
+
+func (admissionCommitTrace) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
+
+type admissionCommitConn struct {
+	net.Conn
+	armed, drop atomic.Bool
+	dropped     *atomic.Int32
+}
+
+func (c *admissionCommitConn) Write(b []byte) (int, error) {
+	commit, _ := (&pgproto3.Query{String: "commit"}).Encode(nil)
+	if c.armed.Load() && bytes.Equal(b, commit) {
+		c.armed.Store(false)
+		c.drop.Store(true)
+	}
+	return c.Conn.Write(b)
+}
+
+func (c *admissionCommitConn) Read(b []byte) (int, error) {
+	n, err := c.Conn.Read(b)
+	if n > 0 && c.drop.Swap(false) {
+		c.dropped.Add(1)
+		_ = c.Conn.Close()
+		return 0, io.ErrUnexpectedEOF
+	}
+	return n, err
+}
+
+func TestEditorHTTPAmbiguousCommit(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+	defer cancel()
+	lim := engine.DefaultLimits
+	observer, err := engine.Connect(ctx, doctorTestDB(t, true), lim)
+	stepMust(t, err)
+	t.Cleanup(observer.Close)
+	cfg := observer.Config()
+	cfg.ConnConfig.Tracer = admissionCommitTrace{}
+	dial := cfg.ConnConfig.DialFunc
+	var dropped atomic.Int32
+	cfg.ConnConfig.DialFunc = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		c, err := dial(ctx, network, addr)
+		if err != nil {
+			return nil, err
+		}
+		return &admissionCommitConn{Conn: c, dropped: &dropped}, nil
+	}
+	pool, err := pgxpool.NewWithConfig(ctx, cfg)
+	stepMust(t, err)
+	t.Cleanup(pool.Close)
+	t.Setenv("ARCLET_HOME", doctorHome(t))
+	t.Setenv("ARCLET_SKILL", "")
+	started, release := make(chan struct{}, 1), make(chan struct{})
+	e := &engine.Engine{Pool: pool, Runtime: "commit-fixture", Lim: lim, Model: modelOpener(func(ctx context.Context, _ json.RawMessage) (io.ReadCloser, error) {
+		started <- struct{}{}
+		select {
+		case <-release:
+			return io.NopCloser(strings.NewReader("fixture answer")), nil
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	})}
+	done := make(chan error, 1)
+	go func() { done <- serve(ctx, e) }()
+	t.Cleanup(func() { cancel(); stepMust(t, <-done) })
+	path, err := socketPath(false)
+	stepMust(t, err)
+	stepWait(t, "fixture gateway socket", func() bool {
+		c, err := net.Dial("unix", path)
+		if err != nil {
+			return false
+		}
+		_ = c.Close()
+		return true
+	})
+	client, err := gatewayClient()
+	stepMust(t, err)
+	t.Cleanup(client.CloseIdleConnections)
+	call := func(path, body string, want int) string {
+		t.Helper()
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://arclet"+path, strings.NewReader(body))
+		stepMust(t, err)
+		req.Header.Set(editorTokenHeader, "0123456789abcdef0123456789abcdef") // synthetic
+		res, err := client.Do(req)
+		stepMust(t, err)
+		defer res.Body.Close()
+		b, err := io.ReadAll(res.Body)
+		stepMust(t, err)
+		if res.StatusCode != want || bytes.Contains(b, []byte(`"editorAccepted"`)) {
+			t.Fatalf("%s: HTTP %d, want %d without editor acceptance", path, res.StatusCode, want)
+		}
+		return string(b)
+	}
+	const payload = `{"request":"lost","prompt":"hello"}`
+	if call("/session/s", payload, 503) != "cannot admit turn\n" || dropped.Load() != 1 {
+		t.Fatal("admission did not report the lost COMMIT reply")
+	}
+	var root int64
+	stepMust(t, observer.QueryRow(ctx, `SELECT task_id FROM arclet_core.submission WHERE session_id='s' AND request_id='lost'`).Scan(&root))
+	select {
+	case <-started:
+	case <-ctx.Done():
+		t.Fatal("durable root did not proceed as plain text")
+	}
+	if call("/session/s/lost/live", "", 404) != "404 page not found\n" {
+		t.Fatal("holder was not uniformly refused while the root ran")
+	}
+	var ack turn
+	stepMust(t, json.Unmarshal([]byte(call("/session/s", payload, 202)), &ack))
+	if ack.Request != "lost" || ack.State != "accepted" || dropped.Load() != 1 {
+		t.Fatal("exact retry did not recover the original admission")
+	}
+	call("/session/s/lost/live", "", 404)
+	close(release)
+	stepWait(t, "one ordinary answer for the original root", func() bool {
+		var roots, answers int
+		stepMust(t, observer.QueryRow(ctx, `SELECT count(*) FROM arclet_core.task WHERE session_id='s'`).Scan(&roots))
+		stepMust(t, observer.QueryRow(ctx, `SELECT count(*) FROM arclet_core.entry WHERE task_id=$1 AND kind='answer'`, root).Scan(&answers))
+		return roots == 1 && answers == 1
+	})
+}

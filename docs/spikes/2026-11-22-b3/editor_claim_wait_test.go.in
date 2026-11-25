@@ -1,0 +1,74 @@
+package main
+
+import (
+	"context"
+	"testing"
+	"testing/synctest"
+	"time"
+)
+
+func TestEditorClaimWait(t *testing.T) {
+	for _, outcome := range []string{"confirm", "discard", "cancel", "expire"} {
+		t.Run(outcome, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				var a editorAdmissions
+				key := editorAdmissionKey{"s", "r"}
+				const token = "synthetic"
+				deadline := time.Now().Add(time.Second)
+				entry := a.stage(key, token, deadline)
+				if entry == nil {
+					t.Fatal("could not stage candidate")
+				}
+				defer a.discard(key, entry)
+				a.bind(key, entry, 1)
+				if !a.ready(t.Context(), "other", 1).IsZero() || !a.ready(t.Context(), "s", 2).IsZero() {
+					t.Fatal("foreign session or root located the candidate")
+				}
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				result := make(chan time.Time, 1)
+				go func() { result <- a.ready(ctx, "s", 1) }()
+				parked := func() {
+					t.Helper()
+					synctest.Wait()
+					select {
+					case <-result:
+						t.Fatal("wait returned before the candidate was confirmed or retired")
+					default:
+					}
+				}
+				parked()
+				if a.holder(key, token) != nil || a.confirm(key, entry, 1) || a.committed(key, entry, 2) {
+					t.Fatal("provisional entry could be confirmed or wrongly promoted")
+				}
+				if !a.committed(key, entry, 1) || a.holder(key, "other") != nil || a.confirm(key, entry, 2) {
+					t.Fatal("exact promotion or holder identity check failed")
+				}
+				parked()
+				var want time.Time
+				switch outcome {
+				case "confirm":
+					if a.holder(key, token) != entry || !a.confirm(key, entry, 1) || !a.confirm(key, entry, 1) {
+						t.Fatal("exact confirmation was not idempotent")
+					}
+					want = deadline
+				case "discard":
+					a.discard(key, entry)
+				case "cancel":
+					cancel()
+				case "expire":
+					time.Sleep(time.Until(deadline))
+				}
+				synctest.Wait()
+				select {
+				case got := <-result:
+					if !got.Equal(want) {
+						t.Fatal("wrong readiness outcome or renewed deadline")
+					}
+				default:
+					t.Fatal("transition did not wake the waiter")
+				}
+			})
+		})
+	}
+}

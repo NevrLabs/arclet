@@ -377,7 +377,7 @@ func permanentScheduleError(err error) bool {
 	if errors.As(err, &pgErr) {
 		return strings.HasPrefix(pgErr.Code, "22") || strings.HasPrefix(pgErr.Code, "23")
 	}
-	return errors.Is(err, ErrConflict) || errors.Is(err, ErrInvalidSchedule)
+	return errors.Is(err, ErrConflict) || errors.Is(err, ErrInvalidSchedule) || errors.Is(err, ErrSkillSnapshotInvalid)
 }
 
 // fireSchedule admits one occurrence and advances the schedule inside the
@@ -404,7 +404,7 @@ func (e *Engine) fireSchedule(ctx context.Context, tx pgx.Tx, id int64, session,
 		if kind == TurnKind && e.Skill != "" {
 			raw = mustJSON(turnInput{prompt, e.Skill})
 		}
-		if _, err := e.submitTx(ctx, tx, session, request, kind, raw, mustJSON(prompt)); err != nil {
+		if _, _, err := e.submitTx(ctx, tx, session, request, kind, raw, mustJSON(prompt), nil); err != nil {
 			return false, err
 		}
 		admitted = !existed

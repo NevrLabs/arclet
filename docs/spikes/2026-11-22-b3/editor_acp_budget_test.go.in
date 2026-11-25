@@ -1,0 +1,87 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"io"
+	"net/http"
+	"strings"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	acp "github.com/coder/acp-go-sdk"
+)
+
+func TestACPEditorRevokeBudget(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		life, end := context.WithCancel(t.Context())
+		pilot := acpPilot{ctx: life, sessions: make(map[acp.SessionId]*acpSession)}
+		want := make(map[string]string)
+		var waits []context.Context
+		for _, id := range []string{"a", "b", "c", "d"} {
+			// Standalone waits make the local retirement assertion independent of life cancellation.
+			wait, stop := context.WithCancel(t.Context())
+			defer stop()
+			waits = append(waits, wait)
+			state := &acpSession{request: "root-" + id, editorOffered: true, editorToken: strings.Repeat(id, 32), stopEditor: stop}
+			pilot.sessions[acp.SessionId(id)] = state
+			if id == "d" {
+				state.stopped = make(chan acpStopResult, 1)
+				continue
+			}
+			want["/session/"+id+"/root-"+id+"/editor/revoke"] = state.editorToken
+		}
+		end()
+		started := time.Now()
+		calls := 0
+		pilot.client = &http.Client{Transport: tuiRoundTripper(func(r *http.Request) (*http.Response, error) {
+			calls++
+			for _, wait := range waits {
+				if wait.Err() != context.Canceled {
+					t.Fatal("revoke began before local editor waits were cancelled")
+				}
+			}
+			for _, state := range pilot.sessions {
+				if state.editorOffered || state.editorToken != "" {
+					t.Fatal("revoke began before local custody was retired")
+				}
+			}
+			token := want[r.URL.Path]
+			got, valid := readEditorToken(r.Header)
+			if r.Method != http.MethodPost || r.URL.Host != "arclet" || token == "" || !valid || got != token || r.Body != nil || r.URL.RawQuery != "" || r.URL.ForceQuery {
+				t.Fatal("revoke did not match a distinct unstopped reservation")
+			}
+			delete(want, r.URL.Path)
+			deadline, ok := r.Context().Deadline()
+			if !ok || !deadline.Equal(started.Add(time.Second)) || r.Context().Err() != nil {
+				t.Fatal("revoke did not start within the one shared deadline")
+			}
+			switch calls {
+			case 1:
+				time.Sleep(600 * time.Millisecond)
+				return &http.Response{StatusCode: http.StatusNoContent, Body: http.NoBody}, nil
+			case 2:
+				select {
+				case <-r.Context().Done():
+					return nil, r.Context().Err()
+				case <-time.After(2 * time.Second):
+					t.Fatal("second revoke did not exhaust the shared budget")
+				}
+			default:
+				t.Fatal("sent a revoke after exhausting the shared budget")
+			}
+			return nil, io.ErrUnexpectedEOF
+		})}
+		var diagnostic bytes.Buffer
+		pilot.closeConnection(&diagnostic)
+		if calls != 2 || len(want) != 1 || time.Since(started) != time.Second {
+			t.Fatalf("cleanup used %d sends and %v, want two sends and one shared second", calls, time.Since(started))
+		}
+		for _, id := range []string{"a", "b", "c", "d"} {
+			if got := diagnostic.String(); !strings.Contains(got, "arclet history "+id+" root-"+id+"`") || strings.Contains(got, strings.Repeat(id, 32)) {
+				t.Fatal("cleanup diagnostic lost recovery identity or disclosed pairing data")
+			}
+		}
+	})
+}

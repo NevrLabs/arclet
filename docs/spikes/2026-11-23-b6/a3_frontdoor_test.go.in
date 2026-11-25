@@ -1,0 +1,704 @@
+package main
+
+import (
+	"bufio"
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"os"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/NevrLabs/arclet/internal/engine"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+const (
+	a3FrontMethod = "session/request_permission"
+	a3FrontName   = "approval/v1"
+	a3FrontTool   = "a3-inert"
+	a3FrontTarget = "synthetic target"
+	a3FrontMarker = "a3-private-resolved-operation-2bcce1"
+	a3FrontOp     = `{"tool":"` + a3FrontTool + `","version":1,"scope":"fixture-local","target":"` + a3FrontTarget + `","args":{"marker":"` + a3FrontMarker + `"}}`
+)
+
+// RED is the missing ACP offer after a committed wait and three successful
+// real /live polls. A build/format error, setup/SQL/transport error, missing
+// admission/descriptor, premature terminal, watchdog, or SKIP is not RED.
+func TestA3FrontDoor(t *testing.T) {
+	orders := []string{"grant"}
+	red := false
+	switch os.Getenv("ARCLET_A3_FRONTDOOR_MODE") {
+	case "red":
+		red = true
+	case "", "green":
+		orders = append(orders, "foreign_session", "stale_wait", "timeout", "cancel_first", "approval_first", "prompt_once", "decline")
+	default:
+		t.Fatal("ARCLET_A3_FRONTDOOR_MODE must be red or green")
+	}
+	if os.Getenv("ARCLET_TEST_DSN") == "" {
+		t.Fatal("setup: disposable PostgreSQL DSN required")
+	}
+	for _, order := range orders {
+		t.Run(order, func(t *testing.T) { a3FrontOrder(t, order, red) })
+	}
+}
+
+// An observation of the real gateway's exact-turn live reads, not a fake
+// transport or a silence timer. The independent observer uses another pool.
+type a3FrontPolls struct{ n atomic.Int64 }
+type a3FrontLiveKey struct{}
+
+func (*a3FrontPolls) TraceQueryStart(ctx context.Context, _ *pgx.Conn, q pgx.TraceQueryStartData) context.Context {
+	if strings.Contains(q.SQL, "LEFT JOIN arclet_core.live l") {
+		return context.WithValue(ctx, a3FrontLiveKey{}, true)
+	}
+	return ctx
+}
+
+func (p *a3FrontPolls) TraceQueryEnd(ctx context.Context, _ *pgx.Conn, q pgx.TraceQueryEndData) {
+	if q.Err == nil && q.CommandTag.RowsAffected() == 1 && ctx.Value(a3FrontLiveKey{}) == true {
+		p.n.Add(1)
+	}
+}
+
+func a3FrontServe(t *testing.T) (*engine.Engine, *http.Client, *a3FrontPolls) {
+	t.Helper()
+	dsn := doctorTestDB(t, true)
+	t.Setenv("ARCLET_HOME", doctorHome(t))
+	t.Setenv("ARCLET_SKILL", "")
+	observer, err := engine.Connect(t.Context(), dsn, engine.DefaultLimits)
+	stepMust(t, err)
+	t.Cleanup(observer.Close)
+	polls := new(a3FrontPolls)
+	cfg := observer.Config()
+	cfg.ConnConfig.Tracer = polls
+	pool, err := pgxpool.NewWithConfig(t.Context(), cfg)
+	stepMust(t, err)
+	t.Cleanup(pool.Close)
+	var modelCalls atomic.Int64
+	model := modelOpener(func(context.Context, json.RawMessage) (io.ReadCloser, error) {
+		modelCalls.Add(1)
+		return nil, errors.New("unexpected model call in inert approval fixture")
+	})
+	ctx, stop := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+	go func() {
+		done <- serve(ctx, &engine.Engine{Pool: pool, Runtime: newID(), Lim: engine.DefaultLimits, Model: model})
+	}()
+	t.Cleanup(func() {
+		stop()
+		select {
+		case err := <-done:
+			stepMust(t, err)
+		case <-time.After(8 * time.Second):
+			t.Error("fixture gateway did not stop")
+		}
+		if n := modelCalls.Load(); n != 0 {
+			t.Errorf("inert approval invoked the model %d times", n)
+		}
+	})
+	stepWait(t, "disposable gateway socket", func() bool {
+		path, err := socketPath(false)
+		if err != nil {
+			return false
+		}
+		info, err := os.Stat(path)
+		return err == nil && info.Mode()&os.ModeSocket != 0 && info.Mode().Perm() == 0600
+	})
+	client, err := gatewayClient()
+	stepMust(t, err)
+	t.Cleanup(client.CloseIdleConnections)
+	return &engine.Engine{Pool: observer, Runtime: newID(), Lim: engine.DefaultLimits}, client, polls
+}
+
+// A synthetic, already-published root wait is the prerequisite, not the oracle.
+// The adopted engine fixture proves Sleep publication. No public phase can
+// request an inert approval yet; seed exactly its committed shape, after real
+// admission, under a held lease. Never seed a signal, wake or final result.
+type a3FrontWait struct {
+	session, request, bind string
+	task                   int64
+	phase                  int
+	deadline               time.Time
+}
+
+func a3FrontHold(t *testing.T, e *engine.Engine, session string) (*engine.Lease, func()) {
+	t.Helper()
+	stepMust(t, e.CreateSession(t.Context(), session))
+	lease, err := e.Acquire(t.Context(), session)
+	stepMust(t, err)
+	released := false
+	release := func() {
+		if !released {
+			released = true
+			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			defer cancel()
+			stepMust(t, lease.Release(ctx))
+		}
+	}
+	t.Cleanup(release)
+	return lease, release
+}
+
+func (w *a3FrontWait) seed(t *testing.T, lease *engine.Lease, ttl time.Duration) {
+	t.Helper()
+	ctx := t.Context()
+	w.bind = fmt.Sprintf("%x", sha256.Sum256([]byte("arclet:approval/v1\x00"+a3FrontOp)))
+	w.phase++
+	stepMust(t, lease.Commit(ctx, func(tx pgx.Tx) error {
+		if err := tx.QueryRow(ctx, `SELECT clock_timestamp() + $1::bigint * interval '1 millisecond'`, ttl.Milliseconds()).Scan(&w.deadline); err != nil {
+			return err
+		}
+		cp, err := json.Marshal(map[string]any{"steps": 1, "approval_operation": json.RawMessage(a3FrontOp), "approval": map[string]any{
+			"version": 1, "session_id": w.session, "root_id": w.task, "task_id": w.task, "wait_id": w.phase,
+			"name": a3FrontName, "bind": w.bind, "deadline": w.deadline, "review": map[string]string{"tool": a3FrontTool, "target": a3FrontTarget},
+		}})
+		if err != nil {
+			return err
+		}
+		tag, err := tx.Exec(ctx, `UPDATE arclet_core.task SET state='sleeping', phase=$4, checkpoint=$5::jsonb,
+			wait_signal=$6, wait_bind=$7, wake_at=$8, wait_result=NULL, signal_value=NULL
+			WHERE id=$1 AND session_id=$2 AND parent_id IS NULL AND kind=$3 AND phase=$4::int-1 AND state='ready'
+			AND EXISTS (SELECT 1 FROM arclet_core.submission WHERE session_id=$2 AND request_id=$9 AND task_id=$1)`,
+			w.task, w.session, engine.TurnKind, w.phase, cp, a3FrontName, w.bind, w.deadline, w.request)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() != 1 {
+			return errors.New("setup: could not park the exact admitted root")
+		}
+		_, err = tx.Exec(ctx, `INSERT INTO arclet_core.attempt(task_id, attempt_no, runtime_id, lease_generation, state)
+			SELECT $1,$2,runtime_id,generation,'done' FROM arclet_core.lease WHERE session_id=$3`, w.task, w.phase, w.session)
+		return err
+	}))
+}
+
+type a3FrontState struct {
+	state, wake, value, result string
+	stamp                      string
+	phase, attempts, receipts  int
+	active                     bool
+}
+
+func (w a3FrontWait) read(t *testing.T, e *engine.Engine) a3FrontState {
+	t.Helper()
+	var s a3FrontState
+	var intents, entries, outbox int
+	stepMust(t, e.Pool.QueryRow(t.Context(), `SELECT t.state, t.phase, coalesce(t.wait_result,''), coalesce(t.signal_value::text,''),
+		coalesce(t.result::text,''), t.checkpoint ?| ARRAY['approval','approval_draft','approval_operation'],
+		(SELECT count(*) FROM arclet_core.attempt WHERE task_id=t.id),
+		(SELECT count(*) FROM arclet_core.signal WHERE task_id=t.id),
+		(SELECT count(*) FROM arclet_core.intent WHERE task_id=t.id),
+		(SELECT count(*) FROM arclet_core.entry WHERE task_id=t.id),
+		(SELECT count(*) FROM arclet_core.outbox o JOIN arclet_core.entry en ON en.id=o.entry_id WHERE en.task_id=t.id),
+		jsonb_build_array(to_jsonb(t), to_jsonb(a),
+			(SELECT jsonb_agg(to_jsonb(att) ORDER BY attempt_no) FROM arclet_core.attempt att WHERE task_id=t.id),
+			(SELECT jsonb_agg(to_jsonb(s) ORDER BY wait_id,name,bind) FROM arclet_core.signal s WHERE task_id=t.id),
+			(SELECT jsonb_agg(to_jsonb(en) ORDER BY id) FROM arclet_core.entry en WHERE task_id=t.id),
+			(SELECT jsonb_agg(to_jsonb(o) ORDER BY o.id) FROM arclet_core.outbox o JOIN arclet_core.entry en ON en.id=o.entry_id WHERE en.task_id=t.id))::text
+		FROM arclet_core.task t JOIN arclet_core.submission a ON a.task_id=t.id AND a.session_id=t.session_id
+		WHERE t.id=$1 AND t.session_id=$2 AND a.request_id=$3`, w.task, w.session, w.request).
+		Scan(&s.state, &s.phase, &s.wake, &s.value, &s.result, &s.active, &s.attempts, &s.receipts, &intents, &entries, &outbox, &s.stamp))
+	if intents != 0 || entries != 1 || outbox != 1 {
+		t.Fatalf("inert wait changed intent or transcript: intents=%d entries=%d outbox=%d", intents, entries, outbox)
+	}
+	return s
+}
+
+func (w a3FrontWait) pending(t *testing.T, e *engine.Engine) a3FrontState {
+	t.Helper()
+	s := w.read(t, e)
+	d, err := e.PendingApproval(t.Context(), w.session, w.request) // observation only
+	stepMust(t, err)
+	if s.state != "sleeping" || s.phase != w.phase || s.attempts != w.phase || s.receipts != w.phase-1 || s.wake != "" || len(d) == 0 {
+		t.Fatal("setup: exact committed approval is not pending under the held lease")
+	}
+	return s
+}
+
+func (w a3FrontWait) unchanged(t *testing.T, e *engine.Engine, before a3FrontState) {
+	t.Helper()
+	if w.read(t, e) != before {
+		t.Fatal("refusal mutated the exact task, attempts, or signal receipts")
+	}
+}
+
+func (w a3FrontWait) woke(t *testing.T, e *engine.Engine, decision string) a3FrontState {
+	t.Helper()
+	stepWait(t, "committed approval wake through the front door", func() bool { return w.read(t, e).state == "ready" })
+	s := w.read(t, e)
+	if s.wake != "signal" || s.value != fmt.Sprintf("%q", decision) || s.phase != w.phase || s.attempts != w.phase || s.receipts != w.phase {
+		t.Fatal("expected one exact decision receipt and wake before the next pick")
+	}
+	var sender string
+	stepMust(t, e.Pool.QueryRow(t.Context(), `SELECT sender FROM arclet_core.signal
+		WHERE task_id=$1 AND wait_id=$2 AND name=$3 AND bind=$4 AND value=to_jsonb($5::text)`, w.task, w.phase, a3FrontName, w.bind, decision).Scan(&sender))
+	if want := fmt.Sprintf("local-unix:uid:%d", os.Geteuid()); sender != want {
+		t.Fatalf("signal sender = %q, want server-derived %q", sender, want)
+	}
+	return s
+}
+
+// R2 wire contract: POST /session/{session}/approval/open (empty body, 204).
+// The private Unix listener verifies the kernel peer UID and pins one authorized
+// session to that connection; a second open returns 409 without changing scope.
+// The trusted ACP bridge opens for its own newly created session and reserved
+// admission, not for a session/load. GET and POST /session/{session}/{request}/approval
+// use that SAME connection.
+// Foreign and missing both use the same 404; a closed valid tuple is 409;
+// acknowledged settlement is 200 {"status":"delivered"}. The local Unix
+// adapter derives sender as local-unix:uid:<kernel uid>, never from JSON.
+// This client is one literal socket: no redirects, redial, pooling or mocks.
+type a3FrontSocket struct {
+	net.Conn
+	in *bufio.Reader
+}
+
+type a3FrontReply struct {
+	code        int
+	body, cache string
+}
+
+func a3FrontDial(t *testing.T) a3FrontSocket {
+	t.Helper()
+	path, err := socketPath(false)
+	stepMust(t, err)
+	conn, err := (&net.Dialer{Timeout: time.Second}).DialContext(t.Context(), "unix", path)
+	stepMust(t, err)
+	t.Cleanup(func() { conn.Close() })
+	return a3FrontSocket{conn, bufio.NewReader(conn)}
+}
+
+func (s a3FrontSocket) do(t *testing.T, method, path, body string) a3FrontReply {
+	t.Helper()
+	stepMust(t, s.SetDeadline(time.Now().Add(5*time.Second)))
+	req, err := http.NewRequest(method, "http://arclet"+path, strings.NewReader(body))
+	stepMust(t, err)
+	if body != "" {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	stepMust(t, req.Write(s.Conn))
+	r, err := http.ReadResponse(s.in, req)
+	stepMust(t, err)
+	defer r.Body.Close()
+	b, err := io.ReadAll(io.LimitReader(r.Body, 8193))
+	stepMust(t, err)
+	if len(b) > 8192 {
+		t.Fatal("oversize fixture gateway reply")
+	}
+	return a3FrontReply{r.StatusCode, string(b), r.Header.Get("Cache-Control")}
+}
+
+func (r a3FrontReply) want(t *testing.T, code int) {
+	t.Helper()
+	if r.code != code {
+		t.Fatalf("approval gateway HTTP %d, want %d", r.code, code)
+	}
+}
+
+func a3FrontOpen(t *testing.T, session string) a3FrontSocket {
+	t.Helper()
+	s := a3FrontDial(t)
+	s.do(t, http.MethodPost, "/session/"+session+"/approval/open", "").want(t, http.StatusNoContent)
+	return s
+}
+
+func (w a3FrontWait) path() string { return "/session/" + w.session + "/" + w.request + "/approval" }
+
+func (w a3FrontWait) answer(option string) string {
+	return fmt.Sprintf(`{"task_id":%q,"wait_id":%d,"bind":%q,"option":%q}`, fmt.Sprint(w.task), w.phase, w.bind, option)
+}
+
+func (w a3FrontWait) settle(t *testing.T, s a3FrontSocket, option string, code int) {
+	t.Helper()
+	r := s.do(t, http.MethodPost, w.path(), w.answer(option))
+	r.want(t, code)
+	if code == http.StatusOK {
+		var body struct{ Status string }
+		stepMust(t, json.Unmarshal([]byte(r.body), &body))
+		if body.Status != "delivered" {
+			t.Fatal("approval POST did not confirm delivery")
+		}
+	}
+}
+
+func (w a3FrontWait) view(t *testing.T, s a3FrontSocket) {
+	t.Helper()
+	r := s.do(t, http.MethodGet, w.path(), "")
+	r.want(t, http.StatusOK)
+	var d struct {
+		Request  string            `json:"request_id"`
+		Task     string            `json:"task_id"`
+		Wait     int               `json:"wait_id"`
+		Bind     string            `json:"bind"`
+		Deadline time.Time         `json:"deadline"`
+		Review   map[string]string `json:"review"`
+	}
+	stepMust(t, json.Unmarshal([]byte(r.body), &d))
+	if r.cache != "no-store" || d.Request != w.request || d.Task != fmt.Sprint(w.task) || d.Wait != w.phase || d.Bind != w.bind ||
+		!d.Deadline.Equal(w.deadline) || len(d.Review) != 2 || d.Review["tool"] != a3FrontTool || d.Review["target"] != a3FrontTarget ||
+		strings.Contains(r.body, a3FrontMarker) || strings.Contains(r.body, `"args"`) {
+		t.Fatal("authorized approval view did not project the exact safe committed wait")
+	}
+}
+
+type a3FrontFrame struct {
+	ID     json.RawMessage
+	Method string
+	Params json.RawMessage
+	Result json.RawMessage
+	Error  json.RawMessage
+}
+
+type a3FrontPeer struct {
+	*acpPeer
+	frames <-chan []byte
+	offers int
+}
+
+func a3FrontACP(t *testing.T, client *http.Client) (*a3FrontPeer, string) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 25*time.Second)
+	t.Cleanup(cancel)
+	p, session := startACP(t, ctx, client)
+	frames := make(chan []byte, 16)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		defer close(frames)
+		for {
+			line, err := p.recv.ReadBytes('\n')
+			if err != nil {
+				return
+			}
+			select {
+			case frames <- line:
+			case <-ctx.Done():
+				return
+			}
+		}
+	}()
+	t.Cleanup(func() { cancel(); <-done })
+	return &a3FrontPeer{acpPeer: p, frames: frames}, session
+}
+
+func (p *a3FrontPeer) decode(line []byte) a3FrontFrame {
+	p.t.Helper()
+	if line == nil {
+		p.t.Fatal("fixture ACP stream ended before the observation")
+	}
+	var m a3FrontFrame
+	stepMust(p.t, json.Unmarshal(line, &m))
+	if strings.Contains(string(line), a3FrontMarker) || (m.Method != a3FrontMethod && strings.Contains(string(line), a3FrontTarget)) {
+		p.t.Fatal("approval data leaked outside the dedicated review projection")
+	}
+	if m.Method == a3FrontMethod {
+		p.offers++
+	}
+	return m
+}
+
+func (p *a3FrontPeer) rpc(id int, method string, params any) {
+	p.write(map[string]any{"jsonrpc": "2.0", "id": id, "method": method, "params": params})
+}
+
+func (p *a3FrontPeer) response(id int) a3FrontFrame {
+	p.t.Helper()
+	for line := range p.frames {
+		m := p.decode(line)
+		if m.Method == "" && string(m.ID) == fmt.Sprint(id) {
+			return m
+		}
+	}
+	p.t.Fatalf("fixture ACP stream ended waiting for response %d", id)
+	return a3FrontFrame{}
+}
+
+type a3FrontOffer struct {
+	id      json.RawMessage
+	call    string
+	options map[string]string
+}
+
+func (p *a3FrontPeer) offer(w a3FrontWait, polls *a3FrontPolls, red bool) a3FrontOffer {
+	p.t.Helper()
+	start := polls.n.Load()
+	tick := time.NewTicker(20 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		select {
+		case line := <-p.frames:
+			m := p.decode(line)
+			if m.Method != a3FrontMethod {
+				if m.Method == "" && string(m.ID) == "3" {
+					p.t.Fatal("fixture turn ended before an approval offer")
+				}
+				continue
+			}
+			var d struct {
+				SessionID string
+				ToolCall  json.RawMessage
+				Options   []struct{ Kind, Name, OptionID string }
+			}
+			var tool struct{ ToolCallID, Title string }
+			stepMust(p.t, json.Unmarshal(m.Params, &d))
+			stepMust(p.t, json.Unmarshal(d.ToolCall, &tool))
+			if len(m.ID) == 0 || string(m.ID) == "null" || d.SessionID != w.session || tool.ToolCallID == "" || len(d.Options) != 2 ||
+				!strings.Contains(tool.Title, a3FrontTool) || !strings.Contains(tool.Title, a3FrontTarget) ||
+				strings.Contains(string(d.ToolCall), `"rawInput"`) || strings.Contains(string(m.Params), w.bind) {
+				p.t.Fatal("ACP offer must describe only the exact safe wait and two explicit options")
+			}
+			o := a3FrontOffer{id: m.ID, call: tool.ToolCallID, options: map[string]string{}}
+			for _, option := range d.Options {
+				if strings.TrimSpace(option.Name) == "" {
+					p.t.Fatal("ACP approval option has no visible label")
+				}
+				o.options[option.Kind] = option.OptionID
+			}
+			if a, b := o.options["allow_once"], o.options["reject_once"]; a == "" || b == "" || a == b {
+				p.t.Fatal("ACP offer lacks distinct allow-once and reject-once options")
+			}
+			return o
+		case <-tick.C:
+			if red && polls.n.Load() >= start+3 && len(p.frames) == 0 {
+				p.t.Fatal("committed approval offers on ACP session/request_permission = 0, want 1 (three exact-turn live polls completed)")
+			}
+		}
+	}
+}
+
+func (p *a3FrontPeer) selectOption(o a3FrontOffer, kind string) {
+	outcome := map[string]string{"outcome": "cancelled"}
+	if kind != "" {
+		outcome = map[string]string{"outcome": "selected", "optionId": o.options[kind]}
+	}
+	p.write(map[string]any{"jsonrpc": "2.0", "id": o.id, "result": map[string]any{"outcome": outcome}})
+}
+
+func (p *a3FrontPeer) fence(id int) {
+	p.t.Helper()
+	p.rpc(id, "session/list", map[string]any{})
+	if m := p.response(id); len(m.Result) == 0 || len(m.Error) != 0 {
+		p.t.Fatal("fixture ACP session/list fence failed")
+	}
+}
+
+func (p *a3FrontPeer) stop(session string) {
+	p.write(map[string]any{"jsonrpc": "2.0", "method": "session/cancel", "params": map[string]string{"sessionId": session}})
+}
+
+func (p *a3FrontPeer) terminal(w a3FrontWait, disposition string) {
+	p.t.Helper()
+	m := p.response(3)
+	if strings.HasPrefix(disposition, "approval_") {
+		if !strings.Contains(string(m.Error), disposition) || !strings.Contains(string(m.Error), w.request) {
+			p.t.Fatalf("ACP terminal did not expose the exact request's %s disposition", disposition)
+		}
+		return
+	}
+	stepTerminal(p.t, m.Result, disposition, w.request)
+}
+
+func a3FrontOrder(t *testing.T, order string, red bool) {
+	e, client, polls := a3FrontServe(t)
+	p, session := a3FrontACP(t, client)
+	lease, release := a3FrontHold(t, e, session)
+	p.prompt(3, session)
+	w := a3FrontWait{session: session}
+	stepWait(t, "exact ACP admission", func() bool {
+		err := e.Pool.QueryRow(t.Context(), `SELECT request_id,task_id FROM arclet_core.submission WHERE session_id=$1`, session).Scan(&w.request, &w.task)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return false
+		}
+		stepMust(t, err)
+		return validID(w.request) && w.task > 0
+	})
+	ttl := time.Minute
+	if order == "timeout" {
+		ttl = 4 * time.Second
+	}
+	w.seed(t, lease, ttl)
+	before := w.pending(t, e)
+	o := p.offer(w, polls, red)
+	if red {
+		// RED expects offer() to fail at the behavioral oracle on pinned bytes.
+		return
+	}
+
+	wantOffers, wantReceipts := 1, 1
+	decision, disposition, result := "allow_once", "end_turn", `"allow_once"`
+	var stopped a3FrontState
+	switch order {
+	case "foreign_session":
+		a3FrontForeign(t, e, client, p, w, o, before)
+		decision = "" // the owner already settled for the receipt-privacy check
+	case "stale_wait":
+		s := a3FrontOpen(t, session)
+		w.view(t, s)
+		w.settle(t, s, decision, http.StatusOK)
+		w.woke(t, e, decision)
+		old := w
+		w.seed(t, lease, ttl) // same root, exact same bind, new committed wait
+		pending := w.pending(t, e)
+		old.settle(t, s, decision, http.StatusConflict)
+		future := w
+		future.phase++
+		future.settle(t, s, decision, http.StatusConflict)
+		p.selectOption(o, decision) // original RPC must never authorize the new wait
+		fresh := p.offer(w, polls, false)
+		if string(fresh.id) == string(o.id) || fresh.call == o.call {
+			t.Fatal("the new wait reused an old ACP RPC or tool-call identity")
+		}
+		w.unchanged(t, e, pending)
+		o, wantOffers, wantReceipts = fresh, 2, 2
+	case "timeout":
+		s := a3FrontOpen(t, session)
+		w.view(t, s)
+		stepWait(t, "PostgreSQL deadline while the picker is held out", func() bool {
+			var expired bool
+			stepMust(t, e.Pool.QueryRow(t.Context(), `SELECT clock_timestamp() >= $1::timestamptz`, w.deadline).Scan(&expired))
+			return expired
+		})
+		p.selectOption(o, decision)
+		w.settle(t, s, decision, http.StatusConflict)
+		p.fence(11)
+		w.unchanged(t, e, before)
+		decision, disposition, result, wantReceipts = "", "approval_expired", `{"error": "approval_expired"}`, 0
+	case "cancel_first", "prompt_once", "approval_first":
+		s := a3FrontOpen(t, session)
+		if order == "approval_first" {
+			p.selectOption(o, decision)
+			w.woke(t, e, decision) // Stop before any new pick, with a durable receipt
+		} else {
+			wantReceipts = 0
+		}
+		if order == "prompt_once" {
+			p.selectOption(o, "") // dismissal is not Stop or a decision
+			n := polls.n.Load()
+			stepWait(t, "polling after ACP dismissal", func() bool { return polls.n.Load() >= n+3 })
+			p.fence(11)
+			w.unchanged(t, e, before)
+		}
+		p.stop(session)
+		stepWait(t, "ACP Stop commit", func() bool { return w.read(t, e).result == `{"cancelled": true}` })
+		stopped = w.read(t, e)
+		if stopped.active || stopped.wake != "" || stopped.value != "" || stopped.attempts != w.phase {
+			t.Fatal("Stop left active grant data or allowed a continuation pick")
+		}
+		p.selectOption(o, "allow_once")
+		w.settle(t, s, "allow_once", http.StatusConflict)
+		p.fence(12)
+		w.unchanged(t, e, stopped)
+		decision, disposition, result = "", "cancelled", `{"cancelled": true}`
+	case "decline":
+		decision, disposition, result = "reject_once", "approval_denied", `{"error": "approval_denied"}`
+	}
+	if decision != "" {
+		p.selectOption(o, decision)
+		w.woke(t, e, decision)
+	}
+	release()
+	p.terminal(w, disposition)
+	p.fence(13)
+	end := w.read(t, e)
+	wantAttempts := w.phase + 1
+	if disposition == "cancelled" {
+		wantAttempts--
+		if end != stopped {
+			t.Fatal("stopped approval changed after releasing the picker")
+		}
+	}
+	if p.offers != wantOffers || end.state != "done" || end.result != result || end.attempts != wantAttempts || end.receipts != wantReceipts {
+		t.Fatalf("ACP terminal: offers=%d/%d state=%s result=%q attempts=%d/%d receipts=%d/%d", p.offers, wantOffers, end.state, end.result, end.attempts, wantAttempts, end.receipts, wantReceipts)
+	}
+}
+
+func a3FrontForeign(t *testing.T, e *engine.Engine, client *http.Client, owner *a3FrontPeer, b a3FrontWait, offer a3FrontOffer, bBefore a3FrontState) {
+	t.Helper()
+	owner.rpc(4, "session/new", map[string]string{"cwd": "/"})
+	var second struct{ SessionID string }
+	stepMust(t, json.Unmarshal(owner.response(4).Result, &second))
+	if !validID(second.SessionID) || second.SessionID == b.session {
+		t.Fatal("setup: expected another session on the same ACP pipe")
+	}
+	a := a3FrontWait{session: second.SessionID, request: b.request} // intentionally overlapping request IDs
+	lease, _ := a3FrontHold(t, e, a.session)
+	var err error
+	a.task, err = e.SubmitTurn(t.Context(), a.session, a.request, "unrelated inert approval", "")
+	stepMust(t, err)
+	a.seed(t, lease, time.Minute)
+	aBefore := a.pending(t, e)
+
+	ordinary := a3FrontDial(t)
+	live := ordinary.do(t, http.MethodGet, strings.TrimSuffix(b.path(), "/approval")+"/live", "")
+	live.want(t, http.StatusOK)
+	if strings.Contains(live.body, b.bind) || strings.Contains(live.body, a3FrontTarget) || strings.Contains(live.body, a3FrontMarker) {
+		t.Fatal("ordinary live read exposed approval data")
+	}
+	ordinary.do(t, http.MethodPost, b.path(), b.answer("allow_once")).want(t, http.StatusNotFound)
+	s := a3FrontOpen(t, a.session)
+	a.view(t, s)
+	missing := a
+	missing.task = b.task + a.task + 1000
+	notFound := s.do(t, http.MethodPost, a.path(), missing.answer("allow_once"))
+	notFound.want(t, http.StatusNotFound)
+	if strings.Contains(notFound.body, b.bind) || strings.Contains(notFound.body, a3FrontTarget) || strings.Contains(notFound.body, "duplicate") {
+		t.Fatal("not-found response exposed approval data")
+	}
+	foreign := func() {
+		for _, path := range []string{a.path(), b.path()} {
+			got := s.do(t, http.MethodPost, path, b.answer("allow_once"))
+			if got.code != notFound.code || got.body != notFound.body {
+				t.Fatal("foreign target distinguished from absent target or leaked a receipt")
+			}
+		}
+	}
+	foreign()
+	s.do(t, http.MethodPost, "/session/"+b.session+"/approval/open", "").want(t, http.StatusConflict)
+	foreign()
+	scopeRead := s.do(t, http.MethodGet, b.path(), "")
+	scopeRead.want(t, http.StatusNotFound)
+	if strings.Contains(scopeRead.body, b.bind) || strings.Contains(scopeRead.body, a3FrontTarget) {
+		t.Fatal("foreign read leaked the committed descriptor")
+	}
+	s.do(t, http.MethodPost, a.path(), strings.TrimSuffix(a.answer("allow_once"), "}")+`,"sender":"forged","session_id":`+fmt.Sprintf("%q}", b.session)).want(t, http.StatusBadRequest)
+
+	loaded, _ := a3FrontACP(t, client)
+	loaded.load(5, b.session)
+	if m := loaded.response(5); len(m.Result) == 0 || len(m.Error) != 0 {
+		t.Fatal("setup: history-only load of the real pending session failed")
+	}
+	loaded.selectOption(offer, "allow_once") // exact B RPC ID/option, wrong stdio connection
+	loaded.rpc(6, a3FrontMethod, map[string]string{"sessionId": b.session})
+	if m := loaded.response(6); !strings.Contains(string(m.Error), `"code":-32601`) || loaded.offers != 0 {
+		t.Fatal("history-only load acquired permission authority or accepted a client-initiated permission RPC")
+	}
+	owner.rpc(7, a3FrontMethod, map[string]string{"sessionId": a.session})
+	if m := owner.response(7); !strings.Contains(string(m.Error), `"code":-32601`) || owner.offers != 1 {
+		t.Fatal("second ACP session acquired permission authority from the first")
+	}
+	a.unchanged(t, e, aBefore)
+	b.unchanged(t, e, bBefore)
+
+	// The owner must be able to answer the SAME exact offer over ACP. Keep
+	// the lease until the foreign replay against the existing receipt is checked.
+	owner.selectOption(offer, "allow_once")
+	bReady := b.woke(t, e, "allow_once")
+	foreign()
+	loaded.selectOption(offer, "allow_once")
+	loaded.fence(8)
+	if loaded.offers != 0 {
+		t.Fatal("history-only load showed a permission offer")
+	}
+	a.unchanged(t, e, aBefore)
+	b.unchanged(t, e, bReady)
+}

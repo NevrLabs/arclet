@@ -1,0 +1,94 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"net"
+	"net/http"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/NevrLabs/arclet/internal/engine"
+)
+
+func TestEditorGatewayDrain(t *testing.T) {
+	ctx, stop := context.WithTimeout(t.Context(), 15*time.Second)
+	defer stop()
+	pool, err := engine.Connect(ctx, doctorTestDB(t, true), engine.DefaultLimits)
+	stepMust(t, err)
+	defer pool.Close()
+	t.Setenv("ARCLET_HOME", doctorHome(t))
+	t.Setenv("ARCLET_SKILL", "")
+	var opens atomic.Int32
+	e := &engine.Engine{Pool: pool, Runtime: "gateway-drain-fixture", Lim: engine.DefaultLimits,
+		Model: modelOpener(func(context.Context, json.RawMessage) (io.ReadCloser, error) {
+			opens.Add(1)
+			return io.NopCloser(strings.NewReader("unexpected model answer")), nil
+		}),
+	}
+	gateway, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	var serveErr error
+	go func() {
+		defer close(done)
+		serveErr = serve(gateway, e)
+	}()
+	defer func() { cancel(); <-done }()
+	path, err := socketPath(false)
+	stepMust(t, err)
+	stepWait(t, "fixture gateway socket", func() bool {
+		c, err := net.Dial("unix", path)
+		if err != nil {
+			return false
+		}
+		_ = c.Close()
+		return true
+	})
+	client, err := gatewayClient()
+	stepMust(t, err)
+	defer client.CloseIdleConnections()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://arclet/session/drain", strings.NewReader(`{"request":"root","prompt":"hello"}`))
+	stepMust(t, err)
+	req.Header.Set(editorTokenHeader, "0123456789abcdef0123456789abcdef") // synthetic
+	res, err := client.Do(req)
+	stepMust(t, err)
+	var ack struct {
+		Request        string `json:"request"`
+		EditorAccepted bool   `json:"editorAccepted"`
+	}
+	err = json.NewDecoder(res.Body).Decode(&ack)
+	res.Body.Close()
+	stepMust(t, err)
+	if res.StatusCode != http.StatusAccepted || ack.Request != "root" || !ack.EditorAccepted {
+		t.Fatal("exact admission was not acknowledged with editor custody")
+	}
+	const root = `FROM arclet_core.submission s JOIN arclet_core.task t ON t.id=s.task_id
+		JOIN arclet_core.attempt a ON a.task_id=t.id AND a.attempt_no=1
+		WHERE s.session_id='drain' AND s.request_id='root'`
+	stepWait(t, "exact first attempt running without confirmation", func() bool {
+		var running bool
+		stepMust(t, pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 `+root+` AND a.state='running')`).Scan(&running))
+		return running
+	})
+	cancel()
+	select {
+	case <-done:
+		stepMust(t, serveErr)
+	case <-time.After(3 * time.Second):
+		t.Fatal("gateway did not drain before the forced-cancel path")
+	}
+	var taskState, attemptState string
+	var crashes int
+	var released, noAnswer bool
+	stepMust(t, pool.QueryRow(ctx, `SELECT t.state, a.state, t.crash_count,
+		(SELECT runtime_id IS NULL FROM arclet_core.lease WHERE session_id=s.session_id),
+		NOT EXISTS (SELECT 1 FROM arclet_core.entry WHERE task_id=t.id AND kind='answer') `+root).
+		Scan(&taskState, &attemptState, &crashes, &released, &noAnswer))
+	if taskState != "ready" || attemptState != "drained" || crashes != 0 || !released || !noAnswer || opens.Load() != 0 {
+		t.Fatalf("after shutdown: task=%s attempt=%s crashes=%d lease released=%t no answer=%t provider opens=%d",
+			taskState, attemptState, crashes, released, noAnswer, opens.Load())
+	}
+}

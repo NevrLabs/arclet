@@ -86,7 +86,11 @@ func TestCancelAdmission(t *testing.T) {
 				} else {
 					startCancel()
 				}
-				waitFor(t, "both task lock waiters", time.Second, func() bool { return pgWaitingN(t, e, "FOR NO KEY UPDATE") == 2 })
+				waitFor(t, "both transitions blocked", time.Second, func() bool {
+					// The first transition holds the lease lock while waiting on the
+					// task. The second must wait for that lease lock.
+					return pgWaitingN(t, e, "FOR NO KEY UPDATE")+pgWaitingN(t, e, "FOR SHARE") == 2
+				})
 				release()
 				must(t, <-cancel)
 				must(t, <-commit)

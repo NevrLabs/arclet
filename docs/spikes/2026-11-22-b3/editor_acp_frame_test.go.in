@@ -1,0 +1,41 @@
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"strings"
+	"testing"
+)
+
+func TestEditorACPInboundFrameBound(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		size int
+	}{{"below", 131071}, {"exact", 131072}, {"above", 131073}} {
+		t.Run(tc.name, func(t *testing.T) {
+			// Count from the encoded JSON, including escapes, UTF-8 and LF.
+			body, err := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "result": "é\n"})
+			stepMust(t, err)
+			line := append(append(body[:len(body)-2], strings.Repeat("x", tc.size-len(body)-1)...), '"', '}', '\n')
+			if len(line) != tc.size || !json.Valid(line) {
+				t.Fatal("invalid fixture frame size or JSON")
+			}
+			ctx, stop := context.WithCancelCause(t.Context())
+			defer stop(nil)
+			ready := make(chan struct{})
+			close(ready)
+			s := &acpStreams{ctx: ctx, stop: stop, ready: ready, in: bufio.NewReaderSize(bytes.NewReader(line), maxACPFrameBytes)}
+			out := make([]byte, tc.size)
+			n, err := s.Read(out)
+			if tc.size <= 131072 {
+				if err != nil || !bytes.Equal(out[:n], line) || ctx.Err() != nil {
+					t.Fatal("legal encoded frame was rejected or changed")
+				}
+			} else if n != 0 || err == nil || err.Error() != "ACP frame exceeds 128 KiB" || context.Cause(ctx) != err {
+				t.Fatal("over-limit frame was not refused before delivery and connection cancellation")
+			}
+		})
+	}
+}

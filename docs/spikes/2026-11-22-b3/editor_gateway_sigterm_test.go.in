@@ -1,0 +1,103 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"strings"
+	"sync/atomic"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/NevrLabs/arclet/internal/engine"
+)
+
+func TestEditorGatewaySIGTERM(t *testing.T) {
+	binary := os.Getenv("ARCLET_FIXTURE_BINARY")
+	if binary == "" {
+		t.Fatal("fixture requires a freshly built Arclet binary")
+	}
+	dsn := doctorTestDB(t, true)
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	pool, err := engine.Connect(ctx, dsn, engine.DefaultLimits)
+	stepMust(t, err)
+	defer pool.Close()
+	home := doctorHome(t)
+	t.Setenv("ARCLET_HOME", home)
+	var calls atomic.Int32
+	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		calls.Add(1)
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer provider.Close()
+	cmd := exec.CommandContext(ctx, binary, "serve")
+	cmd.Env = []string{"ARCLET_HOME=" + home, "ARCLET_DSN=" + dsn,
+		"ARCLET_ENDPOINT=" + provider.URL, "ARCLET_MODEL=fixture"}
+	stepMust(t, cmd.Start())
+	done := make(chan struct{})
+	var exitErr error
+	go func() {
+		exitErr = cmd.Wait()
+		close(done)
+	}()
+	defer func() { cancel(); <-done }()
+
+	client, err := gatewayClient()
+	stepMust(t, err)
+	defer client.CloseIdleConnections()
+	stepWait(t, "disposable serve child", func() bool {
+		select {
+		case <-done:
+			t.Fatalf("serve exited before readiness: %v", exitErr)
+		default:
+		}
+		var sessions []string
+		return exchange(ctx, client, http.MethodGet, "http://arclet/sessions", nil, &sessions) == nil
+	})
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://arclet/session/sigterm", strings.NewReader(`{"request":"root","prompt":"hello"}`))
+	stepMust(t, err)
+	req.Header.Set(editorTokenHeader, strings.Repeat("a", 32)) // synthetic
+	res, err := client.Do(req)
+	stepMust(t, err)
+	var ack struct {
+		Request        string `json:"request"`
+		EditorAccepted bool   `json:"editorAccepted"`
+	}
+	err = json.NewDecoder(res.Body).Decode(&ack)
+	res.Body.Close()
+	stepMust(t, err)
+	if res.StatusCode != http.StatusAccepted || ack.Request != "root" || !ack.EditorAccepted {
+		t.Fatal("exact original admission did not accept editor custody")
+	}
+	const root = `FROM arclet_core.submission s JOIN arclet_core.task t ON t.id=s.task_id
+		JOIN arclet_core.attempt a ON a.task_id=t.id AND a.attempt_no=1
+		JOIN arclet_core.lease l ON l.session_id=s.session_id
+		WHERE s.session_id='sigterm' AND s.request_id='root'`
+	stepWait(t, "unconfirmed first attempt running", func() bool {
+		var running bool
+		stepMust(t, pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 `+root+` AND a.state='running' AND l.runtime_id IS NOT NULL)`).Scan(&running))
+		return running
+	})
+	stepMust(t, cmd.Process.Signal(syscall.SIGTERM))
+	select {
+	case <-done:
+		stepMust(t, exitErr)
+	case <-time.After(3 * time.Second):
+		t.Fatal("serve did not exit before the forced-cancel path")
+	}
+	var task, attempt string
+	var crashes int
+	var released, noAnswer bool
+	stepMust(t, pool.QueryRow(ctx, `SELECT t.state, a.state, t.crash_count, l.runtime_id IS NULL,
+		NOT EXISTS (SELECT 1 FROM arclet_core.entry WHERE task_id=t.id AND kind='answer') `+root).
+		Scan(&task, &attempt, &crashes, &released, &noAnswer))
+	if task != "ready" || attempt != "drained" || crashes != 0 || !released || !noAnswer || calls.Load() != 0 {
+		t.Fatalf("after SIGTERM: task=%s attempt=%s crashes=%d released=%t no answer=%t provider requests=%d",
+			task, attempt, crashes, released, noAnswer, calls.Load())
+	}
+}

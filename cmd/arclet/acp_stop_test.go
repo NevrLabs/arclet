@@ -37,6 +37,32 @@ func TestACPStopTargetsNewestPrompt(t *testing.T) {
 	}
 }
 
+func TestACPStopDoesNotTargetLoadedTurn(t *testing.T) {
+	for _, phase := range []string{"loading", "loaded"} {
+		t.Run(phase, func(t *testing.T) {
+			ctx, stop := context.WithCancelCause(context.Background())
+			defer stop(nil)
+			g := &acpFakeGateway{}
+			state := &acpSession{loading: phase == "loading", request: "pending-id"}
+			pilot := &acpPilot{ctx: ctx, client: g.client(t), initialized: true, sessions: map[acp.SessionId]*acpSession{"busy": state}}
+			ready := make(chan struct{})
+			close(ready)
+			in := strings.NewReader(`{"jsonrpc":"2.0","method":"session/cancel","params":{"sessionId":"busy"}}` + "\n")
+			stream := &acpStreams{ctx: ctx, stop: stop, in: bufio.NewReader(in), ready: ready, pilot: pilot}
+			if n, err := stream.Read(make([]byte, 1)); n != 0 || err != io.EOF {
+				t.Fatalf("cancel notification escaped ingress: %d bytes, %v", n, err)
+			}
+			// A nil admission channel would hide an incorrectly scheduled Stop
+			// from the gateway. Assert it was not scheduled at all.
+			g.mu.Lock()
+			defer g.mu.Unlock()
+			if state.stopped != nil || len(g.cancels) != 0 {
+				t.Fatalf("Stop targeted a recovered turn: scheduled=%t, cancels=%q", state.stopped != nil, g.cancels)
+			}
+		})
+	}
+}
+
 type acpFakeGateway struct {
 	mu       sync.Mutex
 	posts    []string
@@ -48,6 +74,9 @@ type acpFakeGateway struct {
 
 func (g *acpFakeGateway) client(t *testing.T) *http.Client {
 	return &http.Client{Transport: tuiRoundTripper(func(r *http.Request) (*http.Response, error) {
+		if r.Method == http.MethodGet && (r.URL.Path == "/skills" || strings.HasPrefix(r.URL.Path, "/skills/")) {
+			return &http.Response{StatusCode: http.StatusNotFound, Body: io.NopCloser(strings.NewReader(""))}, nil
+		}
 		reply := func(status int, v any) (*http.Response, error) {
 			data, _ := json.Marshal(v)
 			return &http.Response{StatusCode: status, Body: io.NopCloser(bytes.NewReader(data))}, nil
@@ -81,6 +110,8 @@ func (g *acpFakeGateway) client(t *testing.T) *http.Client {
 			}
 			next["request"] = path[2]
 			return reply(http.StatusOK, next)
+		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/model/input-capabilities"):
+			return reply(http.StatusNotFound, nil)
 		}
 		t.Errorf("unexpected gateway call %s %s", r.Method, r.URL.Path)
 		return reply(http.StatusNotFound, nil)

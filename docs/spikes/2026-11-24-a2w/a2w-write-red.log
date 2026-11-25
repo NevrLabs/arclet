@@ -1,0 +1,170 @@
+checkout 15e22fc4d9609915c95c70a3de32c794dc99c471 (with uncommitted changes)
+waiting for server to start.... done
+server started
+59fb57dbf1614540d7dadff2e2bc1959c2db93775f1ae2a4cb138eb3d108bbd3  cmd/arclet/acp_editor_test.go
+6f67aaea2560daf432081674d408013eeaa49e06289c5996ff61c9276409ea72  cmd/arclet/acp_load_test.go
+16154688df2507ce76e8d1b622e83688939767fb2e9539f4f4b70664044ef4f5  cmd/arclet/acp_revoke_test.go
+59a253e1c3aaae12958496a2274dc8981b9e2577d6cec4d7794710c1ab1d22d9  cmd/arclet/acp_stop_test.go
+3ac0a3ac48f27a64ea92851791f6ffdf018eb8fd9c4fec706b7de9248158587a  cmd/arclet/acp_test.go
+df6b7d3a9013eb72a4ae41a2f1cb5e5ffb416f6172aa1984518834f782fc9b62  cmd/arclet/acp.go
+17e90d2942670fc40ebdad6b458d1c39576f0b817ccc5d01c9e2611d1b987447  cmd/arclet/backup_publication_test.go
+006c821572b30a84ddb7e3be5415c6d1a7097182c51130d384a9d467334d2ac8  cmd/arclet/backup_restore_input_test.go
+98f5e1a2c38ca9cf66dddd21cb5e30d080b372018925dba4e76cfc7bda166140  cmd/arclet/backup_test.go
+35c80b939151ff28ced8edfe253f30d03bcbf923d673c3a75b34eb26874601a7  cmd/arclet/backup.go
+c2fdbebf1351d03b51c24eb2e05f1fac40de9e6e94acf4461e25760ef722d14b  cmd/arclet/doctor_test.go
+58dfd0d1211323530f83815fd2d0ecc86d95eedcc03dbf3c211f88dff1efd454  cmd/arclet/doctor.go
+b09db0c16b976a0351bfef3d36f11956c8483981508c68058a0f388209f2a8ca  cmd/arclet/editor_acp_stop_commit_test.go
+a91d85ed39c088c93f62aca8b09c4e7a9d2d5f48724bcce4f9b70399eb57a4b7  cmd/arclet/editor_claim_test.go
+f9cda3500620b373c63c46b32428de945606e5f403f7d683506f8946320a81e7  cmd/arclet/editor_declaration_test.go
+8979d9f43d3ab359cee60df357a2890ea01d48d9c2508ecb5b1510ca47a66e71  cmd/arclet/editor_ingress_test.go
+c80a220e3a5dc78589db0395abbeef5b8665cd944d5bef5bc29f5b43b944c5e3  cmd/arclet/editor_ingress.go
+411ed013dc79d578a783a46953e29e51cc918b6417e68c5031b3d9f788a62a17  cmd/arclet/editor_revoke_test.go
+de729e0b5dee520cfce03e0bcd4f09bd642af63adff131f77b75efd640cc9d44  cmd/arclet/hardening_test.go
+dd5cd8d5abc05c02765a52945852c74b41225f8edf02ab1b81a2337e03bc59f4  cmd/arclet/import.go
+2e43aa53f342f67564eabf90c15caa7169819baa56c3ba954a26f1719dc4525f  cmd/arclet/main_test.go
+ff8f05a6bf7e2762eab12b12bff14eb6571174f55fac46811986b640009d0ea2  cmd/arclet/main.go
+60a727825a0d38a2f2dd958df3cc46c8913665f13b84f56e204e6d3140eda13b  cmd/arclet/migrate.go
+0245c7b7db8f2622618661c333a2b6ef18ec13929b12e2620864d7d83cc52b46  cmd/arclet/pending_submissions_test.go
+97bdf45117f400c9dc73be862d0e36bcf6e789c418368ed0a5d3e3204d68742d  cmd/arclet/pending_submissions.go
+02ef58904392cde239967665cc376462beaf72e18f8b253c3eba6d3d0c0f624c  cmd/arclet/review_step_test.go
+83b040594a61f899321e6ce3901f8308beed0a9a775648bb5cce7841c7cddc42  cmd/arclet/schedule.go
+8c4cd215408d6100ff081701ba06c5fbdb3854a8fc9f179e6ea28345686b6e46  cmd/arclet/skill_test.go
+a81397355db244dfb7ba204de434b618c086ce3893844b6e22c0a27b1a7c4215  cmd/arclet/skill.go
+70d2fdb97a7d03d4e3717b7c68da00ca93397174d1a10bdfb2e1a5b797689dac  cmd/arclet/tui_test.go
+2c521eb40a0e7a358092ad97df936c5eb4343c06db9392adcc1609c397a8c96e  cmd/arclet/tui.go
+87a3545293bdbbac768b2b8f5f6416e192ce558f2d87c7d0a6a67fa33ddf1bd2  cmd/arclet/version_test.go
+14446a416d768d94094b838b2a024444c3f886ef5468ebfba38033ecd6dd0c24  cmd/arclet/version.go
+654b2c0041ea156acc09fbf10d997417b046f2d1382dd66290f2fcebc4a96203  internal/engine/cancel_test.go
+e8072f405f926996c676bafa6dc91859d4778a87af7d237a307eb032126eefc5  internal/engine/conversation_test.go
+526c6c02e4ea3bad2cda0c3ebc74327362e65397c3215d16674f7e1c0aa46e9c  internal/engine/conversation.go
+e7cf7d9972ad85315d86ec07d46a4b9a1d0681e71e77951f804ad26fb80dcddd  internal/engine/editor_admission_test.go
+7ad293b02c74fe10a65a3b6ecd8981108fc619f75c3699be91bc74fb727b9b07  internal/engine/editor_args_test.go
+48848969d4395385e582edcd61a5c7c955e127233570023e50ccef60128dc508  internal/engine/editor_claim_drain_test.go
+f7e1c1c8d70ed59c8ade81248a23214324bdeed6d4bd50173531ffdbfc8ebc78  internal/engine/editor_claim_test.go
+31ed4d79778cbf4613c63142a8cc762cca0eea0afe4c9aebbde1ce5479644f87  internal/engine/editor_declaration_test.go
+43cf0c136655628f32a7bc51499be6942968d654151b99e3308854fd67adfa0c  internal/engine/editor_finish_test.go
+631ab8c09371a61d4ef0eeb372bb5813295e12a58b711f91b6bb0d43c79a472a  internal/engine/editor_reserved_test.go
+9e63bac5c53440ee3edf2bbeb4f10ce016b3b665dd7e067ae21b8d8e3401167f  internal/engine/editor_spawn_only_test.go
+fdb7762dda6ce303f0ee3731d3d1ee2996d271c410c096c43c3e993c06000574  internal/engine/editor_spawn_order_test.go
+54a097df1625ae18d642ec41e5f8ed64866566c3f19a926ae3268b171ac62fe2  internal/engine/editor_spawn_test.go
+263aac0f89a8974a01d7bdf3a2b8803e1d4312546cbaa2bb6041517b74765fea  internal/engine/editor_stop_test.go
+064585cc27946cfcacc46b340d79e7e713b46d94fe2e4c9c60e3d696340cad9c  internal/engine/engine_test.go
+6bb8fc9352299c697bb6ddb0328295ebf2b65b659daac69f064c08d69f112da1  internal/engine/engine.go
+521e9faab93973d78c3e8503cfe3c2978b1b06de7b6bb9cea5873233226537ea  internal/engine/hardening_test.go
+cf3317cb8c3fc57742ba470058e3c0f94b1e81e372e1376c46c288e63bb5b28b  internal/engine/helpers_test.go
+303c2662d088f86086354a26c7c9861d7c08a02bfaec8c4f0422d013624248ac  internal/engine/migrate.go
+01de10ea9bb9c6ea4e3518b87d58b0fcdea06d36f6d3472fd535809da7ee5035  internal/engine/migrations/0001_baseline.sql
+235bcbdd256abea370c3efe1d07c3373b4589083e41dcdf0bc4e2de037969a39  internal/engine/migrations/0002_schedules.sql
+f8c07221f5be3584a250c6d025675c2f53be0f0747663dab6856d78db1e42d29  internal/engine/migrations/0003_import.sql
+bbbc809897621fde4dd92dd2a2a0553268738d4b60229bd2d626a8b68d751934  internal/engine/migrations/0004_hardening.sql
+523c030de7da31195c9cbf71d108d0414cb2fd60b8e785f541364cf6d11d97e3  internal/engine/migrations/0005_task_created_at.sql
+8bc649516602489e8b02ebd9ec23713de391c6a9d5d8a3d22e559f2b28843dcc  internal/engine/migrations/0006_messaging.sql
+c068f2ea81c78c08d23e2a032911a6792d51f5cf4ec0a79902e2fa3bba588851  internal/engine/migrations/0007_context_event.sql
+fa681299b40664b2c0f2a2f28ca8aa5d90d48dc8273893b83f5d1927e5dfec54  internal/engine/migrations/catalog.sql
+516c74631b239ada998aa5fd68e07c03ca15b88e9acbc2334d182adb173aa2cf  internal/engine/ready_order_test.go
+e11e8e9e46f1b4b74ef7217b7c7fcb1df0fcd44cc3efbfdad8e81665b1c87e6b  internal/engine/run.go
+d96771ce5b92f8f337f38b07b68e185892cd07b2a0da4b67b4f791a6127d189b  internal/engine/s2_test.go
+c39415e9447263d0d31b68f704302574915e4196d0a3af135c37b3308c6a4c74  internal/engine/schedule_fix_test.go
+69f2e1ba67df311a3cb4359ce9ad702e1f0ffc841385cc0198092e49d81f9180  internal/engine/schedule_test.go
+d75d768dff5a01b5519677bf7a8304a3d75aabc75c93cef1f142a0b48aa64f39  internal/engine/schedule.go
+7d6b0aadfcbbc9b72e63c4841da2cecda6adb822ee782b26d50b082bef4a120b  internal/engine/tool_cancel_test.go
+a30cf0414e0c316df2b99fb164a22fd6b4b265a13a0a5a58d8c106d7a5f0546c  internal/engine/tool_context_test.go
+4689db806c5e2df22c50c48ac7ac8d8b597cf92db1325109129f6965dc213740  internal/engine/turn_tools_test.go
+b9b125637cb80f5e2eb9143ef39a5f3c53d746f30439f754756cef685618dc4a  internal/importer/apply.go
+426edbdc9d3c86841f521192315980e8e048cc97e6ec2074825616f3931ce99f  internal/importer/hermes_test.go
+0128ccccd6ec47923c8bf73a7bd906e7af86504ac7d2c62deb77fb2a4113ee7b  internal/importer/hermes.go
+59e8532dbb280ef661e60c72f8e2c319b6df004c53cf6d4e3cdf27e3bc12d25a  internal/openai/client_test.go
+ac7e269f788f5e0fbe303c72d001139d24b13b2a7ad63161fc4e59eede591a8e  internal/openai/client.go
+d27d8bc18a755c87067a34e24005cf17170de79645e7b52582df1d580f6bfdbe  internal/secrets/store_test.go
+1c137906a6b56ba0008d8a2317c7d6386abd1c85fc8d3787b832a68175778245  internal/secrets/store.go
+23119596197edf0e89f815ab400be2acb31c8114544a44a3ac26a27d51caef53  internal/tools/tools_test.go
+9caf26a144e42d59de8f56601a0d3f37707f886e85f11a2479b1b96b111d17fe  internal/tools/tools.go
+2314942ba07b4e62d56c7196f714a0127ace1100ea41f5bf8298da46813514cc  /Users/rpw/work/arclet-gate.jZ9amk/gate.sh
+d55dbb0a3e8edcda16671583feaaa004415a4a53f2580e0116ebda628cb543f9  scripts/gate.sh
+7530fdd7e3fe4562a0c8271179e5e3f9c26c980157b588d9aa6f558b7ba59d3f  go.mod
+c8b1d7068d2717a1204b290103f58b97af19684d21bca1b0f45c8c552812ad26  go.sum
+2a9ac29d0ee26fbd8ba7ebc2b8c86a185a6c1d3194a8b4c758f36221274b085e  docs/plans/preview-smoke.py
+53a97b6fddc5d9b51cfa7c9e1d24477a5fa53f83420a21f4bccf66bfca26637a  docs/plans/tui-smoke.py
+be0a9d044ebb22711afb1543902589cdd7acae8da36eddb379667df513c21234  docs/spikes/2026-11-20-import/hermes-schema.sql
+0a4e9e12b5783a824c8340765181d840591b695f2f99c898564714618d3054cf  docs/spikes/2026-11-21-migrate/pre-ledger.sql
+A2W transfer pins=91 normalized-manifest=458a2e7def1a48cd5caba899d3af4b9f22324a6a6307fdb73b00564fd4f9c237
+1fca473dbe5ae6c8a5136a56fbfb05f725a922501d5f99d20fa14126d0d22e4a  docs/spikes/2026-11-24-a2w/run-a2w-write-red.sh
+af2fba602bd2c075bca1ce42a6d10a8b606346c0f39078fdba358cffb0b0a2e0  internal/engine/a2w_write_test.go
+=== RUN   TestTurnWorkspaceWriteApproval
+=== RUN   TestTurnWorkspaceWriteApproval/allow_once
+    a2w_write_test.go:534: committed workspace write approvals for original request = 0, want 1
+=== RUN   TestTurnWorkspaceWriteApproval/1_allow_create_M1
+    a2w_write_test.go:850: GREEN only: 1_allow_create_M1
+=== RUN   TestTurnWorkspaceWriteApproval/1_allow_edit
+    a2w_write_test.go:850: GREEN only: 1_allow_edit
+=== RUN   TestTurnWorkspaceWriteApproval/1_separate_grants_and_no_direct_root
+    a2w_write_test.go:850: GREEN only: 1_separate_grants_and_no_direct_root
+=== RUN   TestTurnWorkspaceWriteApproval/1_noop
+    a2w_write_test.go:850: GREEN only: 1_noop
+=== RUN   TestTurnWorkspaceWriteApproval/2_reject_once
+    a2w_write_test.go:850: GREEN only: 2_reject_once
+=== RUN   TestTurnWorkspaceWriteApproval/3_stale_or_tampered
+    a2w_write_test.go:850: GREEN only: 3_stale_or_tampered
+=== RUN   TestTurnWorkspaceWriteApproval/4_kill_before_rename
+    a2w_write_test.go:850: GREEN only: 4_kill_before_rename
+=== RUN   TestTurnWorkspaceWriteApproval/4_kill_before_rename_divergent
+    a2w_write_test.go:850: GREEN only: 4_kill_before_rename_divergent
+=== RUN   TestTurnWorkspaceWriteApproval/5_kill_after_rename_before_dirsync
+    a2w_write_test.go:850: GREEN only: 5_kill_after_rename_before_dirsync
+=== RUN   TestTurnWorkspaceWriteApproval/5_dirsync_failure
+    a2w_write_test.go:850: GREEN only: 5_dirsync_failure
+=== RUN   TestTurnWorkspaceWriteApproval/6_stop_and_takeover
+    a2w_write_test.go:850: GREEN only: 6_stop_and_takeover
+=== RUN   TestTurnWorkspaceWriteApproval/7_foreign_tuple_and_receipt
+    a2w_write_test.go:850: GREEN only: 7_foreign_tuple_and_receipt
+=== RUN   TestTurnWorkspaceWriteApproval/8_namespace_refusals
+    a2w_write_test.go:850: GREEN only: 8_namespace_refusals
+=== RUN   TestTurnWorkspaceWriteApproval/9_boundaries_and_incomplete_review
+    a2w_write_test.go:850: GREEN only: 9_boundaries_and_incomplete_review
+=== RUN   TestTurnWorkspaceWriteApproval/10_restart_wait_then_decision
+    a2w_write_test.go:850: GREEN only: 10_restart_wait_then_decision
+=== RUN   TestTurnWorkspaceWriteApproval/11_deadline
+    a2w_write_test.go:850: GREEN only: 11_deadline
+=== RUN   TestTurnWorkspaceWriteApproval/11_off_no_offer
+    a2w_write_test.go:850: GREEN only: 11_off_no_offer
+=== RUN   TestTurnWorkspaceWriteApproval/11_off_before_recovery
+    a2w_write_test.go:850: GREEN only: 11_off_before_recovery
+=== RUN   TestTurnWorkspaceWriteApproval/11_lost_intent_ack
+    a2w_write_test.go:850: GREEN only: 11_lost_intent_ack
+=== RUN   TestTurnWorkspaceWriteApproval/A_overlap
+    a2w_write_test.go:850: GREEN only: A_overlap
+=== RUN   TestTurnWorkspaceWriteApproval/B_lock_unavailable
+    a2w_write_test.go:850: GREEN only: B_lock_unavailable
+=== RUN   TestTurnWorkspaceWriteApproval/C_reserved_stage_name
+    a2w_write_test.go:850: GREEN only: C_reserved_stage_name
+=== RUN   TestTurnWorkspaceWriteApproval/C_restart_limit_dangling_intent
+    a2w_write_test.go:850: GREEN only: C_restart_limit_dangling_intent
+--- FAIL: TestTurnWorkspaceWriteApproval (0.12s)
+    --- FAIL: TestTurnWorkspaceWriteApproval/allow_once (0.12s)
+    --- SKIP: TestTurnWorkspaceWriteApproval/1_allow_create_M1 (0.00s)
+    --- SKIP: TestTurnWorkspaceWriteApproval/1_allow_edit (0.00s)
+    --- SKIP: TestTurnWorkspaceWriteApproval/1_separate_grants_and_no_direct_root (0.00s)
+    --- SKIP: TestTurnWorkspaceWriteApproval/1_noop (0.00s)
+    --- SKIP: TestTurnWorkspaceWriteApproval/2_reject_once (0.00s)
+    --- SKIP: TestTurnWorkspaceWriteApproval/3_stale_or_tampered (0.00s)
+    --- SKIP: TestTurnWorkspaceWriteApproval/4_kill_before_rename (0.00s)
+    --- SKIP: TestTurnWorkspaceWriteApproval/4_kill_before_rename_divergent (0.00s)
+    --- SKIP: TestTurnWorkspaceWriteApproval/5_kill_after_rename_before_dirsync (0.00s)
+    --- SKIP: TestTurnWorkspaceWriteApproval/5_dirsync_failure (0.00s)
+    --- SKIP: TestTurnWorkspaceWriteApproval/6_stop_and_takeover (0.00s)
+    --- SKIP: TestTurnWorkspaceWriteApproval/7_foreign_tuple_and_receipt (0.00s)
+    --- SKIP: TestTurnWorkspaceWriteApproval/8_namespace_refusals (0.00s)
+    --- SKIP: TestTurnWorkspaceWriteApproval/9_boundaries_and_incomplete_review (0.00s)
+    --- SKIP: TestTurnWorkspaceWriteApproval/10_restart_wait_then_decision (0.00s)
+    --- SKIP: TestTurnWorkspaceWriteApproval/11_deadline (0.00s)
+    --- SKIP: TestTurnWorkspaceWriteApproval/11_off_no_offer (0.00s)
+    --- SKIP: TestTurnWorkspaceWriteApproval/11_off_before_recovery (0.00s)
+    --- SKIP: TestTurnWorkspaceWriteApproval/11_lost_intent_ack (0.00s)
+    --- SKIP: TestTurnWorkspaceWriteApproval/A_overlap (0.00s)
+    --- SKIP: TestTurnWorkspaceWriteApproval/B_lock_unavailable (0.00s)
+    --- SKIP: TestTurnWorkspaceWriteApproval/C_reserved_stage_name (0.00s)
+    --- SKIP: TestTurnWorkspaceWriteApproval/C_restart_limit_dangling_intent (0.00s)
+FAIL
+FAIL	github.com/NevrLabs/arclet/internal/engine	0.683s
+FAIL
+exit=1

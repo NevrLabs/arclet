@@ -1,0 +1,107 @@
+package main
+
+import (
+	"context"
+	"io"
+	"net"
+	"net/http"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	acp "github.com/coder/acp-go-sdk"
+)
+
+func TestACPEditorRevokeBudgetUnix(t *testing.T) {
+	t.Setenv("ARCLET_HOME", doctorHome(t))
+	path, err := socketPath(false)
+	stepMust(t, err)
+	listener, err := net.Listen("unix", path)
+	stepMust(t, err)
+	defer listener.Close()
+	client, err := gatewayClient()
+	stepMust(t, err)
+	defer client.CloseIdleConnections()
+
+	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Second)
+	defer cancel()
+	life, end := context.WithCancel(ctx)
+	pilot := acpPilot{ctx: life, client: client, sessions: make(map[acp.SessionId]*acpSession)}
+	want := make(map[string]string)
+	for _, id := range []string{"a", "b", "c", "d"} {
+		state := &acpSession{request: "root-" + id, editorOffered: true, editorToken: strings.Repeat(id, 32)}
+		pilot.sessions[acp.SessionId(id)] = state
+		if id == "d" {
+			state.stopped = make(chan acpStopResult, 1)
+			continue
+		}
+		want["/session/"+id+"/root-"+id+"/editor/revoke"] = state.editorToken
+	}
+	end()
+
+	var calls atomic.Int32
+	var first atomic.Pointer[string]
+	secondClosed := make(chan struct{})
+	server := &http.Server{ReadHeaderTimeout: time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n := calls.Add(1)
+		token, valid := readEditorToken(r.Header)
+		body, err := io.ReadAll(io.LimitReader(r.Body, 1))
+		if r.Method != http.MethodPost || r.Host != "arclet" || !valid || token == "" || token != want[r.URL.Path] || err != nil || len(body) != 0 || r.URL.RawQuery != "" || r.URL.ForceQuery {
+			t.Error("expected an empty, exact revoke for an unstopped reservation")
+			http.Error(w, "unexpected request", http.StatusBadRequest)
+			return
+		}
+		switch n {
+		case 1:
+			path := r.URL.Path
+			first.Store(&path)
+			select {
+			case <-time.After(600 * time.Millisecond):
+				w.WriteHeader(http.StatusNoContent)
+			case <-r.Context().Done():
+				t.Error("first revoke closed before its reply")
+			case <-ctx.Done():
+				t.Error("fixture expired in first revoke")
+			}
+		case 2:
+			if path := first.Load(); path == nil || *path == r.URL.Path {
+				t.Error("second revoke did not target a different reservation")
+			}
+			select {
+			case <-r.Context().Done():
+				close(secondClosed)
+			case <-ctx.Done():
+				t.Error("client did not close its second request within the fixture deadline")
+			}
+		default:
+			t.Error("sent a third revoke despite the stalled second request")
+			w.WriteHeader(http.StatusNoContent)
+		}
+	})}
+	served := make(chan error, 1)
+	go func() { served <- server.Serve(listener) }()
+	defer func() {
+		stop, done := context.WithTimeout(context.Background(), time.Second)
+		defer done()
+		if err := server.Shutdown(stop); err != nil {
+			_ = server.Close()
+			t.Error(err)
+		}
+		if err := <-served; err != http.ErrServerClosed {
+			t.Errorf("fixture server exit: %v", err)
+		}
+	}()
+
+	started := time.Now()
+	pilot.closeConnection(io.Discard)
+	elapsed := time.Since(started)
+	select {
+	case <-secondClosed:
+	case <-ctx.Done():
+		t.Fatal("did not observe the second Unix request close")
+	}
+	if calls.Load() != 2 || elapsed < time.Second || elapsed >= 1450*time.Millisecond {
+		t.Fatalf("cleanup used %d requests in %v; want two within one shared second plus scheduling headroom", calls.Load(), elapsed)
+	}
+}

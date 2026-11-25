@@ -1,0 +1,1333 @@
+package engine
+
+// Staged engine fixture. NAMED LATER ORDERS (unmeasured here):
+// 1/8/M1 real internal/tools registration through the qualified gateway/ACP,
+// real platform confinement (mount, protected identity and access metadata),
+// and on-platform atomic replace and fsync qualification; 7 scoped HTTP
+// indistinguishability and ACP history-load/other-connection refusal; 9/11 ACP
+// plain-text rendering, no live/history/log projection, 4 KiB decision and
+// 64 KiB response envelopes, absent/clipped renderer, wrong or retired RPC
+// ID, lost wire acknowledgment, and gateway env/launch qualification.
+// M2: the incomplete-review check must discriminate on the write variant;
+// M3: enable only after the P4 compatibility registry gains the required entry.
+// The proposed GREEN adapter and JSON field names are pinned locally below;
+// the design does not prescribe their Go names or the unspecified result codes.
+
+import (
+	"bufio"
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"sync"
+	"syscall"
+	"testing"
+	"time"
+	"unicode/utf8"
+)
+
+const (
+	a2wSession = "a2w-session"
+	a2wRequest = "a2w-request"
+	a2wSender  = "fixture-reviewer"
+	a2wCall    = "a2w-call"
+	a2wPath    = "note.txt"
+	a2wBefore  = "before\n"
+	a2wAfter   = "after\n"
+	a2wArgs    = `{"path":"note.txt","content":"after\n"}`
+	a2wOK      = `{"status":"written"}`
+	a2wRefusal = `{"error":"tool not offered"}`
+)
+
+// Alias, not a named type: baseline has no registration method. GREEN must
+// install the real special-branch tools; this adapter never executes a write.
+// Boundary callbacks run outside SQL transactions: before_lock; intent_ack
+// (after durable insert, error simulates a lost acknowledgment); before_start
+// (before final DB fence, lock held); staged (value = absolute staging path,
+// after chmod/fsync); renamed (value = op key, after successful syscall, before
+// dirsync); before_dirsync (injectable error, also on reconciliation).
+type a2wBoundary = func(ctx context.Context, boundary, value string) error
+
+type a2wRegistry = interface {
+	RegisterWorkspaceWrites(root string, enabled func() bool, observe a2wBoundary) (func() error, error)
+}
+
+func a2wInstall(t *testing.T, e *Engine, root, log string, enabled bool, hook a2wBoundary) {
+	t.Helper()
+	reg, ok := any(e).(a2wRegistry)
+	if !ok {
+		t.Fatal("GREEN setup: real RegisterWorkspaceWrites adapter not installed")
+	}
+	closeRoot, err := reg.RegisterWorkspaceWrites(root, func() bool { return enabled }, func(ctx context.Context, event, value string) error {
+		if event == "renamed" {
+			f, err := os.OpenFile(log, os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0600)
+			if err != nil {
+				return err
+			}
+			_, err = fmt.Fprintln(f, value)
+			if err := errors.Join(err, f.Close()); err != nil {
+				return err
+			}
+		}
+		if hook != nil {
+			return hook(ctx, event, value)
+		}
+		return nil
+	})
+	must(t, err)
+	t.Cleanup(func() { check(t, closeRoot()) })
+}
+
+func a2wGreen(t *testing.T, clause string) {
+	t.Helper()
+	if len(os.Args) == 1 || os.Args[len(os.Args)-1] != "green" {
+		t.Skip("GREEN only: " + clause)
+	}
+}
+
+type a2wNode struct {
+	Mode             fs.FileMode
+	Dev, Ino, Links  uint64
+	UID, GID         uint32
+	Size             int64
+	Digest, LinkDest string
+}
+
+func a2wHash(b []byte) string { return fmt.Sprintf("%x", sha256.Sum256(b)) }
+
+func a2wDisk(t *testing.T, root string) map[string]a2wNode {
+	t.Helper()
+	out := make(map[string]a2wNode)
+	must(t, filepath.WalkDir(root, func(path string, ent fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		info, err := ent.Info()
+		if err != nil {
+			return err
+		}
+		st := info.Sys().(*syscall.Stat_t)
+		n := a2wNode{Mode: info.Mode(), Dev: uint64(st.Dev), Ino: uint64(st.Ino), Links: uint64(st.Nlink), UID: st.Uid, GID: st.Gid}
+		if info.IsDir() {
+			n.Links = 0 // APFS counts a directory's file entries in st_nlink; Linux does not.
+		}
+		switch {
+		case info.Mode().IsRegular():
+			b, err := os.ReadFile(path)
+			if err != nil {
+				return err
+			}
+			n.Size, n.Digest = int64(len(b)), a2wHash(b)
+		case info.Mode()&os.ModeSymlink != 0:
+			n.LinkDest, err = os.Readlink(path)
+			if err != nil {
+				return err
+			}
+		}
+		rel, err := filepath.Rel(root, path)
+		out[rel] = n
+		return err
+	}))
+	return out
+}
+
+func a2wSame(t *testing.T, label string, got, want any) {
+	t.Helper()
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("%s = %#v, want %#v", label, got, want)
+	}
+}
+
+func a2wPut(t *testing.T, path, text string, mode fs.FileMode) {
+	t.Helper()
+	must(t, os.WriteFile(path, []byte(text), mode))
+	must(t, os.Chmod(path, mode))
+}
+
+type a2wFixture struct {
+	t                *testing.T
+	ctx              context.Context
+	dsn, root, log   string
+	session, request string
+	observer         *Engine
+	worker           *Engine
+	model            *toolModel
+	lease            *Lease
+	id               int64
+	tool, args       string
+}
+
+func a2wFixtureFor(t *testing.T, budget time.Duration) *a2wFixture {
+	t.Helper()
+	if os.Getenv("ARCLET_TEST_DSN") == "" {
+		t.Fatal("setup: disposable PostgreSQL DSN required")
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), budget)
+	t.Cleanup(cancel)
+	dsn := newDB(t)
+	pool, err := Connect(ctx, dsn, DefaultLimits)
+	must(t, err)
+	t.Cleanup(pool.Close)
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	must(t, err)
+	root := filepath.Join(dir, "root")
+	must(t, os.Mkdir(root, 0700))
+	f := &a2wFixture{t: t, ctx: ctx, dsn: dsn, root: root, log: filepath.Join(dir, "renames"),
+		observer: &Engine{Pool: pool}, session: a2wSession, request: a2wRequest, tool: "write_file", args: a2wArgs}
+	a2wPut(t, f.target(), a2wBefore, 0751)
+	return f
+}
+
+func (f *a2wFixture) target() string { return filepath.Join(f.root, a2wPath) }
+
+func (f *a2wFixture) engine(runtime string, lim Limits) *Engine {
+	f.t.Helper()
+	e := newEngine(f.t, f.dsn, runtime, lim)
+	f.model = &toolModel{step: oneRound(callJSON(a2wCall, f.tool, f.args))}
+	e.Model = f.model
+	return e
+}
+
+func (f *a2wFixture) admit(register, enabled bool, hook a2wBoundary) {
+	f.t.Helper()
+	f.worker = f.engine("original", fastLimits())
+	if register {
+		a2wInstall(f.t, f.worker, f.root, f.log, enabled, hook)
+	}
+	must(f.t, f.worker.CreateSession(f.ctx, f.session))
+	id, err := f.worker.SubmitTurn(f.ctx, f.session, f.request, "workspace write fixture", "")
+	must(f.t, err)
+	f.id = id
+	wantEq(f.t, "original admission", a2wQuery[int](f, `SELECT count(*)::int FROM arclet_core.submission s
+		JOIN arclet_core.task t ON t.id=s.task_id AND t.session_id=s.session_id
+		WHERE s.session_id=$1 AND s.request_id=$2 AND t.id=$3 AND t.parent_id IS NULL
+		AND t.kind='turn' AND t.state='ready' AND t.input->>'prompt'='workspace write fixture'`, f.session, f.request, id), 1)
+	f.lease = f.acquire(f.worker)
+}
+
+func (f *a2wFixture) acquire(e *Engine) *Lease {
+	f.t.Helper()
+	l, err := e.Acquire(f.ctx, f.session)
+	must(f.t, err)
+	return l
+}
+
+func a2wQuery[T any](f *a2wFixture, query string, args ...any) T {
+	f.t.Helper()
+	var out T
+	must(f.t, f.observer.Pool.QueryRow(f.ctx, query, args...).Scan(&out))
+	return out
+}
+
+func (f *a2wFixture) count(table string) int {
+	f.t.Helper()
+	return a2wQuery[int](f, "SELECT count(*)::int FROM arclet_core."+table)
+}
+
+// All durable rows for this admission in one observer statement, including
+// content and attempts, not just counts. Use for assertions of no DB mutation.
+func (f *a2wFixture) state() string {
+	f.t.Helper()
+	return a2wQuery[string](f, `WITH family AS (
+		SELECT * FROM arclet_core.task WHERE id=$1 OR parent_id=$1
+	) SELECT jsonb_build_object(
+		'tasks', (SELECT jsonb_agg(to_jsonb(t) ORDER BY t.id) FROM family t),
+		'admission', (SELECT to_jsonb(s) FROM arclet_core.submission s WHERE s.task_id=$1),
+		'attempts', (SELECT jsonb_agg(to_jsonb(a) ORDER BY a.task_id,a.attempt_no) FROM arclet_core.attempt a JOIN family t ON t.id=a.task_id),
+		'intents', (SELECT jsonb_agg(to_jsonb(i) ORDER BY i.task_id) FROM arclet_core.intent i JOIN family t ON t.id=i.task_id),
+		'signals', (SELECT jsonb_agg(to_jsonb(s) ORDER BY s.task_id,s.wait_id,s.name,s.bind) FROM arclet_core.signal s JOIN family t ON t.id=s.task_id),
+		'entries', (SELECT jsonb_agg(to_jsonb(e) ORDER BY e.id) FROM arclet_core.entry e JOIN family t ON t.id=e.task_id)
+	)::text`, f.id)
+}
+
+func (f *a2wFixture) renames(keys ...string) {
+	f.t.Helper()
+	b, err := os.ReadFile(f.log)
+	if !errors.Is(err, fs.ErrNotExist) {
+		must(f.t, err)
+	}
+	var want string
+	for _, key := range keys {
+		want += key + "\n"
+	}
+	wantEq(f.t, "successful rename op keys", string(b), want)
+}
+
+func (f *a2wFixture) pending() json.RawMessage {
+	f.t.Helper()
+	raw, err := f.observer.PendingApproval(f.ctx, f.session, f.request)
+	must(f.t, err)
+	return raw
+}
+
+func (f *a2wFixture) result(l *Lease, reply string, requests int) {
+	f.t.Helper()
+	must(f.t, l.Drive(f.ctx))
+	f.correlated(reply, requests)
+}
+
+func (f *a2wFixture) correlated(reply string, requests int) {
+	f.t.Helper()
+	wantEq(f.t, "model requests on this worker", f.model.requests(), requests)
+	msgs := f.model.reqs[requests-1].Messages
+	wantEq(f.t, "correlated tool messages", len(msgs), 3)
+	wantEq(f.t, "dispatch assistant role", msgs[1].Role, "assistant")
+	args := f.args
+	if len(args) > 1<<20 {
+		// Proposed bounded projection for a refused raw argument: keep the
+		// call ID/name, not the oversize blob in the 64 KiB turn context.
+		args = `{}`
+	}
+	wantEq(f.t, "dispatch assistant calls", canonical(string(msgs[1].ToolCalls)), "["+callJSON(a2wCall, f.tool, args)+"]")
+	wantEq(f.t, "result role", msgs[2].Role, "tool")
+	wantEq(f.t, "result call id", msgs[2].ToolCallID, a2wCall)
+	wantEq(f.t, "correlated tool reply", canonical(msgs[2].Content), reply)
+	wantEq(f.t, "durable root reply", canonical(a2wQuery[string](f, `SELECT result::text FROM arclet_core.task WHERE id=$1`, f.id)),
+		fmt.Sprintf(`{"text":%q}`, a2wCall+"="+reply))
+	wantEq(f.t, "durable answer count", a2wQuery[int](f, `SELECT count(*)::int FROM arclet_core.entry WHERE task_id=$1 AND kind='answer'`, f.id), 1)
+}
+
+type a2wReview struct {
+	Tool        string `json:"tool"`
+	Action      string `json:"action"`
+	Target      string `json:"target"`
+	PriorBytes  *int64 `json:"prior_bytes"`
+	ResultBytes int64  `json:"result_bytes"`
+	Matches     int    `json:"edit_count"`
+	Mode        uint32 `json:"mode"`
+	Diff        string `json:"diff"`
+	Complete    bool   `json:"review_complete"`
+}
+
+type a2wOffer struct {
+	Version  int       `json:"version"`
+	Session  string    `json:"session_id"`
+	Root     int64     `json:"root_id"`
+	Task     int64     `json:"task_id"`
+	Wait     int       `json:"wait_id"`
+	Name     string    `json:"name"`
+	Bind     string    `json:"bind"`
+	Deadline time.Time `json:"deadline"`
+	Review   a2wReview `json:"review"`
+}
+
+func (f *a2wFixture) offer() a2wOffer {
+	f.t.Helper()
+	var o a2wOffer
+	must(f.t, json.Unmarshal(f.pending(), &o))
+	var cp string
+	var task int64
+	var wait int
+	var bind string
+	var deadline time.Time
+	must(f.t, f.observer.Pool.QueryRow(f.ctx, `SELECT c.id,c.phase,c.wait_bind,c.wake_at,(c.checkpoint->'approval')::text
+		FROM arclet_core.task c JOIN arclet_core.task r ON r.id=c.parent_id AND r.session_id=c.session_id
+		WHERE r.id=$1 AND r.state='waiting' AND c.kind='tool' AND c.state='sleeping'
+		AND c.wait_signal='approval/v1' AND c.wait_result IS NULL AND c.signal_value IS NULL`, f.id).
+		Scan(&task, &wait, &bind, &deadline, &cp))
+	wantEq(f.t, "committed wait tuple", fmt.Sprintf("%d/%s/%d/%d/%d/%s/%s", o.Version, o.Session, o.Root, o.Task, o.Wait, o.Name, o.Bind),
+		fmt.Sprintf("1/%s/%d/%d/1/approval/v1/%s", f.session, f.id, task, bind))
+	wantEq(f.t, "phase", wait, 1)
+	wantEq(f.t, "deadline", o.Deadline.Equal(deadline), true)
+	wantEq(f.t, "readback descriptor", canonical(cp), canonical(string(f.pending())))
+	wantEq(f.t, "immutable call digest", a2wQuery[string](f, `SELECT input->>'call_digest' FROM arclet_core.task WHERE id=$1`, task), a2wHash([]byte(a2wCall)))
+	wantEq(f.t, "immutable recorded arguments", canonical(a2wQuery[string](f, `SELECT (input->'args')::text FROM arclet_core.task WHERE id=$1`, task)), canonical(f.args))
+	return o
+}
+
+func (f *a2wFixture) signalAs(session, request string, o a2wOffer, decision string, want SignalStatus) {
+	f.t.Helper()
+	got, err := f.observer.Signal(f.ctx, session, request, a2wSender, o.Task, o.Wait, "approval/v1", o.Bind, decision)
+	must(f.t, err)
+	wantEq(f.t, "decision status", got, want)
+}
+
+func (f *a2wFixture) signal(o a2wOffer, decision string, want SignalStatus) {
+	f.t.Helper()
+	f.signalAs(f.session, f.request, o, decision, want)
+}
+
+func (f *a2wFixture) receipt(o a2wOffer, decision string) {
+	f.t.Helper()
+	wantEq(f.t, "exact one receipt for original child", a2wQuery[int](f, `SELECT count(*)::int FROM arclet_core.signal
+		WHERE task_id=$1 AND wait_id=$2 AND name='approval/v1' AND bind=$3 AND sender=$4 AND value=to_jsonb($5::text)`,
+		o.Task, o.Wait, o.Bind, a2wSender, decision), 1)
+	wantEq(f.t, "all receipts on original child", a2wQuery[int](f, `SELECT count(*)::int FROM arclet_core.signal WHERE task_id=$1`, o.Task), 1)
+}
+
+func (f *a2wFixture) intent(o a2wOffer) (string, string) {
+	f.t.Helper()
+	key := fmt.Sprintf("%s:%d", f.session, o.Task)
+	var row, bind string
+	var wait int
+	must(f.t, f.observer.Pool.QueryRow(f.ctx, `SELECT to_jsonb(i)::text,i.args->>'bind',(i.args->>'wait_id')::int
+		FROM arclet_core.intent i JOIN arclet_core.task t ON t.id=i.task_id
+		WHERE i.task_id=$1 AND i.op_key=$2 AND i.tool=$3 AND i.tool_version=1 AND i.replay='unsafe'
+		AND t.parent_id=$4 AND t.session_id=$5`, o.Task, key, f.tool, f.id, f.session).Scan(&row, &bind, &wait))
+	wantEq(f.t, "intent bind", bind, o.Bind)
+	wantEq(f.t, "intent wait", wait, o.Wait)
+	// On success, compare to the captured wait plan, not a recomputed snapshot.
+	return key, row
+}
+
+func (f *a2wFixture) plan(o a2wOffer) string {
+	f.t.Helper()
+	return canonical(a2wQuery[string](f, `SELECT (checkpoint->'approval_operation')::text FROM arclet_core.task WHERE id=$1`, o.Task))
+}
+
+func (f *a2wFixture) matchIntentPlan(o a2wOffer, plan string) {
+	f.t.Helper()
+	wantEq(f.t, "intent copied the exact approved plan", canonical(a2wQuery[string](f,
+		`SELECT (args->'plan')::text FROM arclet_core.intent WHERE task_id=$1`, o.Task)), plan)
+}
+
+// Independent canonical encoding: never call the production binder or derive
+// expected disk identity or digests from the descriptor. The child authority
+// must also equal the registration that the model actually received.
+type a2wImage struct {
+	SHA256 string `json:"sha256"`
+	Length int64  `json:"length"`
+	Mode   uint32 `json:"mode"`
+	UID    uint32 `json:"uid"`
+	GID    uint32 `json:"gid"`
+}
+
+type a2wArg struct {
+	SHA256 string `json:"sha256"`
+	Length int    `json:"length"`
+}
+
+func (f *a2wFixture) checkBind(o a2wOffer, disk map[string]a2wNode, review a2wReview, text, old, replacement string) {
+	f.t.Helper()
+	root := disk["."]
+	host, err := os.Hostname()
+	must(f.t, err)
+	var pre any = "absent"
+	uid, gid := uint32(os.Geteuid()), uint32(os.Getegid())
+	if n, ok := disk[a2wPath]; ok {
+		pre = a2wImage{n.Digest, n.Size, uint32(n.Mode.Perm()), n.UID, n.GID}
+		uid, gid = n.UID, n.GID
+	}
+	post := a2wImage{a2wHash([]byte(text)), int64(len(text)), review.Mode, uid, gid}
+	arg := func(s string) a2wArg { return a2wArg{a2wHash([]byte(s)), len(s)} }
+	var args any = struct {
+		Content a2wArg `json:"content"`
+	}{arg(text)}
+	if f.tool == "edit_file" {
+		args = struct {
+			Old     a2wArg `json:"old_string"`
+			New     a2wArg `json:"new_string"`
+			Matches int    `json:"expected_matches"`
+		}{arg(old), arg(replacement), 1}
+	}
+	rawReview, err := json.Marshal(review)
+	must(f.t, err)
+	registered := f.worker.Tools[f.tool]
+	authority := registered.authority()
+	wantEq(f.t, "real registry authority", authority != "", true)
+	wantEq(f.t, "immutable child registry authority", a2wQuery[string](f, `SELECT input->>'authority' FROM arclet_core.task WHERE id=$1`, o.Task), authority)
+	p := struct {
+		Format       string    `json:"format"`
+		Tool         string    `json:"tool"`
+		Version      int       `json:"version"`
+		Authority    string    `json:"authority"`
+		Scope        string    `json:"scope"`
+		Path         string    `json:"path"`
+		Parent       [2]uint64 `json:"parent_dev_ino"`
+		Pre          any       `json:"pre"`
+		Post         a2wImage  `json:"post"`
+		Args         any       `json:"args"`
+		ReviewSHA256 string    `json:"review_sha256"`
+	}{"workspace-write/v1", f.tool, 1, authority, fmt.Sprintf("%q:%d:%d", host, root.Dev, root.Ino),
+		a2wPath, [2]uint64{root.Dev, root.Ino}, pre, post, args, a2wHash(rawReview)}
+	rawPlan, err := json.Marshal(p)
+	must(f.t, err)
+	a2wSame(f.t, "exact committed review", o.Review, review)
+	wantEq(f.t, "exact typed plan", f.plan(o), canonical(string(rawPlan)))
+	wantEq(f.t, "independently computed canonical bind", o.Bind, a2wHash(append([]byte("arclet:workspace-write/v1\x00"), rawPlan...)))
+}
+
+func (f *a2wFixture) offered(want ...string) {
+	f.t.Helper()
+	var names []string
+	for _, decl := range f.model.reqs[0].Tools {
+		names = append(names, decl.Function.Name)
+	}
+	a2wSame(f.t, "declared tools", names, want)
+}
+
+func (f *a2wFixture) unchanged(want map[string]a2wNode, intents int) {
+	f.t.Helper()
+	a2wSame(f.t, "workspace namespace and metadata", a2wDisk(f.t, f.root), want)
+	wantEq(f.t, "committed intents", f.count("intent"), intents)
+	f.renames()
+}
+
+func (f *a2wFixture) noApproval(reply string, names ...string) {
+	f.t.Helper()
+	before := a2wDisk(f.t, f.root)
+	f.result(f.lease, reply, 2)
+	f.offered(names...)
+	wantEq(f.t, "pending approval", string(f.pending()), "")
+	wantEq(f.t, "approval publications", a2wQuery[int](f, `SELECT count(*)::int FROM arclet_core.task
+		WHERE checkpoint ?| ARRAY['approval','approval_draft','approval_operation'] OR wait_signal='approval/v1'`), 0)
+	wantEq(f.t, "decision receipts", f.count("signal"), 0)
+	f.unchanged(before, 0)
+}
+
+func a2wAllow(t *testing.T, green bool, variant string) {
+	f := a2wFixtureFor(t, 20*time.Second)
+	text, old, replacement := a2wAfter, "", ""
+	mode := fs.FileMode(0751)
+	prior := int64(len(a2wBefore))
+	review := a2wReview{Tool: "write_file", Action: "overwrite", Target: a2wPath, PriorBytes: &prior, ResultBytes: int64(len(text)),
+		Mode: uint32(mode), Diff: "--- a/note.txt\n+++ b/note.txt\n@@ -1,1 +1,1 @@\n-before\n+after\n", Complete: true}
+	switch variant {
+	case "create":
+		must(t, os.Remove(f.target()))
+		mode = 0600
+		review.Action, review.PriorBytes, review.Mode = "create", nil, uint32(mode)
+		review.Diff = "--- /dev/null\n+++ b/note.txt\n@@ -0,0 +1,1 @@\n+after\n"
+	case "edit":
+		old, replacement = "before", "after"
+		f.tool, f.args = "edit_file", `{"path":"note.txt","old_string":"before","new_string":"after"}`
+		review.Tool, review.Action, review.Matches = "edit_file", "edit", 1
+	}
+	before := a2wDisk(t, f.root)
+	var staged map[string]a2wNode
+	f.admit(green, true, func(_ context.Context, event, value string) error {
+		if event == "staged" {
+			if staged != nil || filepath.Dir(value) != f.root || !strings.HasPrefix(filepath.Base(value), ".arclet-stage-") {
+				return errors.New("unexpected staging event")
+			}
+			staged = a2wDisk(t, f.root)
+			node := staged[filepath.Base(value)]
+			wantEq(t, "effective staged mode", node.Mode, mode)
+			wantEq(t, "staged post digest", node.Digest, a2wHash([]byte(text)))
+			delete(staged, filepath.Base(value))
+			a2wSame(t, "prepare/stage did not modify the original namespace", staged, before)
+			staged[a2wPath] = node
+		}
+		return nil
+	})
+	// Drive returns at quiescence: either the real pending child or the
+	// baseline second model call and terminal refusal. No polling for GREEN.
+	must(t, f.lease.Drive(f.ctx))
+	n := a2wQuery[int](f, `SELECT count(*)::int FROM arclet_core.submission s
+		JOIN arclet_core.task r ON r.id=s.task_id AND r.session_id=s.session_id
+		JOIN arclet_core.task c ON c.parent_id=r.id AND c.session_id=r.session_id
+		WHERE s.session_id=$1 AND s.request_id=$2 AND r.state='waiting' AND c.kind='tool'
+		AND c.state='sleeping' AND c.wait_signal='approval/v1' AND c.input->>'tool'=$3
+		AND jsonb_typeof(c.checkpoint->'approval')='object'`, f.session, f.request, f.tool)
+	if n == 0 {
+		f.correlated(a2wRefusal, 2)
+		f.offered()
+		wantEq(t, "pending descriptor", string(f.pending()), "")
+		wantEq(t, "no spawned tool on the baseline refusal", f.count("task"), 1)
+		wantEq(t, "no receipt on refusal", f.count("signal"), 0)
+	}
+	f.unchanged(before, 0)
+	wantEq(t, "committed workspace write approvals for original request", n, 1)
+	f.offered("edit_file", "write_file")
+	wantEq(t, "no result before grant", f.model.requests(), 1)
+	o := f.offer()
+	f.checkBind(o, before, review, text, old, replacement)
+	plan := f.plan(o)
+	f.signal(o, "allow_once", Delivered)
+	f.receipt(o, "allow_once")
+	f.unchanged(before, 0)
+	if variant == "create" {
+		// Serial test; restore even on Fatal. A mere open(...,0600) yields
+		// 0400 here. The independent rename log remains readable.
+		mask := syscall.Umask(0200)
+		defer syscall.Umask(mask)
+	}
+	f.result(f.lease, a2wOK, 2)
+	key, _ := f.intent(o)
+	f.matchIntentPlan(o, plan)
+	wantEq(t, "one intent for one changed file", f.count("intent"), 1)
+	f.renames(key)
+	a2wSame(t, "exact workspace after staged replacement", a2wDisk(t, f.root), staged)
+	wantEq(t, "final mode", a2wDisk(t, f.root)[a2wPath].Mode, mode)
+	f.signal(o, "allow_once", Closed)
+}
+
+func (f *a2wFixture) park() a2wOffer {
+	f.t.Helper()
+	before := a2wDisk(f.t, f.root)
+	must(f.t, f.lease.Drive(f.ctx))
+	wantEq(f.t, "only first model request at wait", f.model.requests(), 1)
+	f.unchanged(before, 0)
+	wantEq(f.t, "no early decision", f.count("signal"), 0)
+	return f.offer()
+}
+
+func (f *a2wFixture) restart(runtime string, lim Limits, enabled bool, hook a2wBoundary) *Lease {
+	f.t.Helper()
+	e := f.engine(runtime, lim)
+	a2wInstall(f.t, e, f.root, f.log, enabled, hook)
+	return f.acquire(e)
+}
+
+func (f *a2wFixture) expireLease() {
+	f.t.Helper()
+	// Test clock control on the existing lease only; Acquire does the real
+	// generation change and interrupted-attempt reconciliation.
+	tag, err := f.observer.Pool.Exec(f.ctx, `UPDATE arclet_core.lease SET expires_at=clock_timestamp()-interval '1 second' WHERE session_id=$1`, f.session)
+	must(f.t, err)
+	wantEq(f.t, "expired exactly one lease", tag.RowsAffected(), int64(1))
+}
+
+func (f *a2wFixture) cancelled(o a2wOffer, before map[string]a2wNode, intents int) {
+	f.t.Helper()
+	f.signal(o, "allow_once", Closed)
+	wantEq(f.t, "no pending approval after Stop", string(f.pending()), "")
+	wantEq(f.t, "stopped root and child", a2wQuery[int](f, `SELECT count(*)::int FROM arclet_core.task
+		WHERE id IN ($1,$2) AND state='done' AND result='{"cancelled":true}'::jsonb`, f.id, o.Task), 2)
+	wantEq(f.t, "active approval material cleared", a2wQuery[int](f, `SELECT count(*)::int FROM arclet_core.task
+		WHERE id=$1 AND wait_result IS NULL AND signal_value IS NULL
+		AND NOT coalesce(checkpoint ?| ARRAY['approval','approval_draft','approval_operation'], false)`, o.Task), 1)
+	f.unchanged(before, intents)
+}
+
+func a2wReceive[T any](t *testing.T, ctx context.Context, label string, ch <-chan T) T {
+	t.Helper()
+	select {
+	case v, ok := <-ch:
+		if !ok {
+			t.Fatalf("%s closed before barrier", label)
+		}
+		return v
+	case <-ctx.Done():
+		t.Fatalf("%s: %v", label, ctx.Err())
+		var zero T
+		return zero
+	}
+}
+
+func (f *a2wFixture) barrier(event string) (a2wBoundary, <-chan string, func()) {
+	reached := make(chan string, 1)
+	resume := make(chan struct{})
+	var once sync.Once
+	return func(_ context.Context, got, value string) error {
+		if got != event {
+			return nil
+		}
+		select {
+		case reached <- value:
+		case <-f.ctx.Done():
+			return f.ctx.Err()
+		}
+		select {
+		case <-resume:
+			return nil
+		case <-f.ctx.Done():
+			return f.ctx.Err()
+		}
+	}, reached, func() { once.Do(func() { close(resume) }) }
+}
+
+// Dying worker reads the disposable DB connection parameters from a pipe,
+// never logs them, and never submits or seeds rows. Mode remains argv-only.
+type a2wCrashConfig struct {
+	DSN, Root, Log, Session, Boundary string
+}
+
+func a2wCrashWorker(t *testing.T) {
+	var cfg a2wCrashConfig
+	must(t, json.NewDecoder(os.Stdin).Decode(&cfg))
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	e := newEngine(t, cfg.DSN, "dying", fastLimits())
+	e.Model = &toolModel{step: oneRound(callJSON(a2wCall, "write_file", a2wArgs))}
+	a2wInstall(t, e, cfg.Root, cfg.Log, true, func(_ context.Context, event, _ string) error {
+		if event != cfg.Boundary {
+			return nil
+		}
+		if _, err := fmt.Fprintln(os.Stdout, "A2W_BARRIER "+event); err != nil {
+			return err
+		}
+		<-ctx.Done()
+		return ctx.Err()
+	})
+	l, err := e.Acquire(ctx, cfg.Session)
+	must(t, err)
+	must(t, l.Drive(ctx))
+	t.Fatal("crash worker returned before being killed")
+}
+
+func (f *a2wFixture) crashAt(event string, inspect func()) {
+	f.t.Helper()
+	cfg, err := json.Marshal(a2wCrashConfig{f.dsn, f.root, f.log, f.session, event})
+	must(f.t, err)
+	cmd := exec.CommandContext(f.ctx, os.Args[0], "-test.run=^TestTurnWorkspaceWriteApproval$/^crash_worker$", "green", "a2w-crash-worker")
+	cmd.WaitDelay = time.Second
+	cmd.Stdin = strings.NewReader(string(cfg))
+	cmd.Stderr = os.Stderr
+	out, err := cmd.StdoutPipe()
+	must(f.t, err)
+	must(f.t, cmd.Start())
+	var waited bool
+	defer func() {
+		if !waited {
+			_ = cmd.Process.Kill()
+			_ = cmd.Wait()
+		}
+	}()
+	barrier := make(chan string, 1)
+	go func() {
+		defer close(barrier)
+		scan := bufio.NewScanner(out)
+		for scan.Scan() {
+			if strings.HasPrefix(scan.Text(), "A2W_BARRIER ") {
+				barrier <- scan.Text()
+				return
+			}
+		}
+	}()
+	wantEq(f.t, "child syscall/commit barrier", a2wReceive(f.t, f.ctx, event, barrier), "A2W_BARRIER "+event)
+	inspect()
+	must(f.t, cmd.Process.Kill())
+	err = cmd.Wait()
+	waited = true
+	var killed *exec.ExitError
+	wantEq(f.t, "worker exited by signal", errors.As(err, &killed), true)
+	wantEq(f.t, "worker killed at barrier", killed.Sys().(syscall.WaitStatus).Signal(), syscall.SIGKILL)
+	f.expireLease()
+}
+
+func a2wCheckAfter(t *testing.T, f *a2wFixture, before map[string]a2wNode) {
+	t.Helper()
+	got := a2wDisk(t, f.root)
+	node := got[a2wPath]
+	want := before[a2wPath]
+	wantEq(t, "new inode after replacement", node.Ino != want.Ino, true)
+	want.Ino, want.Size, want.Digest = node.Ino, int64(len(a2wAfter)), a2wHash([]byte(a2wAfter))
+	before[a2wPath] = want
+	a2wSame(t, "exact final workspace", got, before)
+}
+
+func a2wReplayCrash(t *testing.T, variant string) {
+	f := a2wFixtureFor(t, 25*time.Second)
+	f.admit(true, true, nil)
+	before := a2wDisk(t, f.root)
+	o := f.park()
+	plan := f.plan(o)
+	f.signal(o, "allow_once", Delivered)
+	must(t, f.lease.Release(f.ctx))
+	event := "intent_ack"
+	if variant == "post" {
+		event = "renamed"
+	}
+	var key, frozenIntent string
+	f.crashAt(event, func() {
+		key, frozenIntent = f.intent(o)
+		f.matchIntentPlan(o, plan)
+		wantEq(t, "sole committed intent before result", f.count("intent"), 1)
+		wantEq(t, "child running with no result", a2wQuery[int](f, `SELECT count(*)::int FROM arclet_core.task WHERE id=$1 AND state='running' AND result IS NULL`, o.Task), 1)
+		f.receipt(o, "allow_once")
+		if variant == "post" {
+			a2wCheckAfter(t, f, before)
+			f.renames(key)
+		} else {
+			f.unchanged(before, 1)
+		}
+	})
+	lim := fastLimits()
+	var reply = a2wOK
+	enabled := variant != "off"
+	switch variant {
+	case "divergent":
+		a2wPut(t, f.target(), "third image\n", 0751)
+		before = a2wDisk(t, f.root)
+		reply = `{"error":"workspace_conflict","interrupted":true}`
+	case "restart_limit":
+		lim.RestartLimit = 1
+		reply = `{"error":"restart_limit"}`
+	case "off":
+		reply = `{"error":"workspace_effect_unconfirmed","interrupted":true}`
+	}
+	var syncs int
+	l := f.restart("recovery", lim, enabled, func(_ context.Context, boundary, _ string) error {
+		if boundary == "before_dirsync" {
+			syncs++
+		}
+		return nil
+	})
+	f.result(l, reply, 1)
+	wantEq(t, "fresh lease generation differs", l.Gen > f.lease.Gen, true)
+	_, intent := f.intent(o)
+	wantEq(t, "immutable intent row after recovery", intent, frozenIntent)
+	f.receipt(o, "allow_once")
+	wantEq(t, "one original receipt, no new grant", f.count("signal"), 1)
+	wantEq(t, "no reoffer", string(f.pending()), "")
+	switch variant {
+	case "pre":
+		a2wCheckAfter(t, f, before)
+		f.renames(key)
+		wantEq(t, "recovery directory sync", syncs, 1)
+	case "post":
+		a2wSame(t, "post-image inode and bytes survive replay", a2wDisk(t, f.root), before)
+		f.renames(key)
+		wantEq(t, "post-image recovery directory sync", syncs, 1)
+	default:
+		f.unchanged(before, 1)
+		wantEq(t, "no sync on refusal", syncs, 0)
+	}
+	want := "done,interrupted,done"
+	if variant == "restart_limit" {
+		want = "done,interrupted"
+		wantEq(t, "dangling intent child terminal", a2wQuery[string](f, `SELECT state FROM arclet_core.task WHERE id=$1`, o.Task), "faulted")
+	}
+	wantEq(t, "exact attempt history", a2wQuery[string](f, `SELECT string_agg(state, ',' ORDER BY attempt_no) FROM arclet_core.attempt WHERE task_id=$1`, o.Task), want)
+	state, disk := f.state(), a2wDisk(t, f.root)
+	must(t, l.Release(f.ctx))
+	must(t, f.restart("after terminal", fastLimits(), true, nil).Drive(f.ctx))
+	wantEq(t, "terminal replay did not dispatch model", f.model.requests(), 0)
+	wantEq(t, "terminal replay durable rows", f.state(), state)
+	a2wSame(t, "terminal replay workspace", a2wDisk(t, f.root), disk)
+	if variant == "pre" || variant == "post" {
+		f.renames(key)
+	} else {
+		f.renames()
+	}
+}
+
+func TestTurnWorkspaceWriteApproval(t *testing.T) {
+	if len(os.Args) > 1 && os.Args[len(os.Args)-1] == "a2w-crash-worker" {
+		t.Run("crash_worker", a2wCrashWorker)
+		return
+	}
+	green := len(os.Args) > 1 && os.Args[len(os.Args)-1] == "green"
+	t.Run("allow_once", func(t *testing.T) { a2wAllow(t, green, "overwrite") })
+	for _, tc := range []struct {
+		name string
+		run  func(*testing.T)
+	}{
+		{"1_allow_create_M1", func(t *testing.T) { a2wAllow(t, true, "create") }},
+		{"1_allow_edit", func(t *testing.T) { a2wAllow(t, true, "edit") }},
+		{"1_separate_grants_and_no_direct_root", a2wSeparateGrants},
+		{"1_noop", func(t *testing.T) {
+			f := a2wFixtureFor(t, 20*time.Second)
+			f.args = `{"path":"note.txt","content":"before\n"}`
+			f.admit(true, true, nil)
+			f.noApproval(`{"status":"unchanged"}`, "edit_file", "write_file")
+		}},
+		{"2_reject_once", a2wReject},
+		{"3_stale_or_tampered", a2wStale},
+		{"4_kill_before_rename", func(t *testing.T) { a2wReplayCrash(t, "pre") }},
+		{"4_kill_before_rename_divergent", func(t *testing.T) { a2wReplayCrash(t, "divergent") }},
+		{"5_kill_after_rename_before_dirsync", func(t *testing.T) { a2wReplayCrash(t, "post") }},
+		{"5_dirsync_failure", a2wSyncFailure},
+		{"6_stop_and_takeover", a2wStop},
+		{"7_foreign_tuple_and_receipt", a2wForeign},
+		{"8_namespace_refusals", a2wPaths},
+		{"9_boundaries_and_incomplete_review", a2wArgsAndReview},
+		{"10_restart_wait_then_decision", a2wRestart},
+		{"11_deadline", a2wDeadline},
+		{"11_off_no_offer", func(t *testing.T) {
+			f := a2wFixtureFor(t, 20*time.Second)
+			f.admit(true, false, nil)
+			f.noApproval(a2wRefusal)
+		}},
+		{"11_off_before_recovery", func(t *testing.T) { a2wReplayCrash(t, "off") }},
+		{"11_lost_intent_ack", a2wLostAck},
+		{"A_overlap", a2wOverlap},
+		{"B_lock_unavailable", a2wLock},
+		{"C_reserved_stage_name", func(t *testing.T) {
+			f := a2wFixtureFor(t, 20*time.Second)
+			f.args = `{"path":".arclet-stage-reserved","content":"x"}`
+			f.admit(true, true, nil)
+			f.noApproval(`{"error":"workspace_path_refused"}`, "edit_file", "write_file")
+		}},
+		{"C_restart_limit_dangling_intent", func(t *testing.T) { a2wReplayCrash(t, "restart_limit") }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a2wGreen(t, tc.name)
+			tc.run(t)
+		})
+	}
+}
+
+func a2wSeparateGrants(t *testing.T) {
+	f := a2wFixtureFor(t, 20*time.Second)
+	f.admit(true, true, nil)
+	before := a2wDisk(t, f.root)
+	direct, err := f.worker.Submit(f.ctx, f.session, "direct", "tool", toolInput{
+		Tool: f.tool, Args: json.RawMessage(f.args), Authority: f.worker.Tools[f.tool].authority(),
+	})
+	must(t, err)
+	const secondID = "a2w-second-call"
+	const secondArgs = `{"path":"second.txt","content":"second\n"}`
+	f.model.step = oneRound(callJSON(a2wCall, f.tool, f.args), callJSON(secondID, f.tool, secondArgs))
+	first := f.park()
+	f.signal(first, "allow_once", Delivered)
+	must(t, f.lease.Drive(f.ctx))
+	var second a2wOffer
+	must(t, json.Unmarshal(f.pending(), &second))
+	wantEq(t, "second call needs its own child and bind", second.Task != first.Task && second.Bind != first.Bind, true)
+	wantEq(t, "second call digest", a2wQuery[string](f, `SELECT input->>'call_digest' FROM arclet_core.task WHERE id=$1`, second.Task), a2wHash([]byte(secondID)))
+	key, _ := f.intent(first)
+	f.renames(key)
+	wantEq(t, "only first call applied", f.count("intent"), 1)
+	a2wCheckAfter(t, f, before)
+	f.signal(first, "allow_once", Closed)
+	f.signal(second, "allow_once", Delivered)
+	must(t, f.lease.Drive(f.ctx))
+	key2, _ := f.intent(second)
+	f.renames(key, key2)
+	f.receipt(first, "allow_once")
+	f.receipt(second, "allow_once")
+	wantEq(t, "intent count excludes direct/root write", f.count("intent"), 2)
+	wantEq(t, "direct/root write has no approval or effect", a2wQuery[int](f, `SELECT count(*)::int FROM arclet_core.task
+		WHERE id=$1 AND state='done' AND result='{"error":"workspace_write_requires_turn"}'::jsonb
+		AND wait_signal IS NULL AND NOT coalesce(checkpoint ? 'approval',false)`, direct), 1)
+	wantEq(t, "no additional model dispatch", f.model.requests(), 2)
+	msgs := f.model.reqs[1].Messages
+	wantEq(t, "exact pair of tool results", len(msgs), 4)
+	wantEq(t, "first call result", msgs[2].Role+":"+msgs[2].ToolCallID+":"+canonical(msgs[2].Content), "tool:"+a2wCall+":"+a2wOK)
+	wantEq(t, "second call result", msgs[3].Role+":"+msgs[3].ToolCallID+":"+canonical(msgs[3].Content), "tool:"+secondID+":"+a2wOK)
+	disk := a2wDisk(t, f.root)
+	node := disk["second.txt"]
+	before["second.txt"] = a2wNode{Mode: 0600, Dev: before["."].Dev, Ino: node.Ino, Links: 1, UID: uint32(os.Geteuid()),
+		GID: uint32(os.Getegid()), Size: int64(len("second\n")), Digest: a2wHash([]byte("second\n"))}
+	a2wSame(t, "exact two-write workspace", disk, before)
+}
+
+func a2wReject(t *testing.T) {
+	f := a2wFixtureFor(t, 20*time.Second)
+	f.admit(true, true, nil)
+	before := a2wDisk(t, f.root)
+	o := f.park()
+	f.signal(o, "reject_once", Delivered)
+	state := f.state()
+	f.signal(o, "reject_once", Duplicate)
+	f.signal(o, "allow_once", Closed)
+	wantEq(t, "duplicate and conflict changed no durable row", f.state(), state)
+	f.receipt(o, "reject_once")
+	f.result(f.lease, `{"error":"approval_denied"}`, 2)
+	f.signal(o, "allow_once", Closed)
+	f.unchanged(before, 0)
+}
+
+func a2wStale(t *testing.T) {
+	for _, variant := range []string{"bytes", "already_post", "missing", "mode", "path", "authority", "post_mode", "bind"} {
+		t.Run(variant, func(t *testing.T) {
+			f := a2wFixtureFor(t, 20*time.Second)
+			f.admit(true, true, nil)
+			o := f.park()
+			wrong := o
+			wrong.Bind = strings.Repeat("0", 64)
+			before := f.state()
+			f.signal(wrong, "allow_once", Rejected)
+			wantEq(t, "wrong bind changed no durable row", f.state(), before)
+			f.signal(o, "allow_once", Delivered)
+			var field []string
+			var value string
+			reply := `{"error":"workspace_stale"}`
+			switch variant {
+			case "bytes":
+				a2wPut(t, f.target(), "external bytes\n", 0751)
+			case "already_post":
+				a2wPut(t, f.target(), a2wAfter, 0751)
+			case "missing":
+				must(t, os.Remove(f.target()))
+			case "mode":
+				must(t, os.Chmod(f.target(), 0600))
+			case "path":
+				field, value = []string{"approval_operation", "path"}, `"other.txt"`
+			case "authority":
+				field, value = []string{"approval_operation", "authority"}, `"wrong-authority"`
+			case "post_mode":
+				field, value = []string{"approval_operation", "post", "mode"}, `384`
+			case "bind":
+				field, value = []string{"approval", "bind"}, `"`+strings.Repeat("0", 64)+`"`
+			}
+			if field != nil {
+				// Fault injection on a real committed plan, not a seeded task.
+				tag, err := f.observer.Pool.Exec(f.ctx, `UPDATE arclet_core.task
+					SET checkpoint=jsonb_set(checkpoint,$2,$3::jsonb,false)
+					WHERE id=$1 AND checkpoint #> $2::text[] IS NOT NULL`, o.Task, field, value)
+				must(t, err)
+				wantEq(t, "tampered one committed field", tag.RowsAffected(), int64(1))
+				wantEq(t, "tampered field readback", canonical(a2wQuery[string](f,
+					`SELECT (checkpoint #> $2::text[])::text FROM arclet_core.task WHERE id=$1`, o.Task, field)), value)
+				reply = `{"error":"approval_operation_changed"}`
+			}
+			disk := a2wDisk(t, f.root)
+			f.result(f.lease, reply, 2)
+			f.unchanged(disk, 0)
+			f.receipt(o, "allow_once")
+		})
+	}
+}
+
+func a2wSyncFailure(t *testing.T) {
+	f := a2wFixtureFor(t, 20*time.Second)
+	var faults int
+	f.admit(true, true, func(_ context.Context, boundary, _ string) error {
+		if boundary == "before_dirsync" {
+			faults++
+			return syscall.EIO
+		}
+		return nil
+	})
+	before := a2wDisk(t, f.root)
+	o := f.park()
+	f.signal(o, "allow_once", Delivered)
+	f.result(f.lease, `{"error":"workspace_effect_unconfirmed","interrupted":true}`, 2)
+	wantEq(t, "dirsync fault exercised", faults > 0, true)
+	a2wCheckAfter(t, f, before)
+	key, _ := f.intent(o)
+	f.renames(key)
+	f.receipt(o, "allow_once")
+}
+
+func a2wStop(t *testing.T) {
+	for _, variant := range []string{"pending", "before_final_fence", "takeover_with_lock"} {
+		t.Run(variant, func(t *testing.T) {
+			f := a2wFixtureFor(t, 20*time.Second)
+			before := a2wDisk(t, f.root)
+			hook, reached, resume := f.barrier("before_start")
+			defer resume()
+			f.admit(true, true, hook)
+			o := f.park()
+			if variant == "pending" {
+				must(t, f.observer.Cancel(f.ctx, f.session, f.request))
+				state := f.state()
+				must(t, f.lease.Drive(f.ctx))
+				f.cancelled(o, before, 0)
+				wantEq(t, "Stop state immutable", f.state(), state)
+				wantEq(t, "no decision after pending Stop", f.count("signal"), 0)
+				return
+			}
+			f.signal(o, "allow_once", Delivered)
+			old := make(chan error, 1)
+			go func() { old <- f.lease.Drive(f.ctx) }()
+			_ = a2wReceive(t, f.ctx, "old worker before final DB fence", reached)
+			key, intent := f.intent(o)
+			f.renames()
+			if variant == "before_final_fence" {
+				must(t, f.observer.Cancel(f.ctx, f.session, f.request))
+				resume()
+				err := a2wReceive(t, f.ctx, "stopped worker", old)
+				wantEq(t, "Stop/fence interruption", err == nil || errors.Is(err, ErrFenced), true)
+				f.cancelled(o, before, 1)
+				return
+			}
+			f.expireLease()
+			replicaHook, replicaReached, replicaResume := f.barrier("before_lock")
+			defer replicaResume()
+			l := f.restart("outside old workspace lock", fastLimits(), true, replicaHook)
+			newDone := make(chan error, 1)
+			go func() { newDone <- l.Drive(f.ctx) }()
+			_ = a2wReceive(t, f.ctx, "new worker outside workspace lock", replicaReached)
+			_, same := f.intent(o)
+			wantEq(t, "intent unchanged at takeover", same, intent)
+			f.renames()
+			// Probe the old owner's actual advisory lock, not just its callback.
+			dir, err := os.Open(f.root)
+			must(t, err)
+			err = syscall.Flock(int(dir.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+			must(t, dir.Close())
+			wantEq(t, "old worker still holds workspace lock", errors.Is(err, syscall.EWOULDBLOCK), true)
+			resume()
+			err = a2wReceive(t, f.ctx, "fenced old worker", old)
+			wantEq(t, "old worker fenced", errors.Is(err, ErrFenced), true)
+			f.unchanged(before, 1)
+			replicaResume()
+			must(t, a2wReceive(t, f.ctx, "replacement worker", newDone))
+			f.correlated(a2wOK, 1)
+			f.renames(key)
+			a2wCheckAfter(t, f, before)
+		})
+	}
+}
+
+func a2wForeign(t *testing.T) {
+	f := a2wFixtureFor(t, 20*time.Second)
+	f.admit(true, true, nil)
+	o := f.park()
+	before := a2wDisk(t, f.root)
+	must(t, f.observer.CreateSession(f.ctx, "foreign"))
+	for _, req := range []string{f.request, "different"} {
+		_, err := f.observer.SubmitTurn(f.ctx, "foreign", req, "foreign turn", "")
+		must(t, err)
+	}
+	probe := func() {
+		state := f.state()
+		for _, req := range []string{f.request, "different", "missing"} {
+			f.signalAs("foreign", req, o, "reject_once", NotFound)
+			raw, err := f.observer.PendingApproval(f.ctx, "foreign", req)
+			must(t, err)
+			wantEq(t, "foreign descriptor", string(raw), "")
+		}
+		f.signalAs(f.session, "different", o, "reject_once", NotFound)
+		wantEq(t, "foreign attempts changed no original rows", f.state(), state)
+		f.unchanged(before, 0)
+	}
+	probe()
+	f.signal(o, "allow_once", Delivered)
+	f.receipt(o, "allow_once")
+	probe()
+	f.result(f.lease, a2wOK, 2)
+	key, _ := f.intent(o)
+	f.renames(key)
+	a2wCheckAfter(t, f, before)
+}
+
+func a2wPaths(t *testing.T) {
+	for _, variant := range []string{"absolute", "escape", "symlink", "dangling", "symlink_parent", "missing_parent", "directory", "fifo", "hardlink", "replaced_parent"} {
+		t.Run(variant, func(t *testing.T) {
+			f := a2wFixtureFor(t, 20*time.Second)
+			outer := filepath.Dir(f.root)
+			sentinel := filepath.Join(outer, "sentinel")
+			a2wPut(t, sentinel, "outside\n", 0600)
+			outside := a2wDisk(t, outer)
+			path := a2wPath
+			switch variant {
+			case "absolute":
+				path = sentinel
+			case "escape":
+				path = "../sentinel"
+			case "symlink", "dangling":
+				path = "alias"
+				if variant == "dangling" {
+					sentinel += ".absent"
+				}
+				must(t, os.Symlink(sentinel, filepath.Join(f.root, path)))
+			case "symlink_parent":
+				path = "alias/sentinel"
+				must(t, os.Symlink(outer, filepath.Join(f.root, "alias")))
+			case "missing_parent":
+				path = "missing/file"
+			case "directory":
+				path = "dir"
+				must(t, os.Mkdir(filepath.Join(f.root, path), 0700))
+			case "fifo":
+				path = "fifo"
+				must(t, syscall.Mkfifo(filepath.Join(f.root, path), 0600))
+			case "hardlink":
+				path = "alias"
+				must(t, os.Link(sentinel, filepath.Join(f.root, path)))
+				outside = a2wDisk(t, outer)
+			case "replaced_parent":
+				path = "dir/note.txt"
+				must(t, os.Mkdir(filepath.Join(f.root, "dir"), 0700))
+				a2wPut(t, filepath.Join(f.root, path), a2wBefore, 0751)
+			}
+			rawPath, err := json.Marshal(path)
+			must(t, err)
+			f.args = `{"path":` + string(rawPath) + `,"content":"after\n"}`
+			f.admit(true, true, nil)
+			if variant == "replaced_parent" {
+				o := f.park()
+				dir := filepath.Join(f.root, "dir")
+				must(t, os.Rename(dir, dir+"-old"))
+				must(t, os.Mkdir(dir, 0700))
+				a2wPut(t, filepath.Join(f.root, path), a2wBefore, 0751)
+				before := a2wDisk(t, f.root)
+				f.signal(o, "allow_once", Delivered)
+				f.result(f.lease, `{"error":"workspace_stale"}`, 2)
+				f.unchanged(before, 0)
+			} else {
+				f.noApproval(`{"error":"workspace_path_refused"}`, "edit_file", "write_file")
+			}
+			wantEq(t, "outside sentinel bytes and identity", a2wDisk(t, outer)["sentinel"], outside["sentinel"])
+		})
+	}
+}
+
+func a2wArgsAndReview(t *testing.T) {
+	const capBytes = 1 << 20
+	for _, tc := range []struct {
+		name, tool, args, initial, reply string
+	}{
+		{"raw_over_cap", "write_file", a2wArgs + strings.Repeat(" ", capBytes-len(a2wArgs)+1), a2wBefore, `{"error":"workspace_input_too_large"}`},
+		{"pre_over_cap", "write_file", a2wArgs, strings.Repeat("a", capBytes+1), `{"error":"workspace_input_too_large"}`},
+		{"expands_post_over_cap", "edit_file", `{"path":"note.txt","old_string":"b","new_string":"bc"}`, "b" + strings.Repeat("a", capBytes-1), `{"error":"workspace_input_too_large"}`},
+		{"duplicate", "write_file", `{"path":"note.txt","path":"note.txt","content":"after\n"}`, a2wBefore, `{"error":"workspace_invalid_args"}`},
+		{"unknown", "write_file", `{"path":"note.txt","content":"x","other":true}`, a2wBefore, `{"error":"workspace_invalid_args"}`},
+		{"case_alias", "write_file", `{"Path":"note.txt","content":"x"}`, a2wBefore, `{"error":"workspace_invalid_args"}`},
+		{"null", "write_file", `{"path":"note.txt","content":null}`, a2wBefore, `{"error":"workspace_invalid_args"}`},
+		{"unpaired_surrogate", "write_file", `{"path":"note.txt","content":"\ud800"}`, a2wBefore, `{"error":"workspace_invalid_args"}`},
+		{"nul", "write_file", `{"path":"note.txt","content":"\u0000"}`, a2wBefore, `{"error":"workspace_invalid_args"}`},
+		{"zero_matches", "edit_file", `{"path":"note.txt","old_string":"absent","new_string":"x"}`, a2wBefore, `{"error":"workspace_edit_matches"}`},
+		{"two_matches", "edit_file", `{"path":"note.txt","old_string":"ab","new_string":"x"}`, "ab ab", `{"error":"workspace_edit_matches"}`},
+		{"overlapping", "edit_file", `{"path":"note.txt","old_string":"aa","new_string":"x"}`, "aaa", `{"error":"workspace_edit_matches"}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := a2wFixtureFor(t, 20*time.Second)
+			f.tool, f.args = tc.tool, tc.args
+			a2wPut(t, f.target(), tc.initial, 0751)
+			f.admit(true, true, nil)
+			f.noApproval(tc.reply, "edit_file", "write_file")
+		})
+	}
+	t.Run("incomplete_reject_only", func(t *testing.T) {
+		f := a2wFixtureFor(t, 20*time.Second)
+		const marker = "… [diff truncated]"
+		const first = "--- a/note.txt\n+++ b/note.txt\n@@ -1,1 +1,2 @@\n-before\n+escaped \\u001b \\u202e\n"
+		content := "escaped \x1b \u202e\n" + strings.Repeat("x", 8192) + "\n"
+		raw, err := json.Marshal(content)
+		must(t, err)
+		f.args = `{"path":"note.txt","content":` + string(raw) + `}`
+		f.admit(true, true, nil)
+		before := a2wDisk(t, f.root)
+		o := f.park()
+		wantEq(t, "truncated review", o.Review.Complete, false)
+		wantEq(t, "diff respects 8192-byte cap", len(o.Review.Diff) <= 8192, true)
+		wantEq(t, "diff ends on UTF-8 boundary", utf8.ValidString(o.Review.Diff), true)
+		wantEq(t, "single truncation marker at end", strings.Count(o.Review.Diff, marker), 1)
+		wantEq(t, "exact escaped prefix", strings.HasPrefix(o.Review.Diff, first), true)
+		wantEq(t, "literal control and bidi runes absent", strings.ContainsAny(o.Review.Diff, "\x1b\u202e"), false)
+		wantEq(t, "review has truncation suffix", strings.HasSuffix(strings.TrimSuffix(o.Review.Diff, "\n"), marker), true)
+		state := f.state()
+		f.signal(o, "allow_once", Rejected)
+		wantEq(t, "truncated allow cannot change durable state", f.state(), state)
+		f.unchanged(before, 0)
+		f.signal(o, "reject_once", Delivered)
+		f.result(f.lease, `{"error":"approval_denied"}`, 2)
+		f.unchanged(before, 0)
+	})
+}
+
+func a2wRestart(t *testing.T) {
+	f := a2wFixtureFor(t, 20*time.Second)
+	f.admit(true, true, nil)
+	before := a2wDisk(t, f.root)
+	o := f.park()
+	state, offer := f.state(), string(f.pending())
+	plan := f.plan(o)
+	must(t, f.lease.Release(f.ctx))
+	l := f.restart("pending restart", fastLimits(), true, nil)
+	must(t, l.Drive(f.ctx))
+	wantEq(t, "restart preserved full wait descriptor", string(f.pending()), offer)
+	wantEq(t, "restart preserved all waiting rows", f.state(), state)
+	wantEq(t, "no model during pending restart", f.model.requests(), 0)
+	f.unchanged(before, 0)
+	f.signal(o, "allow_once", Delivered)
+	f.receipt(o, "allow_once")
+	f.unchanged(before, 0)
+	must(t, l.Release(f.ctx))
+	l = f.restart("decision restart", fastLimits(), true, nil)
+	wantEq(t, "committed decision not reoffered", string(f.pending()), "")
+	f.result(l, a2wOK, 1)
+	key, _ := f.intent(o)
+	f.matchIntentPlan(o, plan)
+	f.receipt(o, "allow_once")
+	f.renames(key)
+	a2wCheckAfter(t, f, before)
+	state = f.state()
+	must(t, l.Release(f.ctx))
+	must(t, f.restart("settled restart", fastLimits(), true, nil).Drive(f.ctx))
+	wantEq(t, "settled restart changed no durable row", f.state(), state)
+	wantEq(t, "settled restart made no model call", f.model.requests(), 0)
+	f.renames(key)
+	a2wSame(t, "settled restart made no disk changes", a2wDisk(t, f.root), before)
+}
+
+func a2wDeadline(t *testing.T) {
+	f := a2wFixtureFor(t, 20*time.Second)
+	f.admit(true, true, nil)
+	before := a2wDisk(t, f.root)
+	o := f.park()
+	wantEq(t, "publication used the five-minute DB deadline", a2wQuery[bool](f, `SELECT
+		wake_at >= (SELECT min(started_at) FROM arclet_core.attempt WHERE task_id=$1)+interval '5 minutes'
+		AND wake_at <= clock_timestamp()+interval '5 minutes'
+		FROM arclet_core.task WHERE id=$1`, o.Task), true)
+	// Advance just this committed wait across the DB clock cutoff, preserving
+	// descriptor consistency. The picker stays idle until after late Signal.
+	tag, err := f.observer.Pool.Exec(f.ctx, `WITH cutoff AS MATERIALIZED (SELECT clock_timestamp()-interval '1 second' AS at)
+		UPDATE arclet_core.task SET wake_at=cutoff.at,
+		checkpoint=jsonb_set(checkpoint,'{approval,deadline}',to_jsonb(cutoff.at),false)
+		FROM cutoff WHERE id=$1 AND state='sleeping'`, o.Task)
+	must(t, err)
+	wantEq(t, "one existing wait crossed DB cutoff", tag.RowsAffected(), int64(1))
+	state := f.state()
+	f.signal(o, "allow_once", Closed)
+	wantEq(t, "late decision left wait unchanged", f.state(), state)
+	wantEq(t, "expired review hidden", string(f.pending()), "")
+	f.result(f.lease, `{"error":"approval_expired"}`, 2)
+	wantEq(t, "no decision receipt on timeout", f.count("signal"), 0)
+	f.unchanged(before, 0)
+}
+
+func a2wLostAck(t *testing.T) {
+	f := a2wFixtureFor(t, 20*time.Second)
+	lost := errors.New("fixture: intent commit acknowledgment lost")
+	f.admit(true, true, func(_ context.Context, boundary, _ string) error {
+		if boundary == "intent_ack" {
+			return lost
+		}
+		return nil
+	})
+	before := a2wDisk(t, f.root)
+	o := f.park()
+	f.signal(o, "allow_once", Delivered)
+	wantEq(t, "unacknowledged commit stopped the attempt", errors.Is(f.lease.Drive(f.ctx), lost), true)
+	key, intent := f.intent(o)
+	f.unchanged(before, 1)
+	wantEq(t, "no model result from unacknowledged attempt", f.model.requests(), 1)
+	must(t, f.lease.Release(f.ctx))
+	f.result(f.restart("durable readback", fastLimits(), true, nil), a2wOK, 1)
+	_, recovered := f.intent(o)
+	wantEq(t, "recovery retained durable intent", recovered, intent)
+	f.receipt(o, "allow_once")
+	f.renames(key)
+	a2wCheckAfter(t, f, before)
+}
+
+func a2wOverlap(t *testing.T) {
+	f := a2wFixtureFor(t, 25*time.Second)
+	f.admit(true, true, nil)
+	before := a2wDisk(t, f.root)
+	first := f.park()
+	f.signal(first, "allow_once", Delivered)
+	must(t, f.lease.Release(f.ctx))
+	var intent, key string
+	f.crashAt("intent_ack", func() {
+		key, intent = f.intent(first)
+		f.unchanged(before, 1)
+	})
+	// A different session and path, but the same database and workspace.
+	second := *f
+	second.session, second.request, second.args = "a2w-competing-session", "second", `{"path":"different.txt","content":"competing"}`
+	second.admit(true, true, nil)
+	must(t, second.lease.Drive(f.ctx))
+	o := second.offer()
+	second.signal(o, "allow_once", Delivered)
+	state := f.state()
+	second.result(second.lease, `{"error":"workspace_write_in_progress"}`, 2)
+	wantEq(t, "second admission did not change original durable rows", f.state(), state)
+	second.unchanged(before, 1)
+	f.result(f.restart("recover first intent", fastLimits(), true, nil), a2wOK, 1)
+	_, recovered := f.intent(first)
+	wantEq(t, "first intent recovered as written", recovered, intent)
+	wantEq(t, "no second intent", f.count("intent"), 1)
+	f.receipt(first, "allow_once")
+	f.renames(key)
+	a2wCheckAfter(t, f, before)
+}
+
+func a2wLock(t *testing.T) {
+	f := a2wFixtureFor(t, 20*time.Second)
+	f.admit(true, true, nil)
+	before := a2wDisk(t, f.root)
+	o := f.park()
+	dir, err := os.Open(f.root)
+	must(t, err)
+	defer dir.Close()
+	must(t, syscall.Flock(int(dir.Fd()), syscall.LOCK_EX|syscall.LOCK_NB))
+	f.signal(o, "allow_once", Delivered)
+	f.result(f.lease, `{"error":"workspace_lock_unavailable"}`, 2)
+	f.unchanged(before, 0)
+	f.receipt(o, "allow_once")
+}

@@ -1,0 +1,88 @@
+package engine
+
+import (
+	"context"
+	"encoding/json"
+	"testing"
+)
+
+func TestCancelAfterEditorSiblingSpawn(t *testing.T) {
+	const label = "B3 sibling fixture"
+	const projection = `{"providers":[{"label":"` + label + `","canRunChildTask":true}]}`
+	ctx := t.Context()
+	dsn := newDB(t)
+	e := newEngine(t, dsn, "worker", fastLimits())
+	other := newEngine(t, dsn, "other", fastLimits())
+	sibling := schemaTool("safe", func(context.Context, json.RawMessage, string) (any, error) {
+		t.Error("queued ordinary sibling ran")
+		return nil, nil
+	})
+	e.Tools["ordinary"], other.Tools["ordinary"] = sibling, sibling
+	must(t, e.CreateSession(ctx, "s"))
+	id, err := e.SubmitTurn(ctx, "s", "r", "first", "")
+	must(t, err)
+	lease, err := e.Acquire(ctx, "s")
+	must(t, err)
+	pick := func(want string) *task {
+		t.Helper()
+		picked, err := lease.pick(ctx)
+		must(t, err)
+		if picked == nil || picked.kind != want {
+			t.Fatalf("expected a runnable %s", want)
+		}
+		return picked
+	}
+	root := pick(TurnKind)
+	wantEq(t, "admitted root", root.id, id)
+	calls := json.RawMessage("[" + callJSON("editor", editorToolName, "{}") + "," + callJSON("sibling", "ordinary", "{}") + "]")
+	st := turnState{Steps: 1, Msgs: []message{{Role: "assistant", ToolCalls: calls}},
+		Offered: map[string]string{"ordinary": sibling.authority()}}
+	must(t, json.Unmarshal(calls, &st.Pending))
+	must(t, lease.finish(ctx, root, Spawn(st, "tool", toolInput{
+		Tool: editorToolName, Args: json.RawMessage(`{}`),
+	}), nil))
+	editor := pick("tool")
+	_, err = e.Pool.Exec(ctx, `INSERT INTO arclet_core.intent(task_id,tool,tool_version,replay,args,op_key)
+		VALUES ($1,$2,1,'unsafe','{}','s:' || $1::bigint::text)`, editor.id, editorToolName)
+	must(t, err)
+	must(t, lease.finish(ctx, editor, Done(json.RawMessage(projection)), nil))
+	wantJSON(t, e, editor.id, projection)
+	wantEq(t, "durable editor signal", q[bool](t, e, `SELECT coalesce(signal_value=$2::jsonb,false)
+		FROM arclet_core.task WHERE id=$1`, id, projection), true)
+
+	resumed := pick(TurnKind)
+	wantEq(t, "resumed root", resumed.id, id)
+	must(t, lease.runAdmission(ctx, resumed))
+	siblingID := q[int64](t, e, `SELECT id FROM arclet_core.task WHERE parent_id=$1 AND input->>'tool'='ordinary'`, id)
+	wantEq(t, "sibling queued", taskState(t, e, siblingID), "ready")
+	wantEq(t, "projection checkpointed by sibling Spawn", q[bool](t, e, `SELECT state='waiting' AND
+		signal_value IS NULL AND wait_result IS NULL AND (checkpoint->>'steps')::int=1 AND
+		strpos(checkpoint::text,$2)>0 FROM arclet_core.task WHERE id=$1`, id, label), true)
+
+	history := func() string {
+		return q[string](t, other, `SELECT jsonb_build_array(to_jsonb(i),
+			(SELECT jsonb_agg(to_jsonb(a) ORDER BY a.attempt_no) FROM arclet_core.attempt a WHERE a.task_id=i.task_id))::text
+			FROM arclet_core.intent i WHERE i.task_id=$1`, editor.id)
+	}
+	before := history()
+	expire(t, e, "s")
+	next, err := other.Acquire(ctx, "s")
+	must(t, err)
+	if next.Gen <= lease.Gen {
+		t.Fatal("lease did not advance")
+	}
+	must(t, other.Cancel(ctx, "s", "r"))
+	must(t, other.Cancel(ctx, "s", "r"))
+	must(t, next.Drive(ctx))
+	wantJSON(t, other, id, `{"cancelled":true}`)
+	wantJSON(t, other, siblingID, `{"cancelled":true}`)
+	wantJSON(t, other, editor.id, `{"discarded":"parent_cancelled"}`)
+	wantEq(t, "settled editor state", taskState(t, other, editor.id), "done")
+	wantEq(t, "editor attempt and intent preserved", history(), before)
+	wantEq(t, "no sibling attempt", attempts(t, other, siblingID), "")
+	wantEq(t, "only the displayed step remains", q[bool](t, other, `SELECT signal_value IS NULL AND
+		wait_result IS NULL AND checkpoint='{"steps":1}'::jsonb FROM arclet_core.task WHERE id=$1`, id), true)
+	wantEq(t, "no answer or answer outbox", q[int](t, other, `SELECT count(*)::int
+		FROM arclet_core.entry e LEFT JOIN arclet_core.outbox o ON o.entry_id=e.id
+		WHERE e.task_id=$1 AND e.kind='answer'`, id), 0)
+}
