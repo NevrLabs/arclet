@@ -1,0 +1,916 @@
+waiting for server to start.... done
+server started
+10b17cea20a372cba0628b1cbc00f8ce45ca096b3d5f937a0ada0c99f40e8bf2  cmd/arclet/acp.go
+3ac0a3ac48f27a64ea92851791f6ffdf018eb8fd9c4fec706b7de9248158587a  cmd/arclet/acp_test.go
+de729e0b5dee520cfce03e0bcd4f09bd642af63adff131f77b75efd640cc9d44  cmd/arclet/hardening_test.go
+5b807521be59cfb4e6dcda487dd8b3a582cf7ae1b8ddb18296d5f13e64e5164a  cmd/arclet/import.go
+395f235653a1d68e128c8e389c543be6321e670c6bee7c194e17817ca00b077d  cmd/arclet/main.go
+2e43aa53f342f67564eabf90c15caa7169819baa56c3ba954a26f1719dc4525f  cmd/arclet/main_test.go
+9e361d35425d27b251e3591a294b49474398ef91723a8c63bec93b44efd94bec  cmd/arclet/schedule.go
+a81397355db244dfb7ba204de434b618c086ce3893844b6e22c0a27b1a7c4215  cmd/arclet/skill.go
+8c4cd215408d6100ff081701ba06c5fbdb3854a8fc9f179e6ea28345686b6e46  cmd/arclet/skill_test.go
+686a5e0109481d0239be8b006d71f0ab4a33023ae7a4f729aa7b427783df0f29  cmd/arclet/tui.go
+2952cad19f6e8ba80db91f367aa4e6b3ab6b36c7e5accb58355c085d8a54649c  cmd/arclet/tui_test.go
+173637414d9107674d1d3f37a1128d8c3690cd698dd2054f748cb23df52ca89a  internal/engine/cancel_test.go
+b95d7492d4d11f0a6e08974ace5ee4345b632220eafb01dbf5f9bf045f6397b4  internal/engine/conversation.go
+e8072f405f926996c676bafa6dc91859d4778a87af7d237a307eb032126eefc5  internal/engine/conversation_test.go
+0ae7f1f5ff78789324a806a3fd2b56f60388c20b1b1dfa4181106fc39b0b1f07  internal/engine/engine.go
+3747db4fa243e57948d2dc13516b3c032c60a96af4d4bd0764d60985b6b21258  internal/engine/engine_test.go
+5c025fba56118c59675e638c5e7dbc5e1fa239ab25796b9a1b0958d32154e831  internal/engine/hardening_test.go
+9656e22f3bbb8ffbc5817cd5c07ad88d0e11efdb91e4d6655e074a0e27614d20  internal/engine/helpers_test.go
+c2a8b3838c6cecf9ba3948406969e982770a9e1f65b8018ebdadb11ecd13432e  internal/engine/run.go
+d96771ce5b92f8f337f38b07b68e185892cd07b2a0da4b67b4f791a6127d189b  internal/engine/s2_test.go
+22eeeb32e8813d14077823cb65732554900e6d7a42838d5be3bfda71d03d060a  internal/engine/schedule.go
+f03754e3cb6132ae39bf8c3ddb007005d02ae4268bcdeae90c442d2b2bfd9a43  internal/engine/schedule_test.go
+3d7825703f4b57e50592e19a94581ca5702ec0fbf314837942061184d2b290aa  internal/engine/schema.sql
+67d0001b722ac919d5b788a9020574cc2094f967f93bc3b533d5b22a74178742  internal/importer/apply.go
+382c8b742692ab251931f7e8af217274ab2209c9dfbc4e6b0f9dbe19ac2af333  internal/importer/hermes.go
+80d9c138d89492e36b6a480c01e4f66097112e57dd751d2f47eb3ac647f81956  internal/openai/client.go
+080c3aecfb80c8eecee81974f1fce2d84d0e3f62bda6ddc5572df2277cb13f8d  internal/openai/client_test.go
+c8bd58e4e31096b1a80802ec4a69afe63722f3b3b931705174a1e099abd60ccf  internal/secrets/store.go
+ea3f9c9e67d97f753c01fa5dda16da30ee91f4d455f9d29b150358f3bcfa977d  internal/secrets/store_test.go
+70a2033edefb508277f7642404787b771dffe8e86abb33ba9a61a4bcb0ba43e3  /Users/rpw/work/arclet-gate.aUGY47/gate.sh
+df51c9bb992dc1ecc08f7c45b7687df4758b2fdf4c76759605cd6778bfb13b97  go.mod
+c8b1d7068d2717a1204b290103f58b97af19684d21bca1b0f45c8c552812ad26  go.sum
+d3df181ed51b93a181e8742cbf3c1661df8c1f3e885f7172469b90509a261781  docs/plans/preview-smoke.py
+53a97b6fddc5d9b51cfa7c9e1d24477a5fa53f83420a21f4bccf66bfca26637a  docs/plans/tui-smoke.py
+be0a9d044ebb22711afb1543902589cdd7acae8da36eddb379667df513c21234  docs/spikes/2026-11-20-import/hermes-schema.sql
+all modules verified
+go version go1.26.0 darwin/arm64
+go: downloading golang.org/x/vuln v1.10.0
+go: downloading golang.org/x/telemetry v0.0.0-20261116191925-e77a43154acb
+go: downloading golang.org/x/mod v0.43.0
+go: downloading golang.org/x/tools v0.53.0
+=== Symbol Results ===
+
+Vulnerability #1: GO-2026-6859
+    HTTP/1 server crash due to MaxBytesReader header race in net/http
+  More info: https://pkg.go.dev/vuln/GO-2026-6859
+  Standard library
+    Found in: net/http@go1.26
+    Fixed in: net/http@go1.26.11
+    Example traces found:
+      #1: internal/openai/client.go:110:18: openai.Client.Open calls http.http2transportResponseBody.Close, which eventually calls http.CanonicalHeaderKey
+      #2: cmd/arclet/main.go:65:3: arclet.run calls http.Client.CloseIdleConnections
+      #3: internal/openai/client.go:98:28: openai.Client.Open calls http.Client.Do
+      #4: internal/openai/client.go:110:18: openai.Client.Open calls http.http2transportResponseBody.Close, which eventually calls http.Header.Del
+      #5: internal/openai/client.go:107:58: openai.Client.Open calls http.Header.Get
+      #6: internal/openai/client.go:93:16: openai.Client.Open calls http.Header.Set
+      #7: internal/openai/client.go:88:40: openai.Client.Open calls http.NewRequestWithContext
+      #8: cmd/arclet/main.go:436:16: arclet.serve calls http.ServeMux.HandleFunc
+      #9: cmd/arclet/main.go:494:58: arclet.serve calls http.Server.Close
+      #10: cmd/arclet/main.go:495:20: arclet.serve calls http.Server.Serve
+      #11: internal/openai/client.go:29:60: openai.init calls http.Transport.Clone
+      #12: internal/openai/client.go:110:18: openai.Client.Open calls http.body.Close
+      #13: internal/secrets/store.go:156:25: secrets.ReadToken calls io.ReadAll, which eventually calls http.body.Read
+      #14: internal/openai/client.go:110:18: openai.Client.Open calls http.bodyEOFSignal.Close
+      #15: internal/secrets/store.go:156:25: secrets.ReadToken calls io.ReadAll, which eventually calls http.bodyEOFSignal.Read
+      #16: internal/secrets/store.go:156:25: secrets.ReadToken calls io.ReadAll, which eventually calls http.bodyLocked.Read
+      #17: cmd/arclet/tui.go:22:55: arclet.runTUI calls bubbletea.Program.Run, which eventually calls http.bufioFlushWriter.Write
+      #18: internal/openai/client.go:110:18: openai.Client.Open calls http.cancelTimerBody.Close
+      #19: internal/secrets/store.go:156:25: secrets.ReadToken calls io.ReadAll, which eventually calls http.cancelTimerBody.Read
+      #20: internal/openai/client.go:110:18: openai.Client.Open calls http.http2transportResponseBody.Close, which eventually calls http.checkConnErrorWriter.Write
+      #21: internal/openai/client.go:110:18: openai.Client.Open calls http.http2transportResponseBody.Close, which eventually calls http.chunkWriter.Write
+      #22: internal/secrets/store.go:156:25: secrets.ReadToken calls io.ReadAll, which eventually calls http.connReader.Read
+      #23: internal/openai/client.go:110:18: openai.Client.Open calls http.http2transportResponseBody.Close, which eventually calls http.expectContinueReader.Close
+      #24: internal/secrets/store.go:156:25: secrets.ReadToken calls io.ReadAll, which eventually calls http.expectContinueReader.Read
+      #25: internal/openai/client.go:110:18: openai.Client.Open calls http.gzipReader.Close
+      #26: internal/secrets/store.go:156:25: secrets.ReadToken calls io.ReadAll, which eventually calls http.gzipReader.Read
+      #27: internal/secrets/store.go:156:25: secrets.ReadToken calls io.ReadAll, which eventually calls http.loggingConn.Read
+      #28: cmd/arclet/main.go:128:15: arclet.run calls fmt.Fprintf, which calls http.loggingConn.Write
+      #29: internal/secrets/store.go:156:25: secrets.ReadToken calls io.ReadAll, which eventually calls http.maxBytesReader.Read
+      #30: internal/openai/client.go:145:16: openai.stream.Close calls sync.Once.Do, which eventually calls http.onceCloseListener.Close
+      #31: internal/secrets/store.go:156:25: secrets.ReadToken calls io.ReadAll, which eventually calls http.persistConn.Read
+      #32: internal/engine/schedule.go:243:27: engine.Engine.Schedules calls pgxpool.Pool.Query, which eventually calls http.persistConnWriter.ReadFrom
+      #33: internal/openai/client.go:110:18: openai.Client.Open calls http.http2transportResponseBody.Close, which eventually calls http.persistConnWriter.Write
+      #34: internal/openai/client.go:110:18: openai.Client.Open calls http.http2transportResponseBody.Close, which eventually calls http.readTrackingBody.Close
+      #35: internal/secrets/store.go:156:25: secrets.ReadToken calls io.ReadAll, which eventually calls http.readTrackingBody.Read
+      #36: internal/secrets/store.go:156:25: secrets.ReadToken calls io.ReadAll, which eventually calls http.readWriteCloserBody.Read
+      #37: cmd/arclet/main.go:50:15: arclet.main calls fmt.Fprintln, which calls http.response.Write
+      #38: internal/engine/engine.go:745:50: engine.Lease.run calls http.transportReadFromServerError.Error
+
+Vulnerability #2: GO-2026-6809
+    Distrust compromised intermediate certificates in crypto/x509
+  More info: https://pkg.go.dev/vuln/GO-2026-6809
+  Standard library
+    Found in: crypto/x509@go1.26
+    Fixed in: crypto/x509@go1.26.10
+    Example traces found:
+      #1: internal/secrets/store.go:156:25: secrets.ReadToken calls io.ReadAll, which eventually calls x509.Certificate.Verify
+
+Vulnerability #3: GO-2026-6617
+    HTTP/2 server crash due to HPACK encoder race in net/http
+  More info: https://pkg.go.dev/vuln/GO-2026-6617
+  Standard library
+    Found in: net/http@go1.26
+    Fixed in: net/http@go1.26.9
+    Example traces found:
+      #1: internal/engine/engine.go:59:33: engine.Connect calls pgxpool.ParseConfig, which eventually calls http.CanonicalHeaderKey
+      #2: internal/engine/engine.go:59:33: engine.Connect calls pgxpool.ParseConfig, which eventually calls http.CanonicalHeaderKey
+      #3: cmd/arclet/main.go:65:3: arclet.run calls http.Client.CloseIdleConnections
+      #4: cmd/arclet/main.go:65:3: arclet.run calls http.Client.CloseIdleConnections
+      #5: internal/openai/client.go:98:28: openai.Client.Open calls http.Client.Do
+      #6: internal/openai/client.go:98:28: openai.Client.Open calls http.Client.Do
+      #7: internal/openai/client.go:107:58: openai.Client.Open calls http.Header.Get
+      #8: internal/openai/client.go:107:58: openai.Client.Open calls http.Header.Get
+      #9: internal/openai/client.go:93:16: openai.Client.Open calls http.Header.Set
+      #10: internal/openai/client.go:93:16: openai.Client.Open calls http.Header.Set
+      #11: internal/openai/client.go:88:40: openai.Client.Open calls http.NewRequestWithContext
+      #12: internal/openai/client.go:88:40: openai.Client.Open calls http.NewRequestWithContext
+      #13: cmd/arclet/main.go:436:16: arclet.serve calls http.ServeMux.HandleFunc
+      #14: cmd/arclet/main.go:436:16: arclet.serve calls http.ServeMux.HandleFunc
+      #15: cmd/arclet/main.go:494:58: arclet.serve calls http.Server.Close
+      #16: cmd/arclet/main.go:494:58: arclet.serve calls http.Server.Close
+      #17: cmd/arclet/main.go:495:20: arclet.serve calls http.Server.Serve
+      #18: cmd/arclet/main.go:495:20: arclet.serve calls http.Server.Serve
+      #19: internal/openai/client.go:29:60: openai.init calls http.Transport.Clone
+      #20: internal/openai/client.go:29:60: openai.init calls http.Transport.Clone
+      #21: internal/openai/client.go:110:18: openai.Client.Open calls http.body.Close
+      #22: internal/openai/client.go:110:18: openai.Client.Open calls http.body.Close
+      #23: internal/secrets/store.go:156:25: secrets.ReadToken calls io.ReadAll, which eventually calls http.body.Read
+      #24: internal/secrets/store.go:156:25: secrets.ReadToken calls io.ReadAll, which eventually calls http.body.Read
+      #25: internal/openai/client.go:110:18: openai.Client.Open calls http.bodyEOFSignal.Close
+      #26: internal/openai/client.go:110:18: openai.Client.Open calls http.bodyEOFSignal.Close
+      #27: internal/secrets/store.go:156:25: secrets.ReadToken calls io.ReadAll, which eventually calls http.bodyEOFSignal.Read
+      #28: internal/secrets/store.go:156:25: secrets.ReadToken calls io.ReadAll, which eventually calls http.bodyEOFSignal.Read
+      #29: internal/secrets/store.go:156:25: secrets.ReadToken calls io.ReadAll, which eventually calls http.bodyLocked.Read
+      #30: internal/secrets/store.go:156:25: secrets.ReadToken calls io.ReadAll, which eventually calls http.bodyLocked.Read
+      #31: cmd/arclet/tui.go:22:55: arclet.runTUI calls bubbletea.Program.Run, which eventually calls http.bufioFlushWriter.Write
+      #32: cmd/arclet/tui.go:22:55: arclet.runTUI calls bubbletea.Program.Run, which eventually calls http.bufioFlushWriter.Write
+      #33: internal/openai/client.go:110:18: openai.Client.Open calls http.cancelTimerBody.Close
+      #34: internal/openai/client.go:110:18: openai.Client.Open calls http.cancelTimerBody.Close
+      #35: internal/secrets/store.go:156:25: secrets.ReadToken calls io.ReadAll, which eventually calls http.cancelTimerBody.Read
+      #36: internal/secrets/store.go:156:25: secrets.ReadToken calls io.ReadAll, which eventually calls http.cancelTimerBody.Read
+      #37: cmd/arclet/main.go:128:15: arclet.run calls fmt.Fprintf, which eventually calls http.checkConnErrorWriter.Write
+      #38: cmd/arclet/main.go:128:15: arclet.run calls fmt.Fprintf, which eventually calls http.checkConnErrorWriter.Write
+      #39: cmd/arclet/main.go:128:15: arclet.run calls fmt.Fprintf, which eventually calls http.chunkWriter.Write
+      #40: cmd/arclet/main.go:128:15: arclet.run calls fmt.Fprintf, which eventually calls http.chunkWriter.Write
+      #41: internal/secrets/store.go:156:25: secrets.ReadToken calls io.ReadAll, which eventually calls http.connReader.Read
+      #42: internal/secrets/store.go:156:25: secrets.ReadToken calls io.ReadAll, which eventually calls http.connReader.Read
+      #43: internal/secrets/store.go:156:25: secrets.ReadToken calls io.ReadAll, which eventually calls http.expectContinueReader.Read
+      #44: internal/secrets/store.go:156:25: secrets.ReadToken calls io.ReadAll, which eventually calls http.expectContinueReader.Read
+      #45: internal/openai/client.go:110:18: openai.Client.Open calls http.gzipReader.Close
+      #46: internal/openai/client.go:110:18: openai.Client.Open calls http.gzipReader.Close
+      #47: internal/secrets/store.go:156:25: secrets.ReadToken calls io.ReadAll, which eventually calls http.gzipReader.Read
+      #48: internal/secrets/store.go:156:25: secrets.ReadToken calls io.ReadAll, which eventually calls http.gzipReader.Read
+      #49: internal/engine/engine.go:745:50: engine.Lease.run calls http.http2ConnectionError.Error
+      #50: internal/engine/engine.go:745:50: engine.Lease.run calls http.http2ConnectionError.Error
+      #51: cmd/arclet/main.go:50:15: arclet.main calls fmt.Fprintln, which eventually calls http.http2ErrCode.String
+      #52: cmd/arclet/main.go:50:15: arclet.main calls fmt.Fprintln, which eventually calls http.http2ErrCode.String
+      #53: cmd/arclet/main.go:50:15: arclet.main calls fmt.Fprintln, which eventually calls http.http2FrameHeader.String
+      #54: cmd/arclet/main.go:50:15: arclet.main calls fmt.Fprintln, which eventually calls http.http2FrameHeader.String
+      #55: cmd/arclet/main.go:50:15: arclet.main calls fmt.Fprintln, which eventually calls http.http2FrameType.String
+      #56: cmd/arclet/main.go:50:15: arclet.main calls fmt.Fprintln, which eventually calls http.http2FrameType.String
+      #57: cmd/arclet/main.go:50:15: arclet.main calls fmt.Fprintln, which eventually calls http.http2FrameWriteRequest.String
+      #58: cmd/arclet/main.go:50:15: arclet.main calls fmt.Fprintln, which eventually calls http.http2FrameWriteRequest.String
+      #59: internal/engine/engine.go:745:50: engine.Lease.run calls http.http2GoAwayError.Error
+      #60: internal/engine/engine.go:745:50: engine.Lease.run calls http.http2GoAwayError.Error
+      #61: cmd/arclet/main.go:50:15: arclet.main calls fmt.Fprintln, which eventually calls http.http2Setting.String
+      #62: cmd/arclet/main.go:50:15: arclet.main calls fmt.Fprintln, which eventually calls http.http2Setting.String
+      #63: cmd/arclet/main.go:50:15: arclet.main calls fmt.Fprintln, which eventually calls http.http2SettingID.String
+      #64: cmd/arclet/main.go:50:15: arclet.main calls fmt.Fprintln, which eventually calls http.http2SettingID.String
+      #65: internal/engine/engine.go:745:50: engine.Lease.run calls http.http2StreamError.Error
+      #66: internal/engine/engine.go:745:50: engine.Lease.run calls http.http2StreamError.Error
+      #67: cmd/arclet/main.go:128:15: arclet.run calls fmt.Fprintf, which eventually calls http.http2bufferedWriterTimeoutWriter.Write
+      #68: cmd/arclet/main.go:128:15: arclet.run calls fmt.Fprintf, which eventually calls http.http2bufferedWriterTimeoutWriter.Write
+      #69: cmd/arclet/main.go:128:15: arclet.run calls fmt.Fprintf, which eventually calls http.http2chunkWriter.Write
+      #70: cmd/arclet/main.go:128:15: arclet.run calls fmt.Fprintf, which eventually calls http.http2chunkWriter.Write
+      #71: internal/engine/engine.go:745:50: engine.Lease.run calls http.http2connError.Error
+      #72: internal/engine/engine.go:745:50: engine.Lease.run calls http.http2connError.Error
+      #73: internal/engine/engine.go:745:50: engine.Lease.run calls http.http2duplicatePseudoHeaderError.Error
+      #74: internal/engine/engine.go:745:50: engine.Lease.run calls http.http2duplicatePseudoHeaderError.Error
+      #75: internal/openai/client.go:110:18: openai.Client.Open calls http.http2gzipReader.Close
+      #76: internal/openai/client.go:110:18: openai.Client.Open calls http.http2gzipReader.Close
+      #77: internal/secrets/store.go:156:25: secrets.ReadToken calls io.ReadAll, which eventually calls http.http2gzipReader.Read
+      #78: internal/secrets/store.go:156:25: secrets.ReadToken calls io.ReadAll, which eventually calls http.http2gzipReader.Read
+      #79: internal/engine/engine.go:745:50: engine.Lease.run calls http.http2headerFieldNameError.Error
+      #80: internal/engine/engine.go:745:50: engine.Lease.run calls http.http2headerFieldNameError.Error
+      #81: internal/engine/engine.go:745:50: engine.Lease.run calls http.http2headerFieldValueError.Error
+      #82: internal/engine/engine.go:745:50: engine.Lease.run calls http.http2headerFieldValueError.Error
+      #83: internal/engine/engine.go:745:50: engine.Lease.run calls http.http2pseudoHeaderError.Error
+      #84: internal/engine/engine.go:745:50: engine.Lease.run calls http.http2pseudoHeaderError.Error
+      #85: internal/secrets/store.go:156:25: secrets.ReadToken calls io.ReadAll, which eventually calls http.http2requestBody.Read
+      #86: internal/secrets/store.go:156:25: secrets.ReadToken calls io.ReadAll, which eventually calls http.http2requestBody.Read
+      #87: cmd/arclet/main.go:50:15: arclet.main calls fmt.Fprintln, which calls http.http2responseWriter.Write
+      #88: cmd/arclet/main.go:50:15: arclet.main calls fmt.Fprintln, which calls http.http2responseWriter.Write
+      #89: cmd/arclet/tui.go:22:55: arclet.runTUI calls bubbletea.Program.Run, which eventually calls http.http2responseWriter.WriteString
+      #90: cmd/arclet/tui.go:22:55: arclet.runTUI calls bubbletea.Program.Run, which eventually calls http.http2responseWriter.WriteString
+      #91: cmd/arclet/main.go:128:15: arclet.run calls fmt.Fprintf, which eventually calls http.http2stickyErrWriter.Write
+      #92: cmd/arclet/main.go:128:15: arclet.run calls fmt.Fprintf, which eventually calls http.http2stickyErrWriter.Write
+      #93: internal/openai/client.go:110:18: openai.Client.Open calls http.http2transportResponseBody.Close
+      #94: internal/openai/client.go:110:18: openai.Client.Open calls http.http2transportResponseBody.Close
+      #95: internal/secrets/store.go:156:25: secrets.ReadToken calls io.ReadAll, which eventually calls http.http2transportResponseBody.Read
+      #96: internal/secrets/store.go:156:25: secrets.ReadToken calls io.ReadAll, which eventually calls http.http2transportResponseBody.Read
+      #97: cmd/arclet/main.go:50:15: arclet.main calls fmt.Fprintln, which eventually calls http.http2writeData.String
+      #98: cmd/arclet/main.go:50:15: arclet.main calls fmt.Fprintln, which eventually calls http.http2writeData.String
+      #99: internal/secrets/store.go:156:25: secrets.ReadToken calls io.ReadAll, which eventually calls http.loggingConn.Read
+      #100: internal/secrets/store.go:156:25: secrets.ReadToken calls io.ReadAll, which eventually calls http.loggingConn.Read
+      #101: cmd/arclet/main.go:128:15: arclet.run calls fmt.Fprintf, which calls http.loggingConn.Write
+      #102: cmd/arclet/main.go:128:15: arclet.run calls fmt.Fprintf, which calls http.loggingConn.Write
+      #103: internal/secrets/store.go:156:25: secrets.ReadToken calls io.ReadAll, which eventually calls http.maxBytesReader.Read
+      #104: internal/secrets/store.go:156:25: secrets.ReadToken calls io.ReadAll, which eventually calls http.maxBytesReader.Read
+      #105: internal/openai/client.go:145:16: openai.stream.Close calls sync.Once.Do, which eventually calls http.onceCloseListener.Close
+      #106: internal/openai/client.go:145:16: openai.stream.Close calls sync.Once.Do, which eventually calls http.onceCloseListener.Close
+      #107: internal/secrets/store.go:156:25: secrets.ReadToken calls io.ReadAll, which eventually calls http.persistConn.Read
+      #108: internal/secrets/store.go:156:25: secrets.ReadToken calls io.ReadAll, which eventually calls http.persistConn.Read
+      #109: internal/engine/schedule.go:243:27: engine.Engine.Schedules calls pgxpool.Pool.Query, which eventually calls http.persistConnWriter.ReadFrom
+      #110: internal/engine/schedule.go:243:27: engine.Engine.Schedules calls pgxpool.Pool.Query, which eventually calls http.persistConnWriter.ReadFrom
+      #111: cmd/arclet/main.go:128:15: arclet.run calls fmt.Fprintf, which eventually calls http.persistConnWriter.Write
+      #112: cmd/arclet/main.go:128:15: arclet.run calls fmt.Fprintf, which eventually calls http.persistConnWriter.Write
+      #113: internal/secrets/store.go:156:25: secrets.ReadToken calls io.ReadAll, which eventually calls http.readTrackingBody.Read
+      #114: internal/secrets/store.go:156:25: secrets.ReadToken calls io.ReadAll, which eventually calls http.readTrackingBody.Read
+      #115: internal/secrets/store.go:156:25: secrets.ReadToken calls io.ReadAll, which eventually calls http.readWriteCloserBody.Read
+      #116: internal/secrets/store.go:156:25: secrets.ReadToken calls io.ReadAll, which eventually calls http.readWriteCloserBody.Read
+      #117: cmd/arclet/main.go:50:15: arclet.main calls fmt.Fprintln, which calls http.response.Write
+      #118: cmd/arclet/main.go:50:15: arclet.main calls fmt.Fprintln, which calls http.response.Write
+      #119: internal/engine/engine.go:745:50: engine.Lease.run calls http.transportReadFromServerError.Error
+      #120: internal/engine/engine.go:745:50: engine.Lease.run calls http.transportReadFromServerError.Error
+
+Vulnerability #4: GO-2026-6613
+    HTTP/1 server connection desynchronization after 2xx CONNECT response in
+    net/http
+  More info: https://pkg.go.dev/vuln/GO-2026-6613
+  Standard library
+    Found in: net/http@go1.26
+    Fixed in: net/http@go1.26.9
+    Example traces found:
+      #1: internal/openai/client.go:110:18: openai.Client.Open calls http.http2transportResponseBody.Close, which eventually calls http.CanonicalHeaderKey
+      #2: cmd/arclet/main.go:65:3: arclet.run calls http.Client.CloseIdleConnections
+      #3: internal/openai/client.go:98:28: openai.Client.Open calls http.Client.Do
+      #4: internal/openai/client.go:110:18: openai.Client.Open calls http.http2transportResponseBody.Close, which eventually calls http.Header.Del
+      #5: internal/openai/client.go:107:58: openai.Client.Open calls http.Header.Get
+      #6: internal/openai/client.go:93:16: openai.Client.Open calls http.Header.Set
+      #7: internal/openai/client.go:88:40: openai.Client.Open calls http.NewRequestWithContext
+      #8: cmd/arclet/main.go:436:16: arclet.serve calls http.ServeMux.HandleFunc
+      #9: cmd/arclet/main.go:494:58: arclet.serve calls http.Server.Close
+      #10: cmd/arclet/main.go:495:20: arclet.serve calls http.Server.Serve
+      #11: internal/openai/client.go:29:60: openai.init calls http.Transport.Clone
+      #12: internal/openai/client.go:110:18: openai.Client.Open calls http.body.Close
+      #13: internal/secrets/store.go:156:25: secrets.ReadToken calls io.ReadAll, which eventually calls http.body.Read
+      #14: internal/openai/client.go:110:18: openai.Client.Open calls http.bodyEOFSignal.Close
+      #15: internal/secrets/store.go:156:25: secrets.ReadToken calls io.ReadAll, which eventually calls http.bodyEOFSignal.Read
+      #16: internal/secrets/store.go:156:25: secrets.ReadToken calls io.ReadAll, which eventually calls http.bodyLocked.Read
+      #17: cmd/arclet/tui.go:22:55: arclet.runTUI calls bubbletea.Program.Run, which eventually calls http.bufioFlushWriter.Write
+      #18: internal/openai/client.go:110:18: openai.Client.Open calls http.cancelTimerBody.Close
+      #19: internal/secrets/store.go:156:25: secrets.ReadToken calls io.ReadAll, which eventually calls http.cancelTimerBody.Read
+      #20: internal/openai/client.go:110:18: openai.Client.Open calls http.http2transportResponseBody.Close, which eventually calls http.checkConnErrorWriter.Write
+      #21: internal/openai/client.go:110:18: openai.Client.Open calls http.http2transportResponseBody.Close, which eventually calls http.chunkWriter.Write
+      #22: internal/secrets/store.go:156:25: secrets.ReadToken calls io.ReadAll, which eventually calls http.connReader.Read
+      #23: internal/openai/client.go:110:18: openai.Client.Open calls http.http2transportResponseBody.Close, which eventually calls http.expectContinueReader.Close
+      #24: internal/secrets/store.go:156:25: secrets.ReadToken calls io.ReadAll, which eventually calls http.expectContinueReader.Read
+      #25: internal/openai/client.go:110:18: openai.Client.Open calls http.gzipReader.Close
+      #26: internal/secrets/store.go:156:25: secrets.ReadToken calls io.ReadAll, which eventually calls http.gzipReader.Read
+      #27: internal/secrets/store.go:156:25: secrets.ReadToken calls io.ReadAll, which eventually calls http.loggingConn.Read
+      #28: cmd/arclet/main.go:128:15: arclet.run calls fmt.Fprintf, which calls http.loggingConn.Write
+      #29: internal/secrets/store.go:156:25: secrets.ReadToken calls io.ReadAll, which eventually calls http.maxBytesReader.Read
+      #30: internal/openai/client.go:145:16: openai.stream.Close calls sync.Once.Do, which eventually calls http.onceCloseListener.Close
+      #31: internal/secrets/store.go:156:25: secrets.ReadToken calls io.ReadAll, which eventually calls http.persistConn.Read
+      #32: internal/engine/schedule.go:243:27: engine.Engine.Schedules calls pgxpool.Pool.Query, which eventually calls http.persistConnWriter.ReadFrom
+      #33: internal/openai/client.go:110:18: openai.Client.Open calls http.http2transportResponseBody.Close, which eventually calls http.persistConnWriter.Write
+      #34: internal/openai/client.go:110:18: openai.Client.Open calls http.http2transportResponseBody.Close, which eventually calls http.readTrackingBody.Close
+      #35: internal/secrets/store.go:156:25: secrets.ReadToken calls io.ReadAll, which eventually calls http.readTrackingBody.Read
+      #36: internal/secrets/store.go:156:25: secrets.ReadToken calls io.ReadAll, which eventually calls http.readWriteCloserBody.Read
+      #37: cmd/arclet/main.go:50:15: arclet.main calls fmt.Fprintln, which calls http.response.Write
+      #38: internal/engine/engine.go:745:50: engine.Lease.run calls http.transportReadFromServerError.Error
+
+Vulnerability #5: GO-2026-6612
+    Double flow control refund on HTTP/2 server streams in net/http
+  More info: https://pkg.go.dev/vuln/GO-2026-6612
+  Standard library
+    Found in: net/http@go1.26
+    Fixed in: net/http@go1.26.9
+    Example traces found:
+      #1: internal/engine/engine.go:59:33: engine.Connect calls pgxpool.ParseConfig, which eventually calls http.CanonicalHeaderKey
+      #2: internal/engine/engine.go:59:33: engine.Connect calls pgxpool.ParseConfig, which eventually calls http.CanonicalHeaderKey
+      #3: cmd/arclet/main.go:65:3: arclet.run calls http.Client.CloseIdleConnections
+      #4: cmd/arclet/main.go:65:3: arclet.run calls http.Client.CloseIdleConnections
+      #5: internal/openai/client.go:98:28: openai.Client.Open calls http.Client.Do
+      #6: internal/openai/client.go:98:28: openai.Client.Open calls http.Client.Do
+      #7: internal/openai/client.go:107:58: openai.Client.Open calls http.Header.Get
+      #8: internal/openai/client.go:107:58: openai.Client.Open calls http.Header.Get
+      #9: internal/openai/client.go:93:16: openai.Client.Open calls http.Header.Set
+      #10: internal/openai/client.go:93:16: openai.Client.Open calls http.Header.Set
+      #11: internal/openai/client.go:88:40: openai.Client.Open calls http.NewRequestWithContext
+      #12: internal/openai/client.go:88:40: openai.Client.Open calls http.NewRequestWithContext
+      #13: cmd/arclet/main.go:436:16: arclet.serve calls http.ServeMux.HandleFunc
+      #14: cmd/arclet/main.go:436:16: arclet.serve calls http.ServeMux.HandleFunc
+      #15: cmd/arclet/main.go:494:58: arclet.serve calls http.Server.Close
+      #16: cmd/arclet/main.go:494:58: arclet.serve calls http.Server.Close
+      #17: cmd/arclet/main.go:495:20: arclet.serve calls http.Server.Serve
+      #18: cmd/arclet/main.go:495:20: arclet.serve calls http.Server.Serve
+      #19: internal/openai/client.go:29:60: openai.init calls http.Transport.Clone
+      #20: internal/openai/client.go:29:60: openai.init calls http.Transport.Clone
+      #21: internal/openai/client.go:110:18: openai.Client.Open calls http.body.Close
+      #22: internal/openai/client.go:110:18: openai.Client.Open calls http.body.Close
+      #23: internal/secrets/store.go:156:25: secrets.ReadToken calls io.ReadAll, which eventually calls http.body.Read
+      #24: internal/secrets/store.go:156:25: secrets.ReadToken calls io.ReadAll, which eventually calls http.body.Read
+      #25: internal/openai/client.go:110:18: openai.Client.Open calls http.bodyEOFSignal.Close
+      #26: internal/openai/client.go:110:18: openai.Client.Open calls http.bodyEOFSignal.Close
+      #27: internal/secrets/store.go:156:25: secrets.ReadToken calls io.ReadAll, which eventually calls http.bodyEOFSignal.Read
+      #28: internal/secrets/store.go:156:25: secrets.ReadToken calls io.ReadAll, which eventually calls http.bodyEOFSignal.Read
+      #29: internal/secrets/store.go:156:25: secrets.ReadToken calls io.ReadAll, which eventually calls http.bodyLocked.Read
+      #30: internal/secrets/store.go:156:25: secrets.ReadToken calls io.ReadAll, which eventually calls http.bodyLocked.Read
+      #31: cmd/arclet/tui.go:22:55: arclet.runTUI calls bubbletea.Program.Run, which eventually calls http.bufioFlushWriter.Write
+      #32: cmd/arclet/tui.go:22:55: arclet.runTUI calls bubbletea.Program.Run, which eventually calls http.bufioFlushWriter.Write
+      #33: internal/openai/client.go:110:18: openai.Client.Open calls http.cancelTimerBody.Close
+      #34: internal/openai/client.go:110:18: openai.Client.Open calls http.cancelTimerBody.Close
+      #35: internal/secrets/store.go:156:25: secrets.ReadToken calls io.ReadAll, which eventually calls http.cancelTimerBody.Read
+      #36: internal/secrets/store.go:156:25: secrets.ReadToken calls io.ReadAll, which eventually calls http.cancelTimerBody.Read
+      #37: cmd/arclet/main.go:128:15: arclet.run calls fmt.Fprintf, which eventually calls http.checkConnErrorWriter.Write
+      #38: cmd/arclet/main.go:128:15: arclet.run calls fmt.Fprintf, which eventually calls http.checkConnErrorWriter.Write
+      #39: cmd/arclet/main.go:128:15: arclet.run calls fmt.Fprintf, which eventually calls http.chunkWriter.Write
+      #40: cmd/arclet/main.go:128:15: arclet.run calls fmt.Fprintf, which eventually calls http.chunkWriter.Write
+      #41: internal/secrets/store.go:156:25: secrets.ReadToken calls io.ReadAll, which eventually calls http.connReader.Read
+      #42: internal/secrets/store.go:156:25: secrets.ReadToken calls io.ReadAll, which eventually calls http.connReader.Read
+      #43: internal/secrets/store.go:156:25: secrets.ReadToken calls io.ReadAll, which eventually calls http.expectContinueReader.Read
+      #44: internal/secrets/store.go:156:25: secrets.ReadToken calls io.ReadAll, which eventually calls http.expectContinueReader.Read
+      #45: internal/openai/client.go:110:18: openai.Client.Open calls http.gzipReader.Close
+      #46: internal/openai/client.go:110:18: openai.Client.Open calls http.gzipReader.Close
+      #47: internal/secrets/store.go:156:25: secrets.ReadToken calls io.ReadAll, which eventually calls http.gzipReader.Read
+      #48: internal/secrets/store.go:156:25: secrets.ReadToken calls io.ReadAll, which eventually calls http.gzipReader.Read
+      #49: internal/engine/engine.go:745:50: engine.Lease.run calls http.http2ConnectionError.Error
+      #50: internal/engine/engine.go:745:50: engine.Lease.run calls http.http2ConnectionError.Error
+      #51: cmd/arclet/main.go:50:15: arclet.main calls fmt.Fprintln, which eventually calls http.http2ErrCode.String
+      #52: cmd/arclet/main.go:50:15: arclet.main calls fmt.Fprintln, which eventually calls http.http2ErrCode.String
+      #53: cmd/arclet/main.go:50:15: arclet.main calls fmt.Fprintln, which eventually calls http.http2FrameHeader.String
+      #54: cmd/arclet/main.go:50:15: arclet.main calls fmt.Fprintln, which eventually calls http.http2FrameHeader.String
+      #55: cmd/arclet/main.go:50:15: arclet.main calls fmt.Fprintln, which eventually calls http.http2FrameType.String
+      #56: cmd/arclet/main.go:50:15: arclet.main calls fmt.Fprintln, which eventually calls http.http2FrameType.String
+      #57: cmd/arclet/main.go:50:15: arclet.main calls fmt.Fprintln, which eventually calls http.http2FrameWriteRequest.String
+      #58: cmd/arclet/main.go:50:15: arclet.main calls fmt.Fprintln, which eventually calls http.http2FrameWriteRequest.String
+      #59: internal/engine/engine.go:745:50: engine.Lease.run calls http.http2GoAwayError.Error
+      #60: internal/engine/engine.go:745:50: engine.Lease.run calls http.http2GoAwayError.Error
+      #61: cmd/arclet/main.go:50:15: arclet.main calls fmt.Fprintln, which eventually calls http.http2Setting.String
+      #62: cmd/arclet/main.go:50:15: arclet.main calls fmt.Fprintln, which eventually calls http.http2Setting.String
+      #63: cmd/arclet/main.go:50:15: arclet.main calls fmt.Fprintln, which eventually calls http.http2SettingID.String
+      #64: cmd/arclet/main.go:50:15: arclet.main calls fmt.Fprintln, which eventually calls http.http2SettingID.String
+      #65: internal/engine/engine.go:745:50: engine.Lease.run calls http.http2StreamError.Error
+      #66: internal/engine/engine.go:745:50: engine.Lease.run calls http.http2StreamError.Error
+      #67: cmd/arclet/main.go:128:15: arclet.run calls fmt.Fprintf, which eventually calls http.http2bufferedWriterTimeoutWriter.Write
+      #68: cmd/arclet/main.go:128:15: arclet.run calls fmt.Fprintf, which eventually calls http.http2bufferedWriterTimeoutWriter.Write
+      #69: cmd/arclet/main.go:128:15: arclet.run calls fmt.Fprintf, which eventually calls http.http2chunkWriter.Write
+      #70: cmd/arclet/main.go:128:15: arclet.run calls fmt.Fprintf, which eventually calls http.http2chunkWriter.Write
+      #71: internal/engine/engine.go:745:50: engine.Lease.run calls http.http2connError.Error
+      #72: internal/engine/engine.go:745:50: engine.Lease.run calls http.http2connError.Error
+      #73: internal/engine/engine.go:745:50: engine.Lease.run calls http.http2duplicatePseudoHeaderError.Error
+      #74: internal/engine/engine.go:745:50: engine.Lease.run calls http.http2duplicatePseudoHeaderError.Error
+      #75: internal/openai/client.go:110:18: openai.Client.Open calls http.http2gzipReader.Close
+      #76: internal/openai/client.go:110:18: openai.Client.Open calls http.http2gzipReader.Close
+      #77: internal/secrets/store.go:156:25: secrets.ReadToken calls io.ReadAll, which eventually calls http.http2gzipReader.Read
+      #78: internal/secrets/store.go:156:25: secrets.ReadToken calls io.ReadAll, which eventually calls http.http2gzipReader.Read
+      #79: internal/engine/engine.go:745:50: engine.Lease.run calls http.http2headerFieldNameError.Error
+      #80: internal/engine/engine.go:745:50: engine.Lease.run calls http.http2headerFieldNameError.Error
+      #81: internal/engine/engine.go:745:50: engine.Lease.run calls http.http2headerFieldValueError.Error
+      #82: internal/engine/engine.go:745:50: engine.Lease.run calls http.http2headerFieldValueError.Error
+      #83: internal/engine/engine.go:745:50: engine.Lease.run calls http.http2pseudoHeaderError.Error
+      #84: internal/engine/engine.go:745:50: engine.Lease.run calls http.http2pseudoHeaderError.Error
+      #85: internal/secrets/store.go:156:25: secrets.ReadToken calls io.ReadAll, which eventually calls http.http2requestBody.Read
+      #86: internal/secrets/store.go:156:25: secrets.ReadToken calls io.ReadAll, which eventually calls http.http2requestBody.Read
+      #87: cmd/arclet/main.go:50:15: arclet.main calls fmt.Fprintln, which calls http.http2responseWriter.Write
+      #88: cmd/arclet/main.go:50:15: arclet.main calls fmt.Fprintln, which calls http.http2responseWriter.Write
+      #89: cmd/arclet/tui.go:22:55: arclet.runTUI calls bubbletea.Program.Run, which eventually calls http.http2responseWriter.WriteString
+      #90: cmd/arclet/tui.go:22:55: arclet.runTUI calls bubbletea.Program.Run, which eventually calls http.http2responseWriter.WriteString
+      #91: cmd/arclet/main.go:128:15: arclet.run calls fmt.Fprintf, which eventually calls http.http2stickyErrWriter.Write
+      #92: cmd/arclet/main.go:128:15: arclet.run calls fmt.Fprintf, which eventually calls http.http2stickyErrWriter.Write
+      #93: internal/openai/client.go:110:18: openai.Client.Open calls http.http2transportResponseBody.Close
+      #94: internal/openai/client.go:110:18: openai.Client.Open calls http.http2transportResponseBody.Close
+      #95: internal/secrets/store.go:156:25: secrets.ReadToken calls io.ReadAll, which eventually calls http.http2transportResponseBody.Read
+      #96: internal/secrets/store.go:156:25: secrets.ReadToken calls io.ReadAll, which eventually calls http.http2transportResponseBody.Read
+      #97: cmd/arclet/main.go:50:15: arclet.main calls fmt.Fprintln, which eventually calls http.http2writeData.String
+      #98: cmd/arclet/main.go:50:15: arclet.main calls fmt.Fprintln, which eventually calls http.http2writeData.String
+      #99: internal/secrets/store.go:156:25: secrets.ReadToken calls io.ReadAll, which eventually calls http.loggingConn.Read
+      #100: internal/secrets/store.go:156:25: secrets.ReadToken calls io.ReadAll, which eventually calls http.loggingConn.Read
+      #101: cmd/arclet/main.go:128:15: arclet.run calls fmt.Fprintf, which calls http.loggingConn.Write
+      #102: cmd/arclet/main.go:128:15: arclet.run calls fmt.Fprintf, which calls http.loggingConn.Write
+      #103: internal/secrets/store.go:156:25: secrets.ReadToken calls io.ReadAll, which eventually calls http.maxBytesReader.Read
+      #104: internal/secrets/store.go:156:25: secrets.ReadToken calls io.ReadAll, which eventually calls http.maxBytesReader.Read
+      #105: internal/openai/client.go:145:16: openai.stream.Close calls sync.Once.Do, which eventually calls http.onceCloseListener.Close
+      #106: internal/openai/client.go:145:16: openai.stream.Close calls sync.Once.Do, which eventually calls http.onceCloseListener.Close
+      #107: internal/secrets/store.go:156:25: secrets.ReadToken calls io.ReadAll, which eventually calls http.persistConn.Read
+      #108: internal/secrets/store.go:156:25: secrets.ReadToken calls io.ReadAll, which eventually calls http.persistConn.Read
+      #109: internal/engine/schedule.go:243:27: engine.Engine.Schedules calls pgxpool.Pool.Query, which eventually calls http.persistConnWriter.ReadFrom
+      #110: internal/engine/schedule.go:243:27: engine.Engine.Schedules calls pgxpool.Pool.Query, which eventually calls http.persistConnWriter.ReadFrom
+      #111: cmd/arclet/main.go:128:15: arclet.run calls fmt.Fprintf, which eventually calls http.persistConnWriter.Write
+      #112: cmd/arclet/main.go:128:15: arclet.run calls fmt.Fprintf, which eventually calls http.persistConnWriter.Write
+      #113: internal/secrets/store.go:156:25: secrets.ReadToken calls io.ReadAll, which eventually calls http.readTrackingBody.Read
+      #114: internal/secrets/store.go:156:25: secrets.ReadToken calls io.ReadAll, which eventually calls http.readTrackingBody.Read
+      #115: internal/secrets/store.go:156:25: secrets.ReadToken calls io.ReadAll, which eventually calls http.readWriteCloserBody.Read
+      #116: internal/secrets/store.go:156:25: secrets.ReadToken calls io.ReadAll, which eventually calls http.readWriteCloserBody.Read
+      #117: cmd/arclet/main.go:50:15: arclet.main calls fmt.Fprintln, which calls http.response.Write
+      #118: cmd/arclet/main.go:50:15: arclet.main calls fmt.Fprintln, which calls http.response.Write
+      #119: internal/engine/engine.go:745:50: engine.Lease.run calls http.transportReadFromServerError.Error
+      #120: internal/engine/engine.go:745:50: engine.Lease.run calls http.transportReadFromServerError.Error
+
+Vulnerability #6: GO-2026-6611
+    Excessive CPU consumption from repeated initial window changes in net/http
+  More info: https://pkg.go.dev/vuln/GO-2026-6611
+  Standard library
+    Found in: net/http@go1.26
+    Fixed in: net/http@go1.26.9
+    Example traces found:
+      #1: internal/engine/engine.go:59:33: engine.Connect calls pgxpool.ParseConfig, which eventually calls http.CanonicalHeaderKey
+      #2: internal/engine/engine.go:59:33: engine.Connect calls pgxpool.ParseConfig, which eventually calls http.CanonicalHeaderKey
+      #3: cmd/arclet/main.go:65:3: arclet.run calls http.Client.CloseIdleConnections
+      #4: cmd/arclet/main.go:65:3: arclet.run calls http.Client.CloseIdleConnections
+      #5: internal/openai/client.go:98:28: openai.Client.Open calls http.Client.Do
+      #6: internal/openai/client.go:98:28: openai.Client.Open calls http.Client.Do
+      #7: internal/openai/client.go:107:58: openai.Client.Open calls http.Header.Get
+      #8: internal/openai/client.go:107:58: openai.Client.Open calls http.Header.Get
+      #9: internal/openai/client.go:93:16: openai.Client.Open calls http.Header.Set
+      #10: internal/openai/client.go:93:16: openai.Client.Open calls http.Header.Set
+      #11: internal/openai/client.go:88:40: openai.Client.Open calls http.NewRequestWithContext
+      #12: internal/openai/client.go:88:40: openai.Client.Open calls http.NewRequestWithContext
+      #13: cmd/arclet/main.go:436:16: arclet.serve calls http.ServeMux.HandleFunc
+      #14: cmd/arclet/main.go:436:16: arclet.serve calls http.ServeMux.HandleFunc
+      #15: cmd/arclet/main.go:494:58: arclet.serve calls http.Server.Close
+      #16: cmd/arclet/main.go:494:58: arclet.serve calls http.Server.Close
+      #17: cmd/arclet/main.go:495:20: arclet.serve calls http.Server.Serve
+      #18: cmd/arclet/main.go:495:20: arclet.serve calls http.Server.Serve
+      #19: internal/openai/client.go:29:60: openai.init calls http.Transport.Clone
+      #20: internal/openai/client.go:29:60: openai.init calls http.Transport.Clone
+      #21: internal/openai/client.go:110:18: openai.Client.Open calls http.body.Close
+      #22: internal/openai/client.go:110:18: openai.Client.Open calls http.body.Close
+      #23: internal/secrets/store.go:156:25: secrets.ReadToken calls io.ReadAll, which eventually calls http.body.Read
+      #24: internal/secrets/store.go:156:25: secrets.ReadToken calls io.ReadAll, which eventually calls http.body.Read
+      #25: internal/openai/client.go:110:18: openai.Client.Open calls http.bodyEOFSignal.Close
+      #26: internal/openai/client.go:110:18: openai.Client.Open calls http.bodyEOFSignal.Close
+      #27: internal/secrets/store.go:156:25: secrets.ReadToken calls io.ReadAll, which eventually calls http.bodyEOFSignal.Read
+      #28: internal/secrets/store.go:156:25: secrets.ReadToken calls io.ReadAll, which eventually calls http.bodyEOFSignal.Read
+      #29: internal/secrets/store.go:156:25: secrets.ReadToken calls io.ReadAll, which eventually calls http.bodyLocked.Read
+      #30: internal/secrets/store.go:156:25: secrets.ReadToken calls io.ReadAll, which eventually calls http.bodyLocked.Read
+      #31: cmd/arclet/tui.go:22:55: arclet.runTUI calls bubbletea.Program.Run, which eventually calls http.bufioFlushWriter.Write
+      #32: cmd/arclet/tui.go:22:55: arclet.runTUI calls bubbletea.Program.Run, which eventually calls http.bufioFlushWriter.Write
+      #33: internal/openai/client.go:110:18: openai.Client.Open calls http.cancelTimerBody.Close
+      #34: internal/openai/client.go:110:18: openai.Client.Open calls http.cancelTimerBody.Close
+      #35: internal/secrets/store.go:156:25: secrets.ReadToken calls io.ReadAll, which eventually calls http.cancelTimerBody.Read
+      #36: internal/secrets/store.go:156:25: secrets.ReadToken calls io.ReadAll, which eventually calls http.cancelTimerBody.Read
+      #37: cmd/arclet/main.go:128:15: arclet.run calls fmt.Fprintf, which eventually calls http.checkConnErrorWriter.Write
+      #38: cmd/arclet/main.go:128:15: arclet.run calls fmt.Fprintf, which eventually calls http.checkConnErrorWriter.Write
+      #39: cmd/arclet/main.go:128:15: arclet.run calls fmt.Fprintf, which eventually calls http.chunkWriter.Write
+      #40: cmd/arclet/main.go:128:15: arclet.run calls fmt.Fprintf, which eventually calls http.chunkWriter.Write
+      #41: internal/secrets/store.go:156:25: secrets.ReadToken calls io.ReadAll, which eventually calls http.connReader.Read
+      #42: internal/secrets/store.go:156:25: secrets.ReadToken calls io.ReadAll, which eventually calls http.connReader.Read
+      #43: internal/secrets/store.go:156:25: secrets.ReadToken calls io.ReadAll, which eventually calls http.expectContinueReader.Read
+      #44: internal/secrets/store.go:156:25: secrets.ReadToken calls io.ReadAll, which eventually calls http.expectContinueReader.Read
+      #45: internal/openai/client.go:110:18: openai.Client.Open calls http.gzipReader.Close
+      #46: internal/openai/client.go:110:18: openai.Client.Open calls http.gzipReader.Close
+      #47: internal/secrets/store.go:156:25: secrets.ReadToken calls io.ReadAll, which eventually calls http.gzipReader.Read
+      #48: internal/secrets/store.go:156:25: secrets.ReadToken calls io.ReadAll, which eventually calls http.gzipReader.Read
+      #49: internal/engine/engine.go:745:50: engine.Lease.run calls http.http2ConnectionError.Error
+      #50: internal/engine/engine.go:745:50: engine.Lease.run calls http.http2ConnectionError.Error
+      #51: cmd/arclet/main.go:50:15: arclet.main calls fmt.Fprintln, which eventually calls http.http2ErrCode.String
+      #52: cmd/arclet/main.go:50:15: arclet.main calls fmt.Fprintln, which eventually calls http.http2ErrCode.String
+      #53: cmd/arclet/main.go:50:15: arclet.main calls fmt.Fprintln, which eventually calls http.http2FrameHeader.String
+      #54: cmd/arclet/main.go:50:15: arclet.main calls fmt.Fprintln, which eventually calls http.http2FrameHeader.String
+      #55: cmd/arclet/main.go:50:15: arclet.main calls fmt.Fprintln, which eventually calls http.http2FrameType.String
+      #56: cmd/arclet/main.go:50:15: arclet.main calls fmt.Fprintln, which eventually calls http.http2FrameType.String
+      #57: cmd/arclet/main.go:50:15: arclet.main calls fmt.Fprintln, which eventually calls http.http2FrameWriteRequest.String
+      #58: cmd/arclet/main.go:50:15: arclet.main calls fmt.Fprintln, which eventually calls http.http2FrameWriteRequest.String
+      #59: internal/engine/engine.go:745:50: engine.Lease.run calls http.http2GoAwayError.Error
+      #60: internal/engine/engine.go:745:50: engine.Lease.run calls http.http2GoAwayError.Error
+      #61: cmd/arclet/main.go:50:15: arclet.main calls fmt.Fprintln, which eventually calls http.http2Setting.String
+      #62: cmd/arclet/main.go:50:15: arclet.main calls fmt.Fprintln, which eventually calls http.http2Setting.String
+      #63: cmd/arclet/main.go:50:15: arclet.main calls fmt.Fprintln, which eventually calls http.http2SettingID.String
+      #64: cmd/arclet/main.go:50:15: arclet.main calls fmt.Fprintln, which eventually calls http.http2SettingID.String
+      #65: internal/engine/engine.go:745:50: engine.Lease.run calls http.http2StreamError.Error
+      #66: internal/engine/engine.go:745:50: engine.Lease.run calls http.http2StreamError.Error
+      #67: cmd/arclet/main.go:128:15: arclet.run calls fmt.Fprintf, which eventually calls http.http2bufferedWriterTimeoutWriter.Write
+      #68: cmd/arclet/main.go:128:15: arclet.run calls fmt.Fprintf, which eventually calls http.http2bufferedWriterTimeoutWriter.Write
+      #69: cmd/arclet/main.go:128:15: arclet.run calls fmt.Fprintf, which eventually calls http.http2chunkWriter.Write
+      #70: cmd/arclet/main.go:128:15: arclet.run calls fmt.Fprintf, which eventually calls http.http2chunkWriter.Write
+      #71: internal/engine/engine.go:745:50: engine.Lease.run calls http.http2connError.Error
+      #72: internal/engine/engine.go:745:50: engine.Lease.run calls http.http2connError.Error
+      #73: internal/engine/engine.go:745:50: engine.Lease.run calls http.http2duplicatePseudoHeaderError.Error
+      #74: internal/engine/engine.go:745:50: engine.Lease.run calls http.http2duplicatePseudoHeaderError.Error
+      #75: internal/openai/client.go:110:18: openai.Client.Open calls http.http2gzipReader.Close
+      #76: internal/openai/client.go:110:18: openai.Client.Open calls http.http2gzipReader.Close
+      #77: internal/secrets/store.go:156:25: secrets.ReadToken calls io.ReadAll, which eventually calls http.http2gzipReader.Read
+      #78: internal/secrets/store.go:156:25: secrets.ReadToken calls io.ReadAll, which eventually calls http.http2gzipReader.Read
+      #79: internal/engine/engine.go:745:50: engine.Lease.run calls http.http2headerFieldNameError.Error
+      #80: internal/engine/engine.go:745:50: engine.Lease.run calls http.http2headerFieldNameError.Error
+      #81: internal/engine/engine.go:745:50: engine.Lease.run calls http.http2headerFieldValueError.Error
+      #82: internal/engine/engine.go:745:50: engine.Lease.run calls http.http2headerFieldValueError.Error
+      #83: internal/engine/engine.go:745:50: engine.Lease.run calls http.http2pseudoHeaderError.Error
+      #84: internal/engine/engine.go:745:50: engine.Lease.run calls http.http2pseudoHeaderError.Error
+      #85: internal/secrets/store.go:156:25: secrets.ReadToken calls io.ReadAll, which eventually calls http.http2requestBody.Read
+      #86: internal/secrets/store.go:156:25: secrets.ReadToken calls io.ReadAll, which eventually calls http.http2requestBody.Read
+      #87: cmd/arclet/main.go:50:15: arclet.main calls fmt.Fprintln, which calls http.http2responseWriter.Write
+      #88: cmd/arclet/main.go:50:15: arclet.main calls fmt.Fprintln, which calls http.http2responseWriter.Write
+      #89: cmd/arclet/tui.go:22:55: arclet.runTUI calls bubbletea.Program.Run, which eventually calls http.http2responseWriter.WriteString
+      #90: cmd/arclet/tui.go:22:55: arclet.runTUI calls bubbletea.Program.Run, which eventually calls http.http2responseWriter.WriteString
+      #91: cmd/arclet/main.go:128:15: arclet.run calls fmt.Fprintf, which eventually calls http.http2stickyErrWriter.Write
+      #92: cmd/arclet/main.go:128:15: arclet.run calls fmt.Fprintf, which eventually calls http.http2stickyErrWriter.Write
+      #93: internal/openai/client.go:110:18: openai.Client.Open calls http.http2transportResponseBody.Close
+      #94: internal/openai/client.go:110:18: openai.Client.Open calls http.http2transportResponseBody.Close
+      #95: internal/secrets/store.go:156:25: secrets.ReadToken calls io.ReadAll, which eventually calls http.http2transportResponseBody.Read
+      #96: internal/secrets/store.go:156:25: secrets.ReadToken calls io.ReadAll, which eventually calls http.http2transportResponseBody.Read
+      #97: cmd/arclet/main.go:50:15: arclet.main calls fmt.Fprintln, which eventually calls http.http2writeData.String
+      #98: cmd/arclet/main.go:50:15: arclet.main calls fmt.Fprintln, which eventually calls http.http2writeData.String
+      #99: internal/secrets/store.go:156:25: secrets.ReadToken calls io.ReadAll, which eventually calls http.loggingConn.Read
+      #100: internal/secrets/store.go:156:25: secrets.ReadToken calls io.ReadAll, which eventually calls http.loggingConn.Read
+      #101: cmd/arclet/main.go:128:15: arclet.run calls fmt.Fprintf, which calls http.loggingConn.Write
+      #102: cmd/arclet/main.go:128:15: arclet.run calls fmt.Fprintf, which calls http.loggingConn.Write
+      #103: internal/secrets/store.go:156:25: secrets.ReadToken calls io.ReadAll, which eventually calls http.maxBytesReader.Read
+      #104: internal/secrets/store.go:156:25: secrets.ReadToken calls io.ReadAll, which eventually calls http.maxBytesReader.Read
+      #105: internal/openai/client.go:145:16: openai.stream.Close calls sync.Once.Do, which eventually calls http.onceCloseListener.Close
+      #106: internal/openai/client.go:145:16: openai.stream.Close calls sync.Once.Do, which eventually calls http.onceCloseListener.Close
+      #107: internal/secrets/store.go:156:25: secrets.ReadToken calls io.ReadAll, which eventually calls http.persistConn.Read
+      #108: internal/secrets/store.go:156:25: secrets.ReadToken calls io.ReadAll, which eventually calls http.persistConn.Read
+      #109: internal/engine/schedule.go:243:27: engine.Engine.Schedules calls pgxpool.Pool.Query, which eventually calls http.persistConnWriter.ReadFrom
+      #110: internal/engine/schedule.go:243:27: engine.Engine.Schedules calls pgxpool.Pool.Query, which eventually calls http.persistConnWriter.ReadFrom
+      #111: cmd/arclet/main.go:128:15: arclet.run calls fmt.Fprintf, which eventually calls http.persistConnWriter.Write
+      #112: cmd/arclet/main.go:128:15: arclet.run calls fmt.Fprintf, which eventually calls http.persistConnWriter.Write
+      #113: internal/secrets/store.go:156:25: secrets.ReadToken calls io.ReadAll, which eventually calls http.readTrackingBody.Read
+      #114: internal/secrets/store.go:156:25: secrets.ReadToken calls io.ReadAll, which eventually calls http.readTrackingBody.Read
+      #115: internal/secrets/store.go:156:25: secrets.ReadToken calls io.ReadAll, which eventually calls http.readWriteCloserBody.Read
+      #116: internal/secrets/store.go:156:25: secrets.ReadToken calls io.ReadAll, which eventually calls http.readWriteCloserBody.Read
+      #117: cmd/arclet/main.go:50:15: arclet.main calls fmt.Fprintln, which calls http.response.Write
+      #118: cmd/arclet/main.go:50:15: arclet.main calls fmt.Fprintln, which calls http.response.Write
+      #119: internal/engine/engine.go:745:50: engine.Lease.run calls http.transportReadFromServerError.Error
+      #120: internal/engine/engine.go:745:50: engine.Lease.run calls http.transportReadFromServerError.Error
+
+Vulnerability #7: GO-2026-6610
+    HTTP/2 transport accepts malformed framing-related headers in net/http
+  More info: https://pkg.go.dev/vuln/GO-2026-6610
+  Standard library
+    Found in: net/http@go1.26
+    Fixed in: net/http@go1.26.9
+    Example traces found:
+      #1: cmd/arclet/main.go:65:3: arclet.run calls http.Client.CloseIdleConnections
+      #2: cmd/arclet/main.go:65:3: arclet.run calls http.Client.CloseIdleConnections
+      #3: internal/openai/client.go:98:28: openai.Client.Open calls http.Client.Do
+      #4: internal/openai/client.go:98:28: openai.Client.Open calls http.Client.Do
+
+Vulnerability #8: GO-2026-6608
+    Memory limit bypass when parsing MIME headers in net/textproto,
+    mime/multipart
+  More info: https://pkg.go.dev/vuln/GO-2026-6608
+  Standard library
+    Found in: mime/multipart@go1.26
+    Fixed in: mime/multipart@go1.26.9
+    Example traces found:
+      #1: internal/secrets/store.go:156:25: secrets.ReadToken calls io.ReadAll, which eventually calls textproto.Reader.ReadMIMEHeader
+
+Vulnerability #9: GO-2026-6607
+    Reject malformed ECH outer extension references in crypto/tls
+  More info: https://pkg.go.dev/vuln/GO-2026-6607
+  Standard library
+    Found in: crypto/tls@go1.26
+    Fixed in: crypto/tls@go1.26.9
+    Example traces found:
+      #1: cmd/arclet/main.go:495:20: arclet.serve calls http.Server.Serve, which eventually calls tls.Conn.HandshakeContext
+      #2: internal/secrets/store.go:156:25: secrets.ReadToken calls io.ReadAll, which eventually calls tls.Conn.Read
+      #3: cmd/arclet/main.go:128:15: arclet.run calls fmt.Fprintf, which calls tls.Conn.Write
+      #4: internal/openai/client.go:98:28: openai.Client.Open calls http.Client.Do, which eventually calls tls.Dialer.DialContext
+
+Vulnerability #10: GO-2026-6605
+    HTTP/1 client connection desynchronization after CONNECT rejection in
+    net/http
+  More info: https://pkg.go.dev/vuln/GO-2026-6605
+  Standard library
+    Found in: net/http@go1.26
+    Fixed in: net/http@go1.26.9
+    Example traces found:
+      #1: cmd/arclet/main.go:65:3: arclet.run calls http.Client.CloseIdleConnections
+      #2: internal/openai/client.go:98:28: openai.Client.Open calls http.Client.Do
+
+Vulnerability #11: GO-2026-6604
+    Root.Mkdir(All) can follow junctions out of the root on Windows in os
+  More info: https://pkg.go.dev/vuln/GO-2026-6604
+  Standard library
+    Found in: os@go1.26
+    Fixed in: os@go1.26.9
+    Platforms: windows
+    Example traces found:
+      #1: cmd/arclet/skill.go:33:28: arclet.readSkill calls os.Root.OpenRoot, which eventually calls os.doInRoot[int]
+      #2: cmd/arclet/skill.go:40:23: arclet.readSkill calls os.Root.Stat, which eventually calls os.doInRoot[os.FileInfo]
+
+Vulnerability #12: GO-2026-6603
+    HTTP/2 server memory exhaustion due to Trailer headers in net/http
+  More info: https://pkg.go.dev/vuln/GO-2026-6603
+  Standard library
+    Found in: net/http@go1.26
+    Fixed in: net/http@go1.26.9
+    Example traces found:
+      #1: internal/engine/engine.go:59:33: engine.Connect calls pgxpool.ParseConfig, which eventually calls http.CanonicalHeaderKey
+      #2: internal/engine/engine.go:59:33: engine.Connect calls pgxpool.ParseConfig, which eventually calls http.CanonicalHeaderKey
+      #3: cmd/arclet/main.go:65:3: arclet.run calls http.Client.CloseIdleConnections
+      #4: cmd/arclet/main.go:65:3: arclet.run calls http.Client.CloseIdleConnections
+      #5: internal/openai/client.go:98:28: openai.Client.Open calls http.Client.Do
+      #6: internal/openai/client.go:98:28: openai.Client.Open calls http.Client.Do
+      #7: internal/openai/client.go:107:58: openai.Client.Open calls http.Header.Get
+      #8: internal/openai/client.go:107:58: openai.Client.Open calls http.Header.Get
+      #9: internal/openai/client.go:93:16: openai.Client.Open calls http.Header.Set
+      #10: internal/openai/client.go:93:16: openai.Client.Open calls http.Header.Set
+      #11: internal/openai/client.go:88:40: openai.Client.Open calls http.NewRequestWithContext
+      #12: internal/openai/client.go:88:40: openai.Client.Open calls http.NewRequestWithContext
+      #13: cmd/arclet/main.go:436:16: arclet.serve calls http.ServeMux.HandleFunc
+      #14: cmd/arclet/main.go:436:16: arclet.serve calls http.ServeMux.HandleFunc
+      #15: cmd/arclet/main.go:494:58: arclet.serve calls http.Server.Close
+      #16: cmd/arclet/main.go:494:58: arclet.serve calls http.Server.Close
+      #17: cmd/arclet/main.go:495:20: arclet.serve calls http.Server.Serve
+      #18: cmd/arclet/main.go:495:20: arclet.serve calls http.Server.Serve
+      #19: internal/openai/client.go:29:60: openai.init calls http.Transport.Clone
+      #20: internal/openai/client.go:29:60: openai.init calls http.Transport.Clone
+      #21: internal/openai/client.go:110:18: openai.Client.Open calls http.body.Close
+      #22: internal/openai/client.go:110:18: openai.Client.Open calls http.body.Close
+      #23: internal/secrets/store.go:156:25: secrets.ReadToken calls io.ReadAll, which eventually calls http.body.Read
+      #24: internal/secrets/store.go:156:25: secrets.ReadToken calls io.ReadAll, which eventually calls http.body.Read
+      #25: internal/openai/client.go:110:18: openai.Client.Open calls http.bodyEOFSignal.Close
+      #26: internal/openai/client.go:110:18: openai.Client.Open calls http.bodyEOFSignal.Close
+      #27: internal/secrets/store.go:156:25: secrets.ReadToken calls io.ReadAll, which eventually calls http.bodyEOFSignal.Read
+      #28: internal/secrets/store.go:156:25: secrets.ReadToken calls io.ReadAll, which eventually calls http.bodyEOFSignal.Read
+      #29: internal/secrets/store.go:156:25: secrets.ReadToken calls io.ReadAll, which eventually calls http.bodyLocked.Read
+      #30: internal/secrets/store.go:156:25: secrets.ReadToken calls io.ReadAll, which eventually calls http.bodyLocked.Read
+      #31: cmd/arclet/tui.go:22:55: arclet.runTUI calls bubbletea.Program.Run, which eventually calls http.bufioFlushWriter.Write
+      #32: cmd/arclet/tui.go:22:55: arclet.runTUI calls bubbletea.Program.Run, which eventually calls http.bufioFlushWriter.Write
+      #33: internal/openai/client.go:110:18: openai.Client.Open calls http.cancelTimerBody.Close
+      #34: internal/openai/client.go:110:18: openai.Client.Open calls http.cancelTimerBody.Close
+      #35: internal/secrets/store.go:156:25: secrets.ReadToken calls io.ReadAll, which eventually calls http.cancelTimerBody.Read
+      #36: internal/secrets/store.go:156:25: secrets.ReadToken calls io.ReadAll, which eventually calls http.cancelTimerBody.Read
+      #37: cmd/arclet/main.go:128:15: arclet.run calls fmt.Fprintf, which eventually calls http.checkConnErrorWriter.Write
+      #38: cmd/arclet/main.go:128:15: arclet.run calls fmt.Fprintf, which eventually calls http.checkConnErrorWriter.Write
+      #39: cmd/arclet/main.go:128:15: arclet.run calls fmt.Fprintf, which eventually calls http.chunkWriter.Write
+      #40: cmd/arclet/main.go:128:15: arclet.run calls fmt.Fprintf, which eventually calls http.chunkWriter.Write
+      #41: internal/secrets/store.go:156:25: secrets.ReadToken calls io.ReadAll, which eventually calls http.connReader.Read
+      #42: internal/secrets/store.go:156:25: secrets.ReadToken calls io.ReadAll, which eventually calls http.connReader.Read
+      #43: internal/secrets/store.go:156:25: secrets.ReadToken calls io.ReadAll, which eventually calls http.expectContinueReader.Read
+      #44: internal/secrets/store.go:156:25: secrets.ReadToken calls io.ReadAll, which eventually calls http.expectContinueReader.Read
+      #45: internal/openai/client.go:110:18: openai.Client.Open calls http.gzipReader.Close
+      #46: internal/openai/client.go:110:18: openai.Client.Open calls http.gzipReader.Close
+      #47: internal/secrets/store.go:156:25: secrets.ReadToken calls io.ReadAll, which eventually calls http.gzipReader.Read
+      #48: internal/secrets/store.go:156:25: secrets.ReadToken calls io.ReadAll, which eventually calls http.gzipReader.Read
+      #49: internal/engine/engine.go:745:50: engine.Lease.run calls http.http2ConnectionError.Error
+      #50: internal/engine/engine.go:745:50: engine.Lease.run calls http.http2ConnectionError.Error
+      #51: cmd/arclet/main.go:50:15: arclet.main calls fmt.Fprintln, which eventually calls http.http2ErrCode.String
+      #52: cmd/arclet/main.go:50:15: arclet.main calls fmt.Fprintln, which eventually calls http.http2ErrCode.String
+      #53: cmd/arclet/main.go:50:15: arclet.main calls fmt.Fprintln, which eventually calls http.http2FrameHeader.String
+      #54: cmd/arclet/main.go:50:15: arclet.main calls fmt.Fprintln, which eventually calls http.http2FrameHeader.String
+      #55: cmd/arclet/main.go:50:15: arclet.main calls fmt.Fprintln, which eventually calls http.http2FrameType.String
+      #56: cmd/arclet/main.go:50:15: arclet.main calls fmt.Fprintln, which eventually calls http.http2FrameType.String
+      #57: cmd/arclet/main.go:50:15: arclet.main calls fmt.Fprintln, which eventually calls http.http2FrameWriteRequest.String
+      #58: cmd/arclet/main.go:50:15: arclet.main calls fmt.Fprintln, which eventually calls http.http2FrameWriteRequest.String
+      #59: internal/engine/engine.go:745:50: engine.Lease.run calls http.http2GoAwayError.Error
+      #60: internal/engine/engine.go:745:50: engine.Lease.run calls http.http2GoAwayError.Error
+      #61: cmd/arclet/main.go:50:15: arclet.main calls fmt.Fprintln, which eventually calls http.http2Setting.String
+      #62: cmd/arclet/main.go:50:15: arclet.main calls fmt.Fprintln, which eventually calls http.http2Setting.String
+      #63: cmd/arclet/main.go:50:15: arclet.main calls fmt.Fprintln, which eventually calls http.http2SettingID.String
+      #64: cmd/arclet/main.go:50:15: arclet.main calls fmt.Fprintln, which eventually calls http.http2SettingID.String
+      #65: internal/engine/engine.go:745:50: engine.Lease.run calls http.http2StreamError.Error
+      #66: internal/engine/engine.go:745:50: engine.Lease.run calls http.http2StreamError.Error
+      #67: cmd/arclet/main.go:128:15: arclet.run calls fmt.Fprintf, which eventually calls http.http2bufferedWriterTimeoutWriter.Write
+      #68: cmd/arclet/main.go:128:15: arclet.run calls fmt.Fprintf, which eventually calls http.http2bufferedWriterTimeoutWriter.Write
+      #69: cmd/arclet/main.go:128:15: arclet.run calls fmt.Fprintf, which eventually calls http.http2chunkWriter.Write
+      #70: cmd/arclet/main.go:128:15: arclet.run calls fmt.Fprintf, which eventually calls http.http2chunkWriter.Write
+      #71: internal/engine/engine.go:745:50: engine.Lease.run calls http.http2connError.Error
+      #72: internal/engine/engine.go:745:50: engine.Lease.run calls http.http2connError.Error
+      #73: internal/engine/engine.go:745:50: engine.Lease.run calls http.http2duplicatePseudoHeaderError.Error
+      #74: internal/engine/engine.go:745:50: engine.Lease.run calls http.http2duplicatePseudoHeaderError.Error
+      #75: internal/openai/client.go:110:18: openai.Client.Open calls http.http2gzipReader.Close
+      #76: internal/openai/client.go:110:18: openai.Client.Open calls http.http2gzipReader.Close
+      #77: internal/secrets/store.go:156:25: secrets.ReadToken calls io.ReadAll, which eventually calls http.http2gzipReader.Read
+      #78: internal/secrets/store.go:156:25: secrets.ReadToken calls io.ReadAll, which eventually calls http.http2gzipReader.Read
+      #79: internal/engine/engine.go:745:50: engine.Lease.run calls http.http2headerFieldNameError.Error
+      #80: internal/engine/engine.go:745:50: engine.Lease.run calls http.http2headerFieldNameError.Error
+      #81: internal/engine/engine.go:745:50: engine.Lease.run calls http.http2headerFieldValueError.Error
+      #82: internal/engine/engine.go:745:50: engine.Lease.run calls http.http2headerFieldValueError.Error
+      #83: internal/engine/engine.go:745:50: engine.Lease.run calls http.http2pseudoHeaderError.Error
+      #84: internal/engine/engine.go:745:50: engine.Lease.run calls http.http2pseudoHeaderError.Error
+      #85: internal/secrets/store.go:156:25: secrets.ReadToken calls io.ReadAll, which eventually calls http.http2requestBody.Read
+      #86: internal/secrets/store.go:156:25: secrets.ReadToken calls io.ReadAll, which eventually calls http.http2requestBody.Read
+      #87: cmd/arclet/main.go:50:15: arclet.main calls fmt.Fprintln, which calls http.http2responseWriter.Write
+      #88: cmd/arclet/main.go:50:15: arclet.main calls fmt.Fprintln, which calls http.http2responseWriter.Write
+      #89: cmd/arclet/tui.go:22:55: arclet.runTUI calls bubbletea.Program.Run, which eventually calls http.http2responseWriter.WriteString
+      #90: cmd/arclet/tui.go:22:55: arclet.runTUI calls bubbletea.Program.Run, which eventually calls http.http2responseWriter.WriteString
+      #91: cmd/arclet/main.go:128:15: arclet.run calls fmt.Fprintf, which eventually calls http.http2stickyErrWriter.Write
+      #92: cmd/arclet/main.go:128:15: arclet.run calls fmt.Fprintf, which eventually calls http.http2stickyErrWriter.Write
+      #93: internal/openai/client.go:110:18: openai.Client.Open calls http.http2transportResponseBody.Close
+      #94: internal/openai/client.go:110:18: openai.Client.Open calls http.http2transportResponseBody.Close
+      #95: internal/secrets/store.go:156:25: secrets.ReadToken calls io.ReadAll, which eventually calls http.http2transportResponseBody.Read
+      #96: internal/secrets/store.go:156:25: secrets.ReadToken calls io.ReadAll, which eventually calls http.http2transportResponseBody.Read
+      #97: cmd/arclet/main.go:50:15: arclet.main calls fmt.Fprintln, which eventually calls http.http2writeData.String
+      #98: cmd/arclet/main.go:50:15: arclet.main calls fmt.Fprintln, which eventually calls http.http2writeData.String
+      #99: internal/secrets/store.go:156:25: secrets.ReadToken calls io.ReadAll, which eventually calls http.loggingConn.Read
+      #100: internal/secrets/store.go:156:25: secrets.ReadToken calls io.ReadAll, which eventually calls http.loggingConn.Read
+      #101: cmd/arclet/main.go:128:15: arclet.run calls fmt.Fprintf, which calls http.loggingConn.Write
+      #102: cmd/arclet/main.go:128:15: arclet.run calls fmt.Fprintf, which calls http.loggingConn.Write
+      #103: internal/secrets/store.go:156:25: secrets.ReadToken calls io.ReadAll, which eventually calls http.maxBytesReader.Read
+      #104: internal/secrets/store.go:156:25: secrets.ReadToken calls io.ReadAll, which eventually calls http.maxBytesReader.Read
+      #105: internal/openai/client.go:145:16: openai.stream.Close calls sync.Once.Do, which eventually calls http.onceCloseListener.Close
+      #106: internal/openai/client.go:145:16: openai.stream.Close calls sync.Once.Do, which eventually calls http.onceCloseListener.Close
+      #107: internal/secrets/store.go:156:25: secrets.ReadToken calls io.ReadAll, which eventually calls http.persistConn.Read
+      #108: internal/secrets/store.go:156:25: secrets.ReadToken calls io.ReadAll, which eventually calls http.persistConn.Read
+      #109: internal/engine/schedule.go:243:27: engine.Engine.Schedules calls pgxpool.Pool.Query, which eventually calls http.persistConnWriter.ReadFrom
+      #110: internal/engine/schedule.go:243:27: engine.Engine.Schedules calls pgxpool.Pool.Query, which eventually calls http.persistConnWriter.ReadFrom
+      #111: cmd/arclet/main.go:128:15: arclet.run calls fmt.Fprintf, which eventually calls http.persistConnWriter.Write
+      #112: cmd/arclet/main.go:128:15: arclet.run calls fmt.Fprintf, which eventually calls http.persistConnWriter.Write
+      #113: internal/secrets/store.go:156:25: secrets.ReadToken calls io.ReadAll, which eventually calls http.readTrackingBody.Read
+      #114: internal/secrets/store.go:156:25: secrets.ReadToken calls io.ReadAll, which eventually calls http.readTrackingBody.Read
+      #115: internal/secrets/store.go:156:25: secrets.ReadToken calls io.ReadAll, which eventually calls http.readWriteCloserBody.Read
+      #116: internal/secrets/store.go:156:25: secrets.ReadToken calls io.ReadAll, which eventually calls http.readWriteCloserBody.Read
+      #117: cmd/arclet/main.go:50:15: arclet.main calls fmt.Fprintln, which calls http.response.Write
+      #118: cmd/arclet/main.go:50:15: arclet.main calls fmt.Fprintln, which calls http.response.Write
+      #119: internal/engine/engine.go:745:50: engine.Lease.run calls http.transportReadFromServerError.Error
+      #120: internal/engine/engine.go:745:50: engine.Lease.run calls http.transportReadFromServerError.Error
+
+Vulnerability #13: GO-2026-6218
+    Avoid quadratic complexity in resolvePath in net/url
+  More info: https://pkg.go.dev/vuln/GO-2026-6218
+  Standard library
+    Found in: net/url@go1.26
+    Fixed in: net/url@go1.26.6
+    Example traces found:
+      #1: internal/openai/client.go:98:28: openai.Client.Open calls http.Client.Do, which eventually calls url.URL.Parse
+
+Vulnerability #14: GO-2026-6090
+    Limit handshake messages we are willing to accept post-handshake in
+    crypto/tls
+  More info: https://pkg.go.dev/vuln/GO-2026-6090
+  Standard library
+    Found in: crypto/tls@go1.26
+    Fixed in: crypto/tls@go1.26.6
+    Example traces found:
+      #1: cmd/arclet/main.go:495:20: arclet.serve calls http.Server.Serve, which eventually calls tls.Conn.HandshakeContext
+      #2: internal/secrets/store.go:156:25: secrets.ReadToken calls io.ReadAll, which eventually calls tls.Conn.Read
+      #3: cmd/arclet/main.go:128:15: arclet.run calls fmt.Fprintf, which calls tls.Conn.Write
+      #4: internal/openai/client.go:98:28: openai.Client.Open calls http.Client.Do, which eventually calls tls.Dialer.DialContext
+
+Vulnerability #15: GO-2026-6089
+    Apply ReadHeaderTimeout when doing unencrypted HTTP/2 check in net/http
+  More info: https://pkg.go.dev/vuln/GO-2026-6089
+  Standard library
+    Found in: net/http@go1.26
+    Fixed in: net/http@go1.26.6
+    Example traces found:
+      #1: cmd/arclet/main.go:495:20: arclet.serve calls http.Server.Serve
+
+Vulnerability #16: GO-2026-6088
+    Add recursion depth guard during decode in encoding/xml
+  More info: https://pkg.go.dev/vuln/GO-2026-6088
+  Standard library
+    Found in: encoding/xml@go1.26
+    Fixed in: encoding/xml@go1.26.6
+    Example traces found:
+      #1: internal/secrets/store.go:223:106: secrets.Resolve calls pgxpool.poolRow.Scan, which eventually calls xml.Unmarshal
+
+Vulnerability #17: GO-2026-5972
+    Enforce maximum recursion depth in encoding/asn1
+  More info: https://pkg.go.dev/vuln/GO-2026-5972
+  Standard library
+    Found in: encoding/asn1@go1.26
+    Fixed in: encoding/asn1@go1.26.6
+    Example traces found:
+      #1: internal/openai/client.go:145:16: openai.stream.Close calls sync.Once.Do, which eventually calls asn1.Unmarshal
+
+Vulnerability #18: GO-2026-5856
+    Invoking Encrypted Client Hello privacy leak in crypto/tls
+  More info: https://pkg.go.dev/vuln/GO-2026-5856
+  Standard library
+    Found in: crypto/tls@go1.26
+    Fixed in: crypto/tls@go1.26.5
+    Example traces found:
+      #1: cmd/arclet/main.go:495:20: arclet.serve calls http.Server.Serve, which eventually calls tls.Conn.HandshakeContext
+      #2: internal/secrets/store.go:156:25: secrets.ReadToken calls io.ReadAll, which eventually calls tls.Conn.Read
+      #3: cmd/arclet/main.go:128:15: arclet.run calls fmt.Fprintf, which calls tls.Conn.Write
+      #4: internal/openai/client.go:98:28: openai.Client.Open calls http.Client.Do, which eventually calls tls.Dialer.DialContext
+
+Vulnerability #19: GO-2026-5039
+    Arbitrary inputs are included in errors without any escaping in
+    net/textproto
+  More info: https://pkg.go.dev/vuln/GO-2026-5039
+  Standard library
+    Found in: net/textproto@go1.26
+    Fixed in: net/textproto@go1.26.4
+    Example traces found:
+      #1: internal/secrets/store.go:156:25: secrets.ReadToken calls io.ReadAll, which eventually calls textproto.Reader.ReadMIMEHeader
+
+Vulnerability #20: GO-2026-5037
+    Inefficient candidate hostname parsing in crypto/x509
+  More info: https://pkg.go.dev/vuln/GO-2026-5037
+  Standard library
+    Found in: crypto/x509@go1.26
+    Fixed in: crypto/x509@go1.26.4
+    Example traces found:
+      #1: internal/secrets/store.go:156:25: secrets.ReadToken calls io.ReadAll, which eventually calls x509.Certificate.Verify
+      #2: internal/secrets/store.go:156:25: secrets.ReadToken calls io.ReadAll, which eventually calls x509.Certificate.VerifyHostname
+      #3: internal/engine/engine.go:745:50: engine.Lease.run calls x509.HostnameError.Error
+
+Vulnerability #21: GO-2026-5026
+    Invoking failure to reject ASCII-only Punycode-encoded labels in
+    golang.org/x/net/idna
+  More info: https://pkg.go.dev/vuln/GO-2026-5026
+  Standard library
+    Found in: net/http@go1.26
+    Fixed in: net/http@go1.26.6
+    Example traces found:
+      #1: cmd/arclet/main.go:65:3: arclet.run calls http.Client.CloseIdleConnections
+      #2: internal/openai/client.go:98:28: openai.Client.Open calls http.Client.Do
+
+Vulnerability #22: GO-2026-4971
+    Panic in Dial and LookupPort when handling NUL byte on Windows in net
+  More info: https://pkg.go.dev/vuln/GO-2026-4971
+  Standard library
+    Found in: net@go1.26
+    Fixed in: net@go1.26.3
+    Example traces found:
+      #1: internal/engine/schedule.go:243:27: engine.Engine.Schedules calls pgxpool.Pool.Query, which eventually calls net.Dialer.DialContext
+      #2: cmd/arclet/main.go:426:23: arclet.serve calls net.Listen
+      #3: internal/engine/engine.go:76:30: engine.Connect calls pgxpool.NewWithConfig, which eventually calls net.Resolver.LookupHost
+
+Vulnerability #23: GO-2026-4970
+    Root escape via symlink plus trailing slash in os
+  More info: https://pkg.go.dev/vuln/GO-2026-4970
+  Standard library
+    Found in: os@go1.26
+    Fixed in: os@go1.26.5
+    Example traces found:
+      #1: cmd/arclet/skill.go:49:25: arclet.readSkill calls os.Root.OpenFile
+      #2: cmd/arclet/skill.go:33:28: arclet.readSkill calls os.Root.OpenRoot
+
+Vulnerability #24: GO-2026-4947
+    Unexpected work during chain building in crypto/x509
+  More info: https://pkg.go.dev/vuln/GO-2026-4947
+  Standard library
+    Found in: crypto/x509@go1.26
+    Fixed in: crypto/x509@go1.26.2
+    Example traces found:
+      #1: internal/secrets/store.go:156:25: secrets.ReadToken calls io.ReadAll, which eventually calls x509.Certificate.Verify
+
+Vulnerability #25: GO-2026-4946
+    Inefficient policy validation in crypto/x509
+  More info: https://pkg.go.dev/vuln/GO-2026-4946
+  Standard library
+    Found in: crypto/x509@go1.26
+    Fixed in: crypto/x509@go1.26.2
+    Example traces found:
+      #1: internal/secrets/store.go:156:25: secrets.ReadToken calls io.ReadAll, which eventually calls x509.Certificate.Verify
+
+Vulnerability #26: GO-2026-4918
+    Infinite loop in HTTP/2 transport when given bad SETTINGS_MAX_FRAME_SIZE in
+    net/http/internal/http2 in golang.org/x/net
+  More info: https://pkg.go.dev/vuln/GO-2026-4918
+  Standard library
+    Found in: net/http@go1.26
+    Fixed in: net/http@go1.26.3
+    Example traces found:
+      #1: cmd/arclet/main.go:65:3: arclet.run calls http.Client.CloseIdleConnections
+      #2: internal/openai/client.go:98:28: openai.Client.Open calls http.Client.Do
+
+Vulnerability #27: GO-2026-4870
+    Unauthenticated TLS 1.3 KeyUpdate record can cause persistent connection
+    retention and DoS in crypto/tls
+  More info: https://pkg.go.dev/vuln/GO-2026-4870
+  Standard library
+    Found in: crypto/tls@go1.26
+    Fixed in: crypto/tls@go1.26.2
+    Example traces found:
+      #1: cmd/arclet/main.go:495:20: arclet.serve calls http.Server.Serve, which eventually calls tls.Conn.HandshakeContext
+      #2: internal/secrets/store.go:156:25: secrets.ReadToken calls io.ReadAll, which eventually calls tls.Conn.Read
+      #3: cmd/arclet/main.go:128:15: arclet.run calls fmt.Fprintf, which calls tls.Conn.Write
+      #4: internal/openai/client.go:98:28: openai.Client.Open calls http.Client.Do, which eventually calls tls.Dialer.DialContext
+
+Vulnerability #28: GO-2026-4866
+    Case-sensitive excludedSubtrees name constraints cause Auth Bypass in
+    crypto/x509
+  More info: https://pkg.go.dev/vuln/GO-2026-4866
+  Standard library
+    Found in: crypto/x509@go1.26
+    Fixed in: crypto/x509@go1.26.2
+    Example traces found:
+      #1: internal/secrets/store.go:156:25: secrets.ReadToken calls io.ReadAll, which eventually calls x509.Certificate.Verify
+
+Vulnerability #29: GO-2026-4601
+    Incorrect parsing of IPv6 host literals in net/url
+  More info: https://pkg.go.dev/vuln/GO-2026-4601
+  Standard library
+    Found in: net/url@go1.26
+    Fixed in: net/url@go1.26.1
+    Example traces found:
+      #1: internal/engine/engine.go:92:21: engine.WithDatabase calls url.Parse
+      #2: cmd/arclet/main.go:495:20: arclet.serve calls http.Server.Serve, which eventually calls url.ParseRequestURI
+      #3: internal/openai/client.go:98:28: openai.Client.Open calls http.Client.Do, which eventually calls url.URL.Parse
+
+Vulnerability #30: GO-2026-4600
+    Panic in name constraint checking for malformed certificates in crypto/x509
+  More info: https://pkg.go.dev/vuln/GO-2026-4600
+  Standard library
+    Found in: crypto/x509@go1.26
+    Fixed in: crypto/x509@go1.26.1
+    Example traces found:
+      #1: internal/secrets/store.go:156:25: secrets.ReadToken calls io.ReadAll, which eventually calls x509.Certificate.Verify
+
+Vulnerability #31: GO-2026-4599
+    Incorrect enforcement of email constraints in crypto/x509
+  More info: https://pkg.go.dev/vuln/GO-2026-4599
+  Standard library
+    Found in: crypto/x509@go1.26
+    Fixed in: crypto/x509@go1.26.1
+    Example traces found:
+      #1: internal/secrets/store.go:156:25: secrets.ReadToken calls io.ReadAll, which eventually calls x509.Certificate.Verify
+
+Your code is affected by 31 vulnerabilities from the Go standard library.
+This scan also found 6 vulnerabilities in packages you import and 11
+vulnerabilities in modules you require, but your code doesn't appear to call
+these vulnerabilities.
+Use '-show verbose' for more details.
+exit status 3

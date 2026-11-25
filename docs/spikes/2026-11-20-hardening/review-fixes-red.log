@@ -1,0 +1,48 @@
+waiting for server to start.... done
+server started
+10b17cea20a372cba0628b1cbc00f8ce45ca096b3d5f937a0ada0c99f40e8bf2  cmd/arclet/acp.go
+3ac0a3ac48f27a64ea92851791f6ffdf018eb8fd9c4fec706b7de9248158587a  cmd/arclet/acp_test.go
+de729e0b5dee520cfce03e0bcd4f09bd642af63adff131f77b75efd640cc9d44  cmd/arclet/hardening_test.go
+5b807521be59cfb4e6dcda487dd8b3a582cf7ae1b8ddb18296d5f13e64e5164a  cmd/arclet/import.go
+395f235653a1d68e128c8e389c543be6321e670c6bee7c194e17817ca00b077d  cmd/arclet/main.go
+2e43aa53f342f67564eabf90c15caa7169819baa56c3ba954a26f1719dc4525f  cmd/arclet/main_test.go
+9e361d35425d27b251e3591a294b49474398ef91723a8c63bec93b44efd94bec  cmd/arclet/schedule.go
+a81397355db244dfb7ba204de434b618c086ce3893844b6e22c0a27b1a7c4215  cmd/arclet/skill.go
+8c4cd215408d6100ff081701ba06c5fbdb3854a8fc9f179e6ea28345686b6e46  cmd/arclet/skill_test.go
+686a5e0109481d0239be8b006d71f0ab4a33023ae7a4f729aa7b427783df0f29  cmd/arclet/tui.go
+2952cad19f6e8ba80db91f367aa4e6b3ab6b36c7e5accb58355c085d8a54649c  cmd/arclet/tui_test.go
+173637414d9107674d1d3f37a1128d8c3690cd698dd2054f748cb23df52ca89a  internal/engine/cancel_test.go
+b95d7492d4d11f0a6e08974ace5ee4345b632220eafb01dbf5f9bf045f6397b4  internal/engine/conversation.go
+e8072f405f926996c676bafa6dc91859d4778a87af7d237a307eb032126eefc5  internal/engine/conversation_test.go
+0ae7f1f5ff78789324a806a3fd2b56f60388c20b1b1dfa4181106fc39b0b1f07  internal/engine/engine.go
+3747db4fa243e57948d2dc13516b3c032c60a96af4d4bd0764d60985b6b21258  internal/engine/engine_test.go
+521e9faab93973d78c3e8503cfe3c2978b1b06de7b6bb9cea5873233226537ea  internal/engine/hardening_test.go
+9656e22f3bbb8ffbc5817cd5c07ad88d0e11efdb91e4d6655e074a0e27614d20  internal/engine/helpers_test.go
+c2a8b3838c6cecf9ba3948406969e982770a9e1f65b8018ebdadb11ecd13432e  internal/engine/run.go
+d96771ce5b92f8f337f38b07b68e185892cd07b2a0da4b67b4f791a6127d189b  internal/engine/s2_test.go
+22eeeb32e8813d14077823cb65732554900e6d7a42838d5be3bfda71d03d060a  internal/engine/schedule.go
+f03754e3cb6132ae39bf8c3ddb007005d02ae4268bcdeae90c442d2b2bfd9a43  internal/engine/schedule_test.go
+3d7825703f4b57e50592e19a94581ca5702ec0fbf314837942061184d2b290aa  internal/engine/schema.sql
+67d0001b722ac919d5b788a9020574cc2094f967f93bc3b533d5b22a74178742  internal/importer/apply.go
+382c8b742692ab251931f7e8af217274ab2209c9dfbc4e6b0f9dbe19ac2af333  internal/importer/hermes.go
+80d9c138d89492e36b6a480c01e4f66097112e57dd751d2f47eb3ac647f81956  internal/openai/client.go
+080c3aecfb80c8eecee81974f1fce2d84d0e3f62bda6ddc5572df2277cb13f8d  internal/openai/client_test.go
+c8bd58e4e31096b1a80802ec4a69afe63722f3b3b931705174a1e099abd60ccf  internal/secrets/store.go
+ea3f9c9e67d97f753c01fa5dda16da30ee91f4d455f9d29b150358f3bcfa977d  internal/secrets/store_test.go
+a9362b349a4daf9018a382859215f41c4cdf639cacb1649f0351a12c35f2db8d  /Users/rpw/work/arclet-gate.HBAh9S/gate.sh
+df51c9bb992dc1ecc08f7c45b7687df4758b2fdf4c76759605cd6778bfb13b97  go.mod
+c8b1d7068d2717a1204b290103f58b97af19684d21bca1b0f45c8c552812ad26  go.sum
+1ae9c564ad857b1649b45eb0d1615bfe0ac851d829995b1345c4453679000b42  docs/plans/preview-smoke.py
+53a97b6fddc5d9b51cfa7c9e1d24477a5fa53f83420a21f4bccf66bfca26637a  docs/plans/tui-smoke.py
+be0a9d044ebb22711afb1543902589cdd7acae8da36eddb379667df513c21234  docs/spikes/2026-11-20-import/hermes-schema.sql
+all modules verified
+=== RUN   TestReadySessionsBound
+    hardening_test.go:73: oldest ready work first = s-100, want s-399
+--- FAIL: TestReadySessionsBound (0.10s)
+=== RUN   TestSubmissionRequestIDConstraint
+    hardening_test.go:96: request "hermes:42": want check violation, got <nil>
+    hardening_test.go:96: request "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa": want check violation, got <nil>
+--- FAIL: TestSubmissionRequestIDConstraint (0.06s)
+FAIL
+FAIL	github.com/NevrLabs/arclet/internal/engine	0.670s
+FAIL

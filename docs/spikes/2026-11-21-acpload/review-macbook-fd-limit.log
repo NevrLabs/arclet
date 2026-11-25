@@ -1,0 +1,1434 @@
+checkout ced44623991a33e009a1555b5546c66e06ebf78a (with uncommitted changes)
+2026-11-21 22:33:58.576 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.576 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.576 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.576 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.576 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.576 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.576 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.577 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.577 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.577 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.577 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.577 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.578 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.578 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.578 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.578 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.578 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.578 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.578 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.579 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.579 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.579 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.579 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.579 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.579 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.580 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.580 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.580 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.580 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.580 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.580 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.580 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.581 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.581 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.581 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.581 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.581 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.582 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.582 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.582 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.582 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.582 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.582 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.583 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.583 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.583 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.583 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.583 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.583 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.583 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.584 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.584 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.584 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.584 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.584 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.584 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.585 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.585 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.586 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.586 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.586 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.586 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.587 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.588 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.588 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.589 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.590 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.591 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.591 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.591 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.591 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.591 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.592 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.592 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.593 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.593 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.593 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.593 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.593 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.593 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.594 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.594 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.594 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.594 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.594 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.594 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.594 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.594 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.594 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.594 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.595 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.595 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.595 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.595 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.596 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.596 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.597 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.597 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.598 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.598 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.598 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.598 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.598 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.598 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.598 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.598 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.598 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.598 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.598 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.598 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.598 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.598 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.598 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.598 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.598 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.598 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.598 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.598 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.598 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.599 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.599 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.599 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.599 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.599 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.599 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.599 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.599 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.599 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.599 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.599 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.599 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.599 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.599 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.599 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.599 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.599 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.599 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.599 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.599 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.600 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.600 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.600 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.600 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.600 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.600 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.600 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.600 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.600 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.600 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.600 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.600 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.600 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.600 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.600 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.600 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.600 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.600 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.600 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.600 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.600 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.600 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.601 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.601 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.601 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.601 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.601 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.601 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.601 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.602 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.602 WIB [38359] CONTEXT:  writing block 0 of relation "global/1213"
+2026-11-21 22:33:58.602 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.602 WIB [38359] CONTEXT:  writing block 2 of relation "base/1/1247_fsm"
+2026-11-21 22:33:58.602 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.602 WIB [38359] CONTEXT:  writing block 0 of relation "base/1/1249"
+2026-11-21 22:33:58.602 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.602 WIB [38359] CONTEXT:  writing block 2 of relation "base/1/1249_fsm"
+2026-11-21 22:33:58.602 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.602 WIB [38359] CONTEXT:  writing block 0 of relation "base/1/1255"
+2026-11-21 22:33:58.602 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.602 WIB [38359] CONTEXT:  writing block 0 of relation "global/1260"
+2026-11-21 22:33:58.602 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.602 WIB [38359] CONTEXT:  writing block 0 of relation "global/1262"
+2026-11-21 22:33:58.602 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.602 WIB [38359] CONTEXT:  writing block 2 of relation "base/1/1255_fsm"
+2026-11-21 22:33:58.602 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.602 WIB [38359] CONTEXT:  writing block 2 of relation "base/1/1259_fsm"
+2026-11-21 22:33:58.602 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.602 WIB [38359] CONTEXT:  writing block 0 of relation "base/1/2600"
+2026-11-21 22:33:58.602 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.602 WIB [38359] CONTEXT:  writing block 2 of relation "base/1/2600_fsm"
+2026-11-21 22:33:58.602 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.602 WIB [38359] CONTEXT:  writing block 0 of relation "base/1/2601"
+2026-11-21 22:33:58.602 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.602 WIB [38359] CONTEXT:  writing block 0 of relation "base/1/2602"
+2026-11-21 22:33:58.602 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.602 WIB [38359] CONTEXT:  writing block 0 of relation "base/1/2605"
+2026-11-21 22:33:58.602 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.602 WIB [38359] CONTEXT:  writing block 0 of relation "base/1/2607"
+2026-11-21 22:33:58.602 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.602 WIB [38359] CONTEXT:  writing block 2 of relation "base/1/2607_fsm"
+2026-11-21 22:33:58.602 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.602 WIB [38359] CONTEXT:  writing block 0 of relation "base/1/2609"
+2026-11-21 22:33:58.602 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.602 WIB [38359] CONTEXT:  writing block 0 of relation "global/2396"
+2026-11-21 22:33:58.602 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.602 WIB [38359] CONTEXT:  writing block 2 of relation "base/1/2609_fsm"
+2026-11-21 22:33:58.602 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.602 WIB [38359] CONTEXT:  writing block 0 of relation "base/1/2610"
+2026-11-21 22:33:58.602 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.602 WIB [38359] CONTEXT:  writing block 2 of relation "base/1/2610_fsm"
+2026-11-21 22:33:58.603 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.603 WIB [38359] CONTEXT:  writing block 0 of relation "base/1/2612"
+2026-11-21 22:33:58.603 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.603 WIB [38359] CONTEXT:  writing block 0 of relation "base/1/2615"
+2026-11-21 22:33:58.603 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.603 WIB [38359] CONTEXT:  writing block 0 of relation "base/1/2616"
+2026-11-21 22:33:58.603 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.603 WIB [38359] CONTEXT:  writing block 2 of relation "base/1/2616_fsm"
+2026-11-21 22:33:58.603 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.603 WIB [38359] CONTEXT:  writing block 0 of relation "base/1/2617"
+2026-11-21 22:33:58.603 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.603 WIB [38359] CONTEXT:  writing block 2 of relation "base/1/2617_fsm"
+2026-11-21 22:33:58.603 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.603 WIB [38359] CONTEXT:  writing block 0 of relation "base/1/2753"
+2026-11-21 22:33:58.603 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.603 WIB [38359] CONTEXT:  writing block 2 of relation "base/1/2753_fsm"
+2026-11-21 22:33:58.603 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.603 WIB [38359] CONTEXT:  writing block 0 of relation "base/1/3456"
+2026-11-21 22:33:58.603 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.603 WIB [38359] CONTEXT:  writing block 0 of relation "base/1/3541"
+2026-11-21 22:33:58.603 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.603 WIB [38359] CONTEXT:  writing block 0 of relation "base/1/3600"
+2026-11-21 22:33:58.603 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.603 WIB [38359] CONTEXT:  writing block 0 of relation "base/1/3601"
+2026-11-21 22:33:58.603 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.603 WIB [38359] CONTEXT:  writing block 0 of relation "base/1/3602"
+2026-11-21 22:33:58.603 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.603 WIB [38359] CONTEXT:  writing block 0 of relation "base/1/3603"
+2026-11-21 22:33:58.603 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.603 WIB [38359] CONTEXT:  writing block 0 of relation "base/1/3764"
+2026-11-21 22:33:58.603 WIB [38359] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.754 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.754 WIB [38361] CONTEXT:  while scanning block 0 of relation "information_schema.sql_implementation_info"
+2026-11-21 22:33:58.754 WIB [38361] STATEMENT:  VACUUM FREEZE;
+	
+2026-11-21 22:33:58.754 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.754 WIB [38361] CONTEXT:  while scanning block 0 of relation "pg_catalog.pg_constraint"
+2026-11-21 22:33:58.754 WIB [38361] STATEMENT:  VACUUM FREEZE;
+	
+2026-11-21 22:33:58.754 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.754 WIB [38361] CONTEXT:  while scanning block 3 of relation "pg_catalog.pg_index"
+2026-11-21 22:33:58.754 WIB [38361] STATEMENT:  VACUUM FREEZE;
+	
+2026-11-21 22:33:58.754 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.754 WIB [38361] CONTEXT:  while vacuuming index "pg_index_indrelid_index" of relation "pg_catalog.pg_index"
+2026-11-21 22:33:58.754 WIB [38361] STATEMENT:  VACUUM FREEZE;
+	
+2026-11-21 22:33:58.755 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.755 WIB [38361] CONTEXT:  while vacuuming index "pg_index_indexrelid_index" of relation "pg_catalog.pg_index"
+2026-11-21 22:33:58.755 WIB [38361] STATEMENT:  VACUUM FREEZE;
+	
+2026-11-21 22:33:58.759 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.759 WIB [38361] STATEMENT:  VACUUM FREEZE;
+	
+2026-11-21 22:33:58.759 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.759 WIB [38361] STATEMENT:  VACUUM FREEZE;
+	
+2026-11-21 22:33:58.760 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.760 WIB [38361] STATEMENT:  VACUUM FREEZE;
+	
+2026-11-21 22:33:58.760 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.760 WIB [38361] STATEMENT:  VACUUM FREEZE;
+	
+2026-11-21 22:33:58.760 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.760 WIB [38361] CONTEXT:  while scanning block 0 of relation "pg_catalog.pg_init_privs"
+2026-11-21 22:33:58.760 WIB [38361] STATEMENT:  VACUUM FREEZE;
+	
+2026-11-21 22:33:58.760 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.760 WIB [38361] STATEMENT:  VACUUM FREEZE;
+	
+2026-11-21 22:33:58.760 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.760 WIB [38361] STATEMENT:  VACUUM FREEZE;
+	
+2026-11-21 22:33:58.760 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.760 WIB [38361] CONTEXT:  while scanning block 0 of relation "pg_catalog.pg_collation"
+2026-11-21 22:33:58.760 WIB [38361] STATEMENT:  VACUUM FREEZE;
+	
+2026-11-21 22:33:58.760 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.760 WIB [38361] STATEMENT:  VACUUM FREEZE;
+	
+2026-11-21 22:33:58.760 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.760 WIB [38361] STATEMENT:  VACUUM FREEZE;
+	
+2026-11-21 22:33:58.761 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.761 WIB [38361] CONTEXT:  while scanning block 0 of relation "information_schema.sql_parts"
+2026-11-21 22:33:58.761 WIB [38361] STATEMENT:  VACUUM FREEZE;
+	
+2026-11-21 22:33:58.761 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.761 WIB [38361] CONTEXT:  while scanning block 0 of relation "information_schema.sql_sizing"
+2026-11-21 22:33:58.761 WIB [38361] STATEMENT:  VACUUM FREEZE;
+	
+2026-11-21 22:33:58.761 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.761 WIB [38361] STATEMENT:  VACUUM FREEZE;
+	
+2026-11-21 22:33:58.761 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.761 WIB [38361] STATEMENT:  CREATE DATABASE template0 IS_TEMPLATE = true ALLOW_CONNECTIONS = false OID = 4 STRATEGY = file_copy;
+	
+2026-11-21 22:33:58.761 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.761 WIB [38361] STATEMENT:  CREATE DATABASE template0 IS_TEMPLATE = true ALLOW_CONNECTIONS = false OID = 4 STRATEGY = file_copy;
+	
+2026-11-21 22:33:58.761 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.761 WIB [38361] STATEMENT:  CREATE DATABASE template0 IS_TEMPLATE = true ALLOW_CONNECTIONS = false OID = 4 STRATEGY = file_copy;
+	
+2026-11-21 22:33:58.762 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.762 WIB [38361] CONTEXT:  writing block 0 of relation "base/1/1247_fsm"
+2026-11-21 22:33:58.762 WIB [38361] STATEMENT:  CREATE DATABASE template0 IS_TEMPLATE = true ALLOW_CONNECTIONS = false OID = 4 STRATEGY = file_copy;
+	
+2026-11-21 22:33:58.762 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.762 WIB [38361] CONTEXT:  writing block 0 of relation "base/1/1247_vm"
+2026-11-21 22:33:58.762 WIB [38361] STATEMENT:  CREATE DATABASE template0 IS_TEMPLATE = true ALLOW_CONNECTIONS = false OID = 4 STRATEGY = file_copy;
+	
+2026-11-21 22:33:58.762 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.762 WIB [38361] CONTEXT:  writing block 0 of relation "base/1/1249"
+2026-11-21 22:33:58.762 WIB [38361] STATEMENT:  CREATE DATABASE template0 IS_TEMPLATE = true ALLOW_CONNECTIONS = false OID = 4 STRATEGY = file_copy;
+	
+2026-11-21 22:33:58.762 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.762 WIB [38361] CONTEXT:  writing block 0 of relation "global/1213_fsm"
+2026-11-21 22:33:58.762 WIB [38361] STATEMENT:  CREATE DATABASE template0 IS_TEMPLATE = true ALLOW_CONNECTIONS = false OID = 4 STRATEGY = file_copy;
+	
+2026-11-21 22:33:58.762 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.762 WIB [38361] CONTEXT:  writing block 0 of relation "base/1/1249_fsm"
+2026-11-21 22:33:58.762 WIB [38361] STATEMENT:  CREATE DATABASE template0 IS_TEMPLATE = true ALLOW_CONNECTIONS = false OID = 4 STRATEGY = file_copy;
+	
+2026-11-21 22:33:58.762 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.762 WIB [38361] CONTEXT:  writing block 0 of relation "base/1/1249_vm"
+2026-11-21 22:33:58.762 WIB [38361] STATEMENT:  CREATE DATABASE template0 IS_TEMPLATE = true ALLOW_CONNECTIONS = false OID = 4 STRATEGY = file_copy;
+	
+2026-11-21 22:33:58.762 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.762 WIB [38361] CONTEXT:  writing block 0 of relation "base/1/1255"
+2026-11-21 22:33:58.762 WIB [38361] STATEMENT:  CREATE DATABASE template0 IS_TEMPLATE = true ALLOW_CONNECTIONS = false OID = 4 STRATEGY = file_copy;
+	
+2026-11-21 22:33:58.762 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.762 WIB [38361] CONTEXT:  writing block 0 of relation "global/1213_vm"
+2026-11-21 22:33:58.762 WIB [38361] STATEMENT:  CREATE DATABASE template0 IS_TEMPLATE = true ALLOW_CONNECTIONS = false OID = 4 STRATEGY = file_copy;
+	
+2026-11-21 22:33:58.763 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.763 WIB [38361] CONTEXT:  writing block 0 of relation "global/1260"
+2026-11-21 22:33:58.763 WIB [38361] STATEMENT:  CREATE DATABASE template0 IS_TEMPLATE = true ALLOW_CONNECTIONS = false OID = 4 STRATEGY = file_copy;
+	
+2026-11-21 22:33:58.763 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.763 WIB [38361] CONTEXT:  writing block 0 of relation "global/1260_fsm"
+2026-11-21 22:33:58.763 WIB [38361] STATEMENT:  CREATE DATABASE template0 IS_TEMPLATE = true ALLOW_CONNECTIONS = false OID = 4 STRATEGY = file_copy;
+	
+2026-11-21 22:33:58.763 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.763 WIB [38361] CONTEXT:  writing block 0 of relation "base/1/1255_fsm"
+2026-11-21 22:33:58.763 WIB [38361] STATEMENT:  CREATE DATABASE template0 IS_TEMPLATE = true ALLOW_CONNECTIONS = false OID = 4 STRATEGY = file_copy;
+	
+2026-11-21 22:33:58.763 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.763 WIB [38361] CONTEXT:  writing block 0 of relation "base/1/1255_vm"
+2026-11-21 22:33:58.763 WIB [38361] STATEMENT:  CREATE DATABASE template0 IS_TEMPLATE = true ALLOW_CONNECTIONS = false OID = 4 STRATEGY = file_copy;
+	
+2026-11-21 22:33:58.763 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.763 WIB [38361] CONTEXT:  writing block 0 of relation "global/1260_vm"
+2026-11-21 22:33:58.763 WIB [38361] STATEMENT:  CREATE DATABASE template0 IS_TEMPLATE = true ALLOW_CONNECTIONS = false OID = 4 STRATEGY = file_copy;
+	
+2026-11-21 22:33:58.763 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.763 WIB [38361] CONTEXT:  writing block 0 of relation "base/1/1259_fsm"
+2026-11-21 22:33:58.763 WIB [38361] STATEMENT:  CREATE DATABASE template0 IS_TEMPLATE = true ALLOW_CONNECTIONS = false OID = 4 STRATEGY = file_copy;
+	
+2026-11-21 22:33:58.763 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.763 WIB [38361] CONTEXT:  writing block 0 of relation "base/1/1259_vm"
+2026-11-21 22:33:58.763 WIB [38361] STATEMENT:  CREATE DATABASE template0 IS_TEMPLATE = true ALLOW_CONNECTIONS = false OID = 4 STRATEGY = file_copy;
+	
+2026-11-21 22:33:58.763 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.763 WIB [38361] CONTEXT:  writing block 0 of relation "base/1/2579"
+2026-11-21 22:33:58.763 WIB [38361] STATEMENT:  CREATE DATABASE template0 IS_TEMPLATE = true ALLOW_CONNECTIONS = false OID = 4 STRATEGY = file_copy;
+	
+2026-11-21 22:33:58.763 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.763 WIB [38361] CONTEXT:  writing block 0 of relation "base/1/2600"
+2026-11-21 22:33:58.763 WIB [38361] STATEMENT:  CREATE DATABASE template0 IS_TEMPLATE = true ALLOW_CONNECTIONS = false OID = 4 STRATEGY = file_copy;
+	
+2026-11-21 22:33:58.763 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.763 WIB [38361] CONTEXT:  writing block 0 of relation "base/1/2600_fsm"
+2026-11-21 22:33:58.763 WIB [38361] STATEMENT:  CREATE DATABASE template0 IS_TEMPLATE = true ALLOW_CONNECTIONS = false OID = 4 STRATEGY = file_copy;
+	
+2026-11-21 22:33:58.763 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.763 WIB [38361] CONTEXT:  writing block 0 of relation "base/1/2600_vm"
+2026-11-21 22:33:58.763 WIB [38361] STATEMENT:  CREATE DATABASE template0 IS_TEMPLATE = true ALLOW_CONNECTIONS = false OID = 4 STRATEGY = file_copy;
+	
+2026-11-21 22:33:58.763 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.763 WIB [38361] CONTEXT:  writing block 0 of relation "base/1/2601"
+2026-11-21 22:33:58.763 WIB [38361] STATEMENT:  CREATE DATABASE template0 IS_TEMPLATE = true ALLOW_CONNECTIONS = false OID = 4 STRATEGY = file_copy;
+	
+2026-11-21 22:33:58.763 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.763 WIB [38361] CONTEXT:  writing block 0 of relation "base/1/2601_fsm"
+2026-11-21 22:33:58.763 WIB [38361] STATEMENT:  CREATE DATABASE template0 IS_TEMPLATE = true ALLOW_CONNECTIONS = false OID = 4 STRATEGY = file_copy;
+	
+2026-11-21 22:33:58.763 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.763 WIB [38361] CONTEXT:  writing block 0 of relation "global/1261"
+2026-11-21 22:33:58.763 WIB [38361] STATEMENT:  CREATE DATABASE template0 IS_TEMPLATE = true ALLOW_CONNECTIONS = false OID = 4 STRATEGY = file_copy;
+	
+2026-11-21 22:33:58.763 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.763 WIB [38361] CONTEXT:  writing block 0 of relation "base/1/2601_vm"
+2026-11-21 22:33:58.763 WIB [38361] STATEMENT:  CREATE DATABASE template0 IS_TEMPLATE = true ALLOW_CONNECTIONS = false OID = 4 STRATEGY = file_copy;
+	
+2026-11-21 22:33:58.763 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.763 WIB [38361] CONTEXT:  writing block 0 of relation "base/1/2602"
+2026-11-21 22:33:58.763 WIB [38361] STATEMENT:  CREATE DATABASE template0 IS_TEMPLATE = true ALLOW_CONNECTIONS = false OID = 4 STRATEGY = file_copy;
+	
+2026-11-21 22:33:58.763 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.763 WIB [38361] CONTEXT:  writing block 0 of relation "base/1/2602_fsm"
+2026-11-21 22:33:58.763 WIB [38361] STATEMENT:  CREATE DATABASE template0 IS_TEMPLATE = true ALLOW_CONNECTIONS = false OID = 4 STRATEGY = file_copy;
+	
+2026-11-21 22:33:58.763 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.763 WIB [38361] CONTEXT:  writing block 0 of relation "base/1/2602_vm"
+2026-11-21 22:33:58.763 WIB [38361] STATEMENT:  CREATE DATABASE template0 IS_TEMPLATE = true ALLOW_CONNECTIONS = false OID = 4 STRATEGY = file_copy;
+	
+2026-11-21 22:33:58.763 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.763 WIB [38361] CONTEXT:  writing block 0 of relation "base/1/2603"
+2026-11-21 22:33:58.763 WIB [38361] STATEMENT:  CREATE DATABASE template0 IS_TEMPLATE = true ALLOW_CONNECTIONS = false OID = 4 STRATEGY = file_copy;
+	
+2026-11-21 22:33:58.763 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.763 WIB [38361] CONTEXT:  writing block 0 of relation "base/1/2603_fsm"
+2026-11-21 22:33:58.763 WIB [38361] STATEMENT:  CREATE DATABASE template0 IS_TEMPLATE = true ALLOW_CONNECTIONS = false OID = 4 STRATEGY = file_copy;
+	
+2026-11-21 22:33:58.763 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.763 WIB [38361] CONTEXT:  writing block 0 of relation "base/1/2603_vm"
+2026-11-21 22:33:58.763 WIB [38361] STATEMENT:  CREATE DATABASE template0 IS_TEMPLATE = true ALLOW_CONNECTIONS = false OID = 4 STRATEGY = file_copy;
+	
+2026-11-21 22:33:58.763 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.763 WIB [38361] CONTEXT:  writing block 0 of relation "base/1/2605"
+2026-11-21 22:33:58.763 WIB [38361] STATEMENT:  CREATE DATABASE template0 IS_TEMPLATE = true ALLOW_CONNECTIONS = false OID = 4 STRATEGY = file_copy;
+	
+2026-11-21 22:33:58.763 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.763 WIB [38361] CONTEXT:  writing block 0 of relation "global/1261_fsm"
+2026-11-21 22:33:58.763 WIB [38361] STATEMENT:  CREATE DATABASE template0 IS_TEMPLATE = true ALLOW_CONNECTIONS = false OID = 4 STRATEGY = file_copy;
+	
+2026-11-21 22:33:58.763 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.763 WIB [38361] CONTEXT:  writing block 0 of relation "base/1/2605_fsm"
+2026-11-21 22:33:58.763 WIB [38361] STATEMENT:  CREATE DATABASE template0 IS_TEMPLATE = true ALLOW_CONNECTIONS = false OID = 4 STRATEGY = file_copy;
+	
+2026-11-21 22:33:58.763 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.763 WIB [38361] CONTEXT:  writing block 0 of relation "base/1/2605_vm"
+2026-11-21 22:33:58.763 WIB [38361] STATEMENT:  CREATE DATABASE template0 IS_TEMPLATE = true ALLOW_CONNECTIONS = false OID = 4 STRATEGY = file_copy;
+	
+2026-11-21 22:33:58.763 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.763 WIB [38361] CONTEXT:  writing block 0 of relation "base/1/2606"
+2026-11-21 22:33:58.763 WIB [38361] STATEMENT:  CREATE DATABASE template0 IS_TEMPLATE = true ALLOW_CONNECTIONS = false OID = 4 STRATEGY = file_copy;
+	
+2026-11-21 22:33:58.763 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.763 WIB [38361] CONTEXT:  writing block 0 of relation "base/1/2606_fsm"
+2026-11-21 22:33:58.763 WIB [38361] STATEMENT:  CREATE DATABASE template0 IS_TEMPLATE = true ALLOW_CONNECTIONS = false OID = 4 STRATEGY = file_copy;
+	
+2026-11-21 22:33:58.763 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.763 WIB [38361] CONTEXT:  writing block 0 of relation "base/1/2606_vm"
+2026-11-21 22:33:58.763 WIB [38361] STATEMENT:  CREATE DATABASE template0 IS_TEMPLATE = true ALLOW_CONNECTIONS = false OID = 4 STRATEGY = file_copy;
+	
+2026-11-21 22:33:58.763 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.763 WIB [38361] CONTEXT:  writing block 0 of relation "base/1/2607"
+2026-11-21 22:33:58.763 WIB [38361] STATEMENT:  CREATE DATABASE template0 IS_TEMPLATE = true ALLOW_CONNECTIONS = false OID = 4 STRATEGY = file_copy;
+	
+2026-11-21 22:33:58.763 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.763 WIB [38361] CONTEXT:  writing block 0 of relation "base/1/2607_fsm"
+2026-11-21 22:33:58.763 WIB [38361] STATEMENT:  CREATE DATABASE template0 IS_TEMPLATE = true ALLOW_CONNECTIONS = false OID = 4 STRATEGY = file_copy;
+	
+2026-11-21 22:33:58.763 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.763 WIB [38361] CONTEXT:  writing block 0 of relation "base/1/2607_vm"
+2026-11-21 22:33:58.763 WIB [38361] STATEMENT:  CREATE DATABASE template0 IS_TEMPLATE = true ALLOW_CONNECTIONS = false OID = 4 STRATEGY = file_copy;
+	
+2026-11-21 22:33:58.763 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.763 WIB [38361] CONTEXT:  writing block 0 of relation "base/1/2608"
+2026-11-21 22:33:58.763 WIB [38361] STATEMENT:  CREATE DATABASE template0 IS_TEMPLATE = true ALLOW_CONNECTIONS = false OID = 4 STRATEGY = file_copy;
+	
+2026-11-21 22:33:58.763 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.763 WIB [38361] CONTEXT:  writing block 0 of relation "base/1/2608_fsm"
+2026-11-21 22:33:58.763 WIB [38361] STATEMENT:  CREATE DATABASE template0 IS_TEMPLATE = true ALLOW_CONNECTIONS = false OID = 4 STRATEGY = file_copy;
+	
+2026-11-21 22:33:58.763 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.763 WIB [38361] CONTEXT:  writing block 0 of relation "base/1/2608_vm"
+2026-11-21 22:33:58.763 WIB [38361] STATEMENT:  CREATE DATABASE template0 IS_TEMPLATE = true ALLOW_CONNECTIONS = false OID = 4 STRATEGY = file_copy;
+	
+2026-11-21 22:33:58.764 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.764 WIB [38361] CONTEXT:  writing block 0 of relation "base/1/2609"
+2026-11-21 22:33:58.764 WIB [38361] STATEMENT:  CREATE DATABASE template0 IS_TEMPLATE = true ALLOW_CONNECTIONS = false OID = 4 STRATEGY = file_copy;
+	
+2026-11-21 22:33:58.764 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.764 WIB [38361] CONTEXT:  writing block 0 of relation "global/1261_vm"
+2026-11-21 22:33:58.764 WIB [38361] STATEMENT:  CREATE DATABASE template0 IS_TEMPLATE = true ALLOW_CONNECTIONS = false OID = 4 STRATEGY = file_copy;
+	
+2026-11-21 22:33:58.764 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.764 WIB [38361] CONTEXT:  writing block 0 of relation "base/1/2609_fsm"
+2026-11-21 22:33:58.764 WIB [38361] STATEMENT:  CREATE DATABASE template0 IS_TEMPLATE = true ALLOW_CONNECTIONS = false OID = 4 STRATEGY = file_copy;
+	
+2026-11-21 22:33:58.764 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.764 WIB [38361] CONTEXT:  writing block 0 of relation "base/1/2609_vm"
+2026-11-21 22:33:58.764 WIB [38361] STATEMENT:  CREATE DATABASE template0 IS_TEMPLATE = true ALLOW_CONNECTIONS = false OID = 4 STRATEGY = file_copy;
+	
+2026-11-21 22:33:58.764 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.764 WIB [38361] CONTEXT:  writing block 0 of relation "base/1/2610"
+2026-11-21 22:33:58.764 WIB [38361] STATEMENT:  CREATE DATABASE template0 IS_TEMPLATE = true ALLOW_CONNECTIONS = false OID = 4 STRATEGY = file_copy;
+	
+2026-11-21 22:33:58.764 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.764 WIB [38361] CONTEXT:  writing block 0 of relation "base/1/2610_fsm"
+2026-11-21 22:33:58.764 WIB [38361] STATEMENT:  CREATE DATABASE template0 IS_TEMPLATE = true ALLOW_CONNECTIONS = false OID = 4 STRATEGY = file_copy;
+	
+2026-11-21 22:33:58.764 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.764 WIB [38361] CONTEXT:  writing block 0 of relation "base/1/2610_vm"
+2026-11-21 22:33:58.764 WIB [38361] STATEMENT:  CREATE DATABASE template0 IS_TEMPLATE = true ALLOW_CONNECTIONS = false OID = 4 STRATEGY = file_copy;
+	
+2026-11-21 22:33:58.764 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.764 WIB [38361] CONTEXT:  writing block 0 of relation "base/1/2612"
+2026-11-21 22:33:58.764 WIB [38361] STATEMENT:  CREATE DATABASE template0 IS_TEMPLATE = true ALLOW_CONNECTIONS = false OID = 4 STRATEGY = file_copy;
+	
+2026-11-21 22:33:58.764 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.764 WIB [38361] CONTEXT:  writing block 0 of relation "base/1/2612_fsm"
+2026-11-21 22:33:58.764 WIB [38361] STATEMENT:  CREATE DATABASE template0 IS_TEMPLATE = true ALLOW_CONNECTIONS = false OID = 4 STRATEGY = file_copy;
+	
+2026-11-21 22:33:58.764 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.764 WIB [38361] CONTEXT:  writing block 0 of relation "base/1/2612_vm"
+2026-11-21 22:33:58.764 WIB [38361] STATEMENT:  CREATE DATABASE template0 IS_TEMPLATE = true ALLOW_CONNECTIONS = false OID = 4 STRATEGY = file_copy;
+	
+2026-11-21 22:33:58.764 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.764 WIB [38361] CONTEXT:  writing block 0 of relation "base/1/2615"
+2026-11-21 22:33:58.764 WIB [38361] STATEMENT:  CREATE DATABASE template0 IS_TEMPLATE = true ALLOW_CONNECTIONS = false OID = 4 STRATEGY = file_copy;
+	
+2026-11-21 22:33:58.764 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.764 WIB [38361] CONTEXT:  writing block 0 of relation "base/1/2615_fsm"
+2026-11-21 22:33:58.764 WIB [38361] STATEMENT:  CREATE DATABASE template0 IS_TEMPLATE = true ALLOW_CONNECTIONS = false OID = 4 STRATEGY = file_copy;
+	
+2026-11-21 22:33:58.764 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.764 WIB [38361] CONTEXT:  writing block 0 of relation "base/1/2615_vm"
+2026-11-21 22:33:58.764 WIB [38361] STATEMENT:  CREATE DATABASE template0 IS_TEMPLATE = true ALLOW_CONNECTIONS = false OID = 4 STRATEGY = file_copy;
+	
+2026-11-21 22:33:58.764 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.764 WIB [38361] CONTEXT:  writing block 0 of relation "base/1/2616"
+2026-11-21 22:33:58.764 WIB [38361] STATEMENT:  CREATE DATABASE template0 IS_TEMPLATE = true ALLOW_CONNECTIONS = false OID = 4 STRATEGY = file_copy;
+	
+2026-11-21 22:33:58.764 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.764 WIB [38361] CONTEXT:  writing block 0 of relation "base/1/2616_fsm"
+2026-11-21 22:33:58.764 WIB [38361] STATEMENT:  CREATE DATABASE template0 IS_TEMPLATE = true ALLOW_CONNECTIONS = false OID = 4 STRATEGY = file_copy;
+	
+2026-11-21 22:33:58.764 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.764 WIB [38361] CONTEXT:  writing block 0 of relation "base/1/2616_vm"
+2026-11-21 22:33:58.764 WIB [38361] STATEMENT:  CREATE DATABASE template0 IS_TEMPLATE = true ALLOW_CONNECTIONS = false OID = 4 STRATEGY = file_copy;
+	
+2026-11-21 22:33:58.764 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.764 WIB [38361] CONTEXT:  writing block 0 of relation "base/1/2617"
+2026-11-21 22:33:58.764 WIB [38361] STATEMENT:  CREATE DATABASE template0 IS_TEMPLATE = true ALLOW_CONNECTIONS = false OID = 4 STRATEGY = file_copy;
+	
+2026-11-21 22:33:58.764 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.764 WIB [38361] CONTEXT:  writing block 0 of relation "base/1/2617_fsm"
+2026-11-21 22:33:58.764 WIB [38361] STATEMENT:  CREATE DATABASE template0 IS_TEMPLATE = true ALLOW_CONNECTIONS = false OID = 4 STRATEGY = file_copy;
+	
+2026-11-21 22:33:58.764 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.764 WIB [38361] CONTEXT:  writing block 0 of relation "base/1/2617_vm"
+2026-11-21 22:33:58.764 WIB [38361] STATEMENT:  CREATE DATABASE template0 IS_TEMPLATE = true ALLOW_CONNECTIONS = false OID = 4 STRATEGY = file_copy;
+	
+2026-11-21 22:33:58.764 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.764 WIB [38361] CONTEXT:  writing block 0 of relation "base/1/2618"
+2026-11-21 22:33:58.764 WIB [38361] STATEMENT:  CREATE DATABASE template0 IS_TEMPLATE = true ALLOW_CONNECTIONS = false OID = 4 STRATEGY = file_copy;
+	
+2026-11-21 22:33:58.764 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.764 WIB [38361] CONTEXT:  writing block 0 of relation "base/1/2618_fsm"
+2026-11-21 22:33:58.764 WIB [38361] STATEMENT:  CREATE DATABASE template0 IS_TEMPLATE = true ALLOW_CONNECTIONS = false OID = 4 STRATEGY = file_copy;
+	
+2026-11-21 22:33:58.764 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.764 WIB [38361] CONTEXT:  writing block 0 of relation "base/1/2618_vm"
+2026-11-21 22:33:58.764 WIB [38361] STATEMENT:  CREATE DATABASE template0 IS_TEMPLATE = true ALLOW_CONNECTIONS = false OID = 4 STRATEGY = file_copy;
+	
+2026-11-21 22:33:58.764 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.764 WIB [38361] CONTEXT:  writing block 0 of relation "base/1/2619"
+2026-11-21 22:33:58.764 WIB [38361] STATEMENT:  CREATE DATABASE template0 IS_TEMPLATE = true ALLOW_CONNECTIONS = false OID = 4 STRATEGY = file_copy;
+	
+2026-11-21 22:33:58.764 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.764 WIB [38361] CONTEXT:  writing block 0 of relation "base/1/2619_fsm"
+2026-11-21 22:33:58.764 WIB [38361] STATEMENT:  CREATE DATABASE template0 IS_TEMPLATE = true ALLOW_CONNECTIONS = false OID = 4 STRATEGY = file_copy;
+	
+2026-11-21 22:33:58.764 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.764 WIB [38361] CONTEXT:  writing block 0 of relation "base/1/2619_vm"
+2026-11-21 22:33:58.764 WIB [38361] STATEMENT:  CREATE DATABASE template0 IS_TEMPLATE = true ALLOW_CONNECTIONS = false OID = 4 STRATEGY = file_copy;
+	
+2026-11-21 22:33:58.764 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.764 WIB [38361] CONTEXT:  writing block 3 of relation "base/1/2658"
+2026-11-21 22:33:58.764 WIB [38361] STATEMENT:  CREATE DATABASE template0 IS_TEMPLATE = true ALLOW_CONNECTIONS = false OID = 4 STRATEGY = file_copy;
+	
+2026-11-21 22:33:58.764 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.764 WIB [38361] CONTEXT:  writing block 3 of relation "base/1/2659"
+2026-11-21 22:33:58.764 WIB [38361] STATEMENT:  CREATE DATABASE template0 IS_TEMPLATE = true ALLOW_CONNECTIONS = false OID = 4 STRATEGY = file_copy;
+	
+2026-11-21 22:33:58.764 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.764 WIB [38361] CONTEXT:  writing block 0 of relation "base/1/2662"
+2026-11-21 22:33:58.764 WIB [38361] STATEMENT:  CREATE DATABASE template0 IS_TEMPLATE = true ALLOW_CONNECTIONS = false OID = 4 STRATEGY = file_copy;
+	
+2026-11-21 22:33:58.764 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.764 WIB [38361] CONTEXT:  writing block 1 of relation "base/1/2663"
+2026-11-21 22:33:58.764 WIB [38361] STATEMENT:  CREATE DATABASE template0 IS_TEMPLATE = true ALLOW_CONNECTIONS = false OID = 4 STRATEGY = file_copy;
+	
+2026-11-21 22:33:58.764 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.764 WIB [38361] CONTEXT:  writing block 0 of relation "base/1/2664"
+2026-11-21 22:33:58.764 WIB [38361] STATEMENT:  CREATE DATABASE template0 IS_TEMPLATE = true ALLOW_CONNECTIONS = false OID = 4 STRATEGY = file_copy;
+	
+2026-11-21 22:33:58.764 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.764 WIB [38361] CONTEXT:  writing block 0 of relation "global/2396"
+2026-11-21 22:33:58.764 WIB [38361] STATEMENT:  CREATE DATABASE template0 IS_TEMPLATE = true ALLOW_CONNECTIONS = false OID = 4 STRATEGY = file_copy;
+	
+2026-11-21 22:33:58.764 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.764 WIB [38361] CONTEXT:  writing block 0 of relation "base/1/2665"
+2026-11-21 22:33:58.764 WIB [38361] STATEMENT:  CREATE DATABASE template0 IS_TEMPLATE = true ALLOW_CONNECTIONS = false OID = 4 STRATEGY = file_copy;
+	
+2026-11-21 22:33:58.764 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.764 WIB [38361] CONTEXT:  writing block 0 of relation "base/1/2666"
+2026-11-21 22:33:58.764 WIB [38361] STATEMENT:  CREATE DATABASE template0 IS_TEMPLATE = true ALLOW_CONNECTIONS = false OID = 4 STRATEGY = file_copy;
+	
+2026-11-21 22:33:58.764 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.764 WIB [38361] CONTEXT:  writing block 0 of relation "base/1/2667"
+2026-11-21 22:33:58.764 WIB [38361] STATEMENT:  CREATE DATABASE template0 IS_TEMPLATE = true ALLOW_CONNECTIONS = false OID = 4 STRATEGY = file_copy;
+	
+2026-11-21 22:33:58.764 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.764 WIB [38361] CONTEXT:  writing block 0 of relation "base/1/2673"
+2026-11-21 22:33:58.764 WIB [38361] STATEMENT:  CREATE DATABASE template0 IS_TEMPLATE = true ALLOW_CONNECTIONS = false OID = 4 STRATEGY = file_copy;
+	
+2026-11-21 22:33:58.765 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.765 WIB [38361] CONTEXT:  writing block 0 of relation "base/1/2674"
+2026-11-21 22:33:58.765 WIB [38361] STATEMENT:  CREATE DATABASE template0 IS_TEMPLATE = true ALLOW_CONNECTIONS = false OID = 4 STRATEGY = file_copy;
+	
+2026-11-21 22:33:58.765 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.765 WIB [38361] CONTEXT:  writing block 0 of relation "global/2396_fsm"
+2026-11-21 22:33:58.765 WIB [38361] STATEMENT:  CREATE DATABASE template0 IS_TEMPLATE = true ALLOW_CONNECTIONS = false OID = 4 STRATEGY = file_copy;
+	
+2026-11-21 22:33:58.765 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.765 WIB [38361] CONTEXT:  writing block 1 of relation "base/1/2675"
+2026-11-21 22:33:58.765 WIB [38361] STATEMENT:  CREATE DATABASE template0 IS_TEMPLATE = true ALLOW_CONNECTIONS = false OID = 4 STRATEGY = file_copy;
+	
+2026-11-21 22:33:58.765 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.765 WIB [38361] CONTEXT:  writing block 1 of relation "base/1/2678"
+2026-11-21 22:33:58.765 WIB [38361] STATEMENT:  CREATE DATABASE template0 IS_TEMPLATE = true ALLOW_CONNECTIONS = false OID = 4 STRATEGY = file_copy;
+	
+2026-11-21 22:33:58.765 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.765 WIB [38361] CONTEXT:  writing block 1 of relation "base/1/2679"
+2026-11-21 22:33:58.765 WIB [38361] STATEMENT:  CREATE DATABASE template0 IS_TEMPLATE = true ALLOW_CONNECTIONS = false OID = 4 STRATEGY = file_copy;
+	
+2026-11-21 22:33:58.765 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.765 WIB [38361] CONTEXT:  writing block 1 of relation "base/1/2681"
+2026-11-21 22:33:58.765 WIB [38361] STATEMENT:  CREATE DATABASE template0 IS_TEMPLATE = true ALLOW_CONNECTIONS = false OID = 4 STRATEGY = file_copy;
+	
+2026-11-21 22:33:58.765 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.765 WIB [38361] CONTEXT:  writing block 1 of relation "base/1/2682"
+2026-11-21 22:33:58.765 WIB [38361] STATEMENT:  CREATE DATABASE template0 IS_TEMPLATE = true ALLOW_CONNECTIONS = false OID = 4 STRATEGY = file_copy;
+	
+2026-11-21 22:33:58.765 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.765 WIB [38361] CONTEXT:  writing block 1 of relation "base/1/2684"
+2026-11-21 22:33:58.765 WIB [38361] STATEMENT:  CREATE DATABASE template0 IS_TEMPLATE = true ALLOW_CONNECTIONS = false OID = 4 STRATEGY = file_copy;
+	
+2026-11-21 22:33:58.765 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.765 WIB [38361] CONTEXT:  writing block 1 of relation "base/1/2685"
+2026-11-21 22:33:58.765 WIB [38361] STATEMENT:  CREATE DATABASE template0 IS_TEMPLATE = true ALLOW_CONNECTIONS = false OID = 4 STRATEGY = file_copy;
+	
+2026-11-21 22:33:58.765 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.765 WIB [38361] CONTEXT:  writing block 2 of relation "base/1/2690"
+2026-11-21 22:33:58.765 WIB [38361] STATEMENT:  CREATE DATABASE template0 IS_TEMPLATE = true ALLOW_CONNECTIONS = false OID = 4 STRATEGY = file_copy;
+	
+2026-11-21 22:33:58.765 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.765 WIB [38361] CONTEXT:  writing block 1 of relation "base/1/2691"
+2026-11-21 22:33:58.765 WIB [38361] STATEMENT:  CREATE DATABASE template0 IS_TEMPLATE = true ALLOW_CONNECTIONS = false OID = 4 STRATEGY = file_copy;
+	
+2026-11-21 22:33:58.765 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.765 WIB [38361] CONTEXT:  writing block 0 of relation "global/2396_vm"
+2026-11-21 22:33:58.765 WIB [38361] STATEMENT:  CREATE DATABASE template0 IS_TEMPLATE = true ALLOW_CONNECTIONS = false OID = 4 STRATEGY = file_copy;
+	
+2026-11-21 22:33:58.765 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.765 WIB [38361] CONTEXT:  writing block 0 of relation "base/1/2692"
+2026-11-21 22:33:58.765 WIB [38361] STATEMENT:  CREATE DATABASE template0 IS_TEMPLATE = true ALLOW_CONNECTIONS = false OID = 4 STRATEGY = file_copy;
+	
+2026-11-21 22:33:58.765 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.765 WIB [38361] CONTEXT:  writing block 0 of relation "base/1/2693"
+2026-11-21 22:33:58.765 WIB [38361] STATEMENT:  CREATE DATABASE template0 IS_TEMPLATE = true ALLOW_CONNECTIONS = false OID = 4 STRATEGY = file_copy;
+	
+2026-11-21 22:33:58.765 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.765 WIB [38361] CONTEXT:  writing block 0 of relation "base/1/2696"
+2026-11-21 22:33:58.765 WIB [38361] STATEMENT:  CREATE DATABASE template0 IS_TEMPLATE = true ALLOW_CONNECTIONS = false OID = 4 STRATEGY = file_copy;
+	
+2026-11-21 22:33:58.765 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.765 WIB [38361] CONTEXT:  writing block 0 of relation "base/1/2703"
+2026-11-21 22:33:58.765 WIB [38361] STATEMENT:  CREATE DATABASE template0 IS_TEMPLATE = true ALLOW_CONNECTIONS = false OID = 4 STRATEGY = file_copy;
+	
+2026-11-21 22:33:58.765 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.765 WIB [38361] CONTEXT:  writing block 1 of relation "base/1/2704"
+2026-11-21 22:33:58.765 WIB [38361] STATEMENT:  CREATE DATABASE template0 IS_TEMPLATE = true ALLOW_CONNECTIONS = false OID = 4 STRATEGY = file_copy;
+	
+2026-11-21 22:33:58.765 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.765 WIB [38361] CONTEXT:  writing block 0 of relation "base/1/2753"
+2026-11-21 22:33:58.765 WIB [38361] STATEMENT:  CREATE DATABASE template0 IS_TEMPLATE = true ALLOW_CONNECTIONS = false OID = 4 STRATEGY = file_copy;
+	
+2026-11-21 22:33:58.765 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.765 WIB [38361] CONTEXT:  writing block 0 of relation "base/1/2753_fsm"
+2026-11-21 22:33:58.765 WIB [38361] STATEMENT:  CREATE DATABASE template0 IS_TEMPLATE = true ALLOW_CONNECTIONS = false OID = 4 STRATEGY = file_copy;
+	
+2026-11-21 22:33:58.765 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.765 WIB [38361] CONTEXT:  writing block 0 of relation "base/1/2753_vm"
+2026-11-21 22:33:58.765 WIB [38361] STATEMENT:  CREATE DATABASE template0 IS_TEMPLATE = true ALLOW_CONNECTIONS = false OID = 4 STRATEGY = file_copy;
+	
+2026-11-21 22:33:58.765 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.765 WIB [38361] CONTEXT:  writing block 0 of relation "base/1/2836"
+2026-11-21 22:33:58.765 WIB [38361] STATEMENT:  CREATE DATABASE template0 IS_TEMPLATE = true ALLOW_CONNECTIONS = false OID = 4 STRATEGY = file_copy;
+	
+2026-11-21 22:33:58.765 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.765 WIB [38361] CONTEXT:  writing block 0 of relation "base/1/2836_fsm"
+2026-11-21 22:33:58.765 WIB [38361] STATEMENT:  CREATE DATABASE template0 IS_TEMPLATE = true ALLOW_CONNECTIONS = false OID = 4 STRATEGY = file_copy;
+	
+2026-11-21 22:33:58.765 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.765 WIB [38361] CONTEXT:  writing block 0 of relation "base/1/2836_vm"
+2026-11-21 22:33:58.765 WIB [38361] STATEMENT:  CREATE DATABASE template0 IS_TEMPLATE = true ALLOW_CONNECTIONS = false OID = 4 STRATEGY = file_copy;
+	
+2026-11-21 22:33:58.765 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.765 WIB [38361] CONTEXT:  writing block 0 of relation "base/1/2837"
+2026-11-21 22:33:58.765 WIB [38361] STATEMENT:  CREATE DATABASE template0 IS_TEMPLATE = true ALLOW_CONNECTIONS = false OID = 4 STRATEGY = file_copy;
+	
+2026-11-21 22:33:58.765 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.765 WIB [38361] CONTEXT:  writing block 0 of relation "base/1/2838"
+2026-11-21 22:33:58.765 WIB [38361] STATEMENT:  CREATE DATABASE template0 IS_TEMPLATE = true ALLOW_CONNECTIONS = false OID = 4 STRATEGY = file_copy;
+	
+2026-11-21 22:33:58.765 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.765 WIB [38361] CONTEXT:  writing block 1 of relation "global/2672"
+2026-11-21 22:33:58.765 WIB [38361] STATEMENT:  CREATE DATABASE template0 IS_TEMPLATE = true ALLOW_CONNECTIONS = false OID = 4 STRATEGY = file_copy;
+	
+2026-11-21 22:33:58.765 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.765 WIB [38361] CONTEXT:  writing block 0 of relation "global/2694"
+2026-11-21 22:33:58.765 WIB [38361] STATEMENT:  CREATE DATABASE template0 IS_TEMPLATE = true ALLOW_CONNECTIONS = false OID = 4 STRATEGY = file_copy;
+	
+2026-11-21 22:33:58.765 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.765 WIB [38361] CONTEXT:  writing block 0 of relation "base/1/2838_fsm"
+2026-11-21 22:33:58.765 WIB [38361] STATEMENT:  CREATE DATABASE template0 IS_TEMPLATE = true ALLOW_CONNECTIONS = false OID = 4 STRATEGY = file_copy;
+	
+2026-11-21 22:33:58.765 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.765 WIB [38361] CONTEXT:  writing block 0 of relation "base/1/2838_vm"
+2026-11-21 22:33:58.765 WIB [38361] STATEMENT:  CREATE DATABASE template0 IS_TEMPLATE = true ALLOW_CONNECTIONS = false OID = 4 STRATEGY = file_copy;
+	
+2026-11-21 22:33:58.765 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.765 WIB [38361] CONTEXT:  writing block 0 of relation "base/1/2839"
+2026-11-21 22:33:58.765 WIB [38361] STATEMENT:  CREATE DATABASE template0 IS_TEMPLATE = true ALLOW_CONNECTIONS = false OID = 4 STRATEGY = file_copy;
+	
+2026-11-21 22:33:58.765 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.765 WIB [38361] CONTEXT:  writing block 0 of relation "base/1/2840"
+2026-11-21 22:33:58.765 WIB [38361] STATEMENT:  CREATE DATABASE template0 IS_TEMPLATE = true ALLOW_CONNECTIONS = false OID = 4 STRATEGY = file_copy;
+	
+2026-11-21 22:33:58.765 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.765 WIB [38361] CONTEXT:  writing block 0 of relation "base/1/2840_fsm"
+2026-11-21 22:33:58.765 WIB [38361] STATEMENT:  CREATE DATABASE template0 IS_TEMPLATE = true ALLOW_CONNECTIONS = false OID = 4 STRATEGY = file_copy;
+	
+2026-11-21 22:33:58.765 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.765 WIB [38361] CONTEXT:  writing block 0 of relation "base/1/2840_vm"
+2026-11-21 22:33:58.765 WIB [38361] STATEMENT:  CREATE DATABASE template0 IS_TEMPLATE = true ALLOW_CONNECTIONS = false OID = 4 STRATEGY = file_copy;
+	
+2026-11-21 22:33:58.765 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.765 WIB [38361] CONTEXT:  writing block 0 of relation "base/1/2841"
+2026-11-21 22:33:58.765 WIB [38361] STATEMENT:  CREATE DATABASE template0 IS_TEMPLATE = true ALLOW_CONNECTIONS = false OID = 4 STRATEGY = file_copy;
+	
+2026-11-21 22:33:58.766 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.766 WIB [38361] CONTEXT:  writing block 0 of relation "base/1/3079"
+2026-11-21 22:33:58.766 WIB [38361] STATEMENT:  CREATE DATABASE template0 IS_TEMPLATE = true ALLOW_CONNECTIONS = false OID = 4 STRATEGY = file_copy;
+	
+2026-11-21 22:33:58.766 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.766 WIB [38361] CONTEXT:  writing block 0 of relation "global/2695"
+2026-11-21 22:33:58.766 WIB [38361] STATEMENT:  CREATE DATABASE template0 IS_TEMPLATE = true ALLOW_CONNECTIONS = false OID = 4 STRATEGY = file_copy;
+	
+2026-11-21 22:33:58.766 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.766 WIB [38361] CONTEXT:  writing block 0 of relation "base/1/3079_fsm"
+2026-11-21 22:33:58.766 WIB [38361] STATEMENT:  CREATE DATABASE template0 IS_TEMPLATE = true ALLOW_CONNECTIONS = false OID = 4 STRATEGY = file_copy;
+	
+2026-11-21 22:33:58.766 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.766 WIB [38361] CONTEXT:  writing block 0 of relation "base/1/3079_vm"
+2026-11-21 22:33:58.766 WIB [38361] STATEMENT:  CREATE DATABASE template0 IS_TEMPLATE = true ALLOW_CONNECTIONS = false OID = 4 STRATEGY = file_copy;
+	
+2026-11-21 22:33:58.766 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.766 WIB [38361] CONTEXT:  writing block 0 of relation "base/1/3080"
+2026-11-21 22:33:58.766 WIB [38361] STATEMENT:  CREATE DATABASE template0 IS_TEMPLATE = true ALLOW_CONNECTIONS = false OID = 4 STRATEGY = file_copy;
+	
+2026-11-21 22:33:58.766 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.766 WIB [38361] CONTEXT:  writing block 0 of relation "base/1/3081"
+2026-11-21 22:33:58.766 WIB [38361] STATEMENT:  CREATE DATABASE template0 IS_TEMPLATE = true ALLOW_CONNECTIONS = false OID = 4 STRATEGY = file_copy;
+	
+2026-11-21 22:33:58.766 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.766 WIB [38361] CONTEXT:  writing block 0 of relation "base/1/3085"
+2026-11-21 22:33:58.766 WIB [38361] STATEMENT:  CREATE DATABASE template0 IS_TEMPLATE = true ALLOW_CONNECTIONS = false OID = 4 STRATEGY = file_copy;
+	
+2026-11-21 22:33:58.766 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.766 WIB [38361] CONTEXT:  writing block 0 of relation "base/1/3164"
+2026-11-21 22:33:58.766 WIB [38361] STATEMENT:  CREATE DATABASE template0 IS_TEMPLATE = true ALLOW_CONNECTIONS = false OID = 4 STRATEGY = file_copy;
+	
+2026-11-21 22:33:58.766 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.766 WIB [38361] CONTEXT:  writing block 0 of relation "base/1/3394"
+2026-11-21 22:33:58.766 WIB [38361] STATEMENT:  CREATE DATABASE template0 IS_TEMPLATE = true ALLOW_CONNECTIONS = false OID = 4 STRATEGY = file_copy;
+	
+2026-11-21 22:33:58.766 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.766 WIB [38361] CONTEXT:  writing block 0 of relation "base/1/3394_fsm"
+2026-11-21 22:33:58.766 WIB [38361] STATEMENT:  CREATE DATABASE template0 IS_TEMPLATE = true ALLOW_CONNECTIONS = false OID = 4 STRATEGY = file_copy;
+	
+2026-11-21 22:33:58.766 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.766 WIB [38361] CONTEXT:  writing block 0 of relation "base/1/3394_vm"
+2026-11-21 22:33:58.766 WIB [38361] STATEMENT:  CREATE DATABASE template0 IS_TEMPLATE = true ALLOW_CONNECTIONS = false OID = 4 STRATEGY = file_copy;
+	
+2026-11-21 22:33:58.766 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.766 WIB [38361] CONTEXT:  writing block 0 of relation "base/1/3395"
+2026-11-21 22:33:58.766 WIB [38361] STATEMENT:  CREATE DATABASE template0 IS_TEMPLATE = true ALLOW_CONNECTIONS = false OID = 4 STRATEGY = file_copy;
+	
+2026-11-21 22:33:58.766 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.766 WIB [38361] CONTEXT:  writing block 1 of relation "base/1/3455"
+2026-11-21 22:33:58.766 WIB [38361] STATEMENT:  CREATE DATABASE template0 IS_TEMPLATE = true ALLOW_CONNECTIONS = false OID = 4 STRATEGY = file_copy;
+	
+2026-11-21 22:33:58.766 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.766 WIB [38361] CONTEXT:  writing block 0 of relation "base/1/3456"
+2026-11-21 22:33:58.766 WIB [38361] STATEMENT:  CREATE DATABASE template0 IS_TEMPLATE = true ALLOW_CONNECTIONS = false OID = 4 STRATEGY = file_copy;
+	
+2026-11-21 22:33:58.766 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.766 WIB [38361] CONTEXT:  writing block 0 of relation "global/6302"
+2026-11-21 22:33:58.766 WIB [38361] STATEMENT:  CREATE DATABASE template0 IS_TEMPLATE = true ALLOW_CONNECTIONS = false OID = 4 STRATEGY = file_copy;
+	
+2026-11-21 22:33:58.766 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.766 WIB [38361] CONTEXT:  writing block 0 of relation "base/1/3456_fsm"
+2026-11-21 22:33:58.766 WIB [38361] STATEMENT:  CREATE DATABASE template0 IS_TEMPLATE = true ALLOW_CONNECTIONS = false OID = 4 STRATEGY = file_copy;
+	
+2026-11-21 22:33:58.766 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.766 WIB [38361] CONTEXT:  writing block 0 of relation "base/1/3456_vm"
+2026-11-21 22:33:58.766 WIB [38361] STATEMENT:  CREATE DATABASE template0 IS_TEMPLATE = true ALLOW_CONNECTIONS = false OID = 4 STRATEGY = file_copy;
+	
+2026-11-21 22:33:58.766 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.766 WIB [38361] CONTEXT:  writing block 0 of relation "base/1/3541"
+2026-11-21 22:33:58.766 WIB [38361] STATEMENT:  CREATE DATABASE template0 IS_TEMPLATE = true ALLOW_CONNECTIONS = false OID = 4 STRATEGY = file_copy;
+	
+2026-11-21 22:33:58.766 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.766 WIB [38361] CONTEXT:  writing block 0 of relation "base/1/3541_fsm"
+2026-11-21 22:33:58.766 WIB [38361] STATEMENT:  CREATE DATABASE template0 IS_TEMPLATE = true ALLOW_CONNECTIONS = false OID = 4 STRATEGY = file_copy;
+	
+2026-11-21 22:33:58.766 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.766 WIB [38361] CONTEXT:  writing block 0 of relation "base/1/3541_vm"
+2026-11-21 22:33:58.766 WIB [38361] STATEMENT:  CREATE DATABASE template0 IS_TEMPLATE = true ALLOW_CONNECTIONS = false OID = 4 STRATEGY = file_copy;
+	
+2026-11-21 22:33:58.766 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.766 WIB [38361] CONTEXT:  writing block 0 of relation "base/1/3600"
+2026-11-21 22:33:58.766 WIB [38361] STATEMENT:  CREATE DATABASE template0 IS_TEMPLATE = true ALLOW_CONNECTIONS = false OID = 4 STRATEGY = file_copy;
+	
+2026-11-21 22:33:58.766 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.766 WIB [38361] CONTEXT:  writing block 0 of relation "base/1/3600_fsm"
+2026-11-21 22:33:58.766 WIB [38361] STATEMENT:  CREATE DATABASE template0 IS_TEMPLATE = true ALLOW_CONNECTIONS = false OID = 4 STRATEGY = file_copy;
+	
+2026-11-21 22:33:58.766 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.766 WIB [38361] CONTEXT:  writing block 0 of relation "base/1/3600_vm"
+2026-11-21 22:33:58.766 WIB [38361] STATEMENT:  CREATE DATABASE template0 IS_TEMPLATE = true ALLOW_CONNECTIONS = false OID = 4 STRATEGY = file_copy;
+	
+2026-11-21 22:33:58.766 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.766 WIB [38361] CONTEXT:  writing block 0 of relation "base/1/3601"
+2026-11-21 22:33:58.766 WIB [38361] STATEMENT:  CREATE DATABASE template0 IS_TEMPLATE = true ALLOW_CONNECTIONS = false OID = 4 STRATEGY = file_copy;
+	
+2026-11-21 22:33:58.766 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.766 WIB [38361] CONTEXT:  writing block 0 of relation "base/1/3601_fsm"
+2026-11-21 22:33:58.766 WIB [38361] STATEMENT:  CREATE DATABASE template0 IS_TEMPLATE = true ALLOW_CONNECTIONS = false OID = 4 STRATEGY = file_copy;
+	
+2026-11-21 22:33:58.766 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.766 WIB [38361] CONTEXT:  writing block 0 of relation "base/1/3601_vm"
+2026-11-21 22:33:58.766 WIB [38361] STATEMENT:  CREATE DATABASE template0 IS_TEMPLATE = true ALLOW_CONNECTIONS = false OID = 4 STRATEGY = file_copy;
+	
+2026-11-21 22:33:58.766 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.766 WIB [38361] CONTEXT:  writing block 0 of relation "base/1/3602"
+2026-11-21 22:33:58.766 WIB [38361] STATEMENT:  CREATE DATABASE template0 IS_TEMPLATE = true ALLOW_CONNECTIONS = false OID = 4 STRATEGY = file_copy;
+	
+2026-11-21 22:33:58.766 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.766 WIB [38361] CONTEXT:  writing block 0 of relation "base/1/3602_fsm"
+2026-11-21 22:33:58.766 WIB [38361] STATEMENT:  CREATE DATABASE template0 IS_TEMPLATE = true ALLOW_CONNECTIONS = false OID = 4 STRATEGY = file_copy;
+	
+2026-11-21 22:33:58.766 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.766 WIB [38361] CONTEXT:  writing block 0 of relation "base/1/3602_vm"
+2026-11-21 22:33:58.766 WIB [38361] STATEMENT:  CREATE DATABASE template0 IS_TEMPLATE = true ALLOW_CONNECTIONS = false OID = 4 STRATEGY = file_copy;
+	
+2026-11-21 22:33:58.766 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.766 WIB [38361] CONTEXT:  writing block 0 of relation "base/1/3603"
+2026-11-21 22:33:58.766 WIB [38361] STATEMENT:  CREATE DATABASE template0 IS_TEMPLATE = true ALLOW_CONNECTIONS = false OID = 4 STRATEGY = file_copy;
+	
+2026-11-21 22:33:58.766 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.766 WIB [38361] CONTEXT:  writing block 0 of relation "base/1/3603_fsm"
+2026-11-21 22:33:58.766 WIB [38361] STATEMENT:  CREATE DATABASE template0 IS_TEMPLATE = true ALLOW_CONNECTIONS = false OID = 4 STRATEGY = file_copy;
+	
+2026-11-21 22:33:58.767 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.767 WIB [38361] CONTEXT:  writing block 0 of relation "global/6303"
+2026-11-21 22:33:58.767 WIB [38361] STATEMENT:  CREATE DATABASE template0 IS_TEMPLATE = true ALLOW_CONNECTIONS = false OID = 4 STRATEGY = file_copy;
+	
+2026-11-21 22:33:58.767 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.767 WIB [38361] CONTEXT:  writing block 0 of relation "base/1/3603_vm"
+2026-11-21 22:33:58.767 WIB [38361] STATEMENT:  CREATE DATABASE template0 IS_TEMPLATE = true ALLOW_CONNECTIONS = false OID = 4 STRATEGY = file_copy;
+	
+2026-11-21 22:33:58.767 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.767 WIB [38361] CONTEXT:  writing block 1 of relation "base/1/3604"
+2026-11-21 22:33:58.767 WIB [38361] STATEMENT:  CREATE DATABASE template0 IS_TEMPLATE = true ALLOW_CONNECTIONS = false OID = 4 STRATEGY = file_copy;
+	
+2026-11-21 22:33:58.767 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.767 WIB [38361] CONTEXT:  writing block 1 of relation "base/1/3605"
+2026-11-21 22:33:58.767 WIB [38361] STATEMENT:  CREATE DATABASE template0 IS_TEMPLATE = true ALLOW_CONNECTIONS = false OID = 4 STRATEGY = file_copy;
+	
+2026-11-21 22:33:58.767 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.767 WIB [38361] CONTEXT:  writing block 1 of relation "base/1/3608"
+2026-11-21 22:33:58.767 WIB [38361] STATEMENT:  CREATE DATABASE template0 IS_TEMPLATE = true ALLOW_CONNECTIONS = false OID = 4 STRATEGY = file_copy;
+	
+2026-11-21 22:33:58.767 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.767 WIB [38361] CONTEXT:  writing block 0 of relation "base/1/3609"
+2026-11-21 22:33:58.767 WIB [38361] STATEMENT:  CREATE DATABASE template0 IS_TEMPLATE = true ALLOW_CONNECTIONS = false OID = 4 STRATEGY = file_copy;
+	
+2026-11-21 22:33:58.767 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.767 WIB [38361] CONTEXT:  writing block 1 of relation "base/1/3712"
+2026-11-21 22:33:58.767 WIB [38361] STATEMENT:  CREATE DATABASE template0 IS_TEMPLATE = true ALLOW_CONNECTIONS = false OID = 4 STRATEGY = file_copy;
+	
+2026-11-21 22:33:58.767 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.767 WIB [38361] CONTEXT:  writing block 0 of relation "base/1/3764"
+2026-11-21 22:33:58.767 WIB [38361] STATEMENT:  CREATE DATABASE template0 IS_TEMPLATE = true ALLOW_CONNECTIONS = false OID = 4 STRATEGY = file_copy;
+	
+2026-11-21 22:33:58.767 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.767 WIB [38361] CONTEXT:  writing block 0 of relation "base/1/3764_fsm"
+2026-11-21 22:33:58.767 WIB [38361] STATEMENT:  CREATE DATABASE template0 IS_TEMPLATE = true ALLOW_CONNECTIONS = false OID = 4 STRATEGY = file_copy;
+	
+2026-11-21 22:33:58.767 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.767 WIB [38361] CONTEXT:  writing block 0 of relation "base/1/3764_vm"
+2026-11-21 22:33:58.767 WIB [38361] STATEMENT:  CREATE DATABASE template0 IS_TEMPLATE = true ALLOW_CONNECTIONS = false OID = 4 STRATEGY = file_copy;
+	
+2026-11-21 22:33:58.767 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.767 WIB [38361] CONTEXT:  writing block 1 of relation "base/1/3766"
+2026-11-21 22:33:58.767 WIB [38361] STATEMENT:  CREATE DATABASE template0 IS_TEMPLATE = true ALLOW_CONNECTIONS = false OID = 4 STRATEGY = file_copy;
+	
+2026-11-21 22:33:58.767 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.767 WIB [38361] CONTEXT:  writing block 1 of relation "base/1/3767"
+2026-11-21 22:33:58.767 WIB [38361] STATEMENT:  CREATE DATABASE template0 IS_TEMPLATE = true ALLOW_CONNECTIONS = false OID = 4 STRATEGY = file_copy;
+	
+2026-11-21 22:33:58.767 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.767 WIB [38361] CONTEXT:  writing block 0 of relation "base/1/13882"
+2026-11-21 22:33:58.767 WIB [38361] STATEMENT:  CREATE DATABASE template0 IS_TEMPLATE = true ALLOW_CONNECTIONS = false OID = 4 STRATEGY = file_copy;
+	
+2026-11-21 22:33:58.767 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.767 WIB [38361] CONTEXT:  writing block 0 of relation "base/1/13882_fsm"
+2026-11-21 22:33:58.767 WIB [38361] STATEMENT:  CREATE DATABASE template0 IS_TEMPLATE = true ALLOW_CONNECTIONS = false OID = 4 STRATEGY = file_copy;
+	
+2026-11-21 22:33:58.767 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.767 WIB [38361] CONTEXT:  writing block 0 of relation "base/1/13882_vm"
+2026-11-21 22:33:58.767 WIB [38361] STATEMENT:  CREATE DATABASE template0 IS_TEMPLATE = true ALLOW_CONNECTIONS = false OID = 4 STRATEGY = file_copy;
+	
+2026-11-21 22:33:58.767 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.767 WIB [38361] CONTEXT:  writing block 0 of relation "base/1/13887"
+2026-11-21 22:33:58.767 WIB [38361] STATEMENT:  CREATE DATABASE template0 IS_TEMPLATE = true ALLOW_CONNECTIONS = false OID = 4 STRATEGY = file_copy;
+	
+2026-11-21 22:33:58.767 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.767 WIB [38361] CONTEXT:  writing block 0 of relation "base/1/13887_fsm"
+2026-11-21 22:33:58.767 WIB [38361] STATEMENT:  CREATE DATABASE template0 IS_TEMPLATE = true ALLOW_CONNECTIONS = false OID = 4 STRATEGY = file_copy;
+	
+2026-11-21 22:33:58.767 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.767 WIB [38361] CONTEXT:  writing block 0 of relation "base/1/13887_vm"
+2026-11-21 22:33:58.767 WIB [38361] STATEMENT:  CREATE DATABASE template0 IS_TEMPLATE = true ALLOW_CONNECTIONS = false OID = 4 STRATEGY = file_copy;
+	
+2026-11-21 22:33:58.767 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.767 WIB [38361] CONTEXT:  writing block 0 of relation "base/1/13892"
+2026-11-21 22:33:58.767 WIB [38361] STATEMENT:  CREATE DATABASE template0 IS_TEMPLATE = true ALLOW_CONNECTIONS = false OID = 4 STRATEGY = file_copy;
+	
+2026-11-21 22:33:58.767 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.767 WIB [38361] CONTEXT:  writing block 0 of relation "base/1/13892_fsm"
+2026-11-21 22:33:58.767 WIB [38361] STATEMENT:  CREATE DATABASE template0 IS_TEMPLATE = true ALLOW_CONNECTIONS = false OID = 4 STRATEGY = file_copy;
+	
+2026-11-21 22:33:58.767 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.767 WIB [38361] CONTEXT:  writing block 0 of relation "base/1/13892_vm"
+2026-11-21 22:33:58.767 WIB [38361] STATEMENT:  CREATE DATABASE template0 IS_TEMPLATE = true ALLOW_CONNECTIONS = false OID = 4 STRATEGY = file_copy;
+	
+2026-11-21 22:33:58.767 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.767 WIB [38361] CONTEXT:  writing block 0 of relation "base/1/13897"
+2026-11-21 22:33:58.767 WIB [38361] STATEMENT:  CREATE DATABASE template0 IS_TEMPLATE = true ALLOW_CONNECTIONS = false OID = 4 STRATEGY = file_copy;
+	
+2026-11-21 22:33:58.767 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.767 WIB [38361] CONTEXT:  writing block 0 of relation "base/1/13897_fsm"
+2026-11-21 22:33:58.767 WIB [38361] STATEMENT:  CREATE DATABASE template0 IS_TEMPLATE = true ALLOW_CONNECTIONS = false OID = 4 STRATEGY = file_copy;
+	
+2026-11-21 22:33:58.767 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.767 WIB [38361] CONTEXT:  writing block 0 of relation "base/1/13897_vm"
+2026-11-21 22:33:58.767 WIB [38361] STATEMENT:  CREATE DATABASE template0 IS_TEMPLATE = true ALLOW_CONNECTIONS = false OID = 4 STRATEGY = file_copy;
+	
+2026-11-21 22:33:58.767 WIB [38361] LOG:  out of file descriptors: Too many open files in system; release and retry
+2026-11-21 22:33:58.767 WIB [38361] STATEMENT:  CREATE DATABASE template0 IS_TEMPLATE = true ALLOW_CONNECTIONS = false OID = 4 STRATEGY = file_copy;
+	
+waiting for server to start.... done
+server started
+200a4250c5ea22c3e34ef3b6406f70905b3ed820a61d4742657223b192df7f2a  cmd/arclet/acp_load_test.go
+2e1b049519a0b375887b705beeb642e6324037cc468ac30aed08e8c8dbc3a30a  cmd/arclet/acp_stop_test.go
+3ac0a3ac48f27a64ea92851791f6ffdf018eb8fd9c4fec706b7de9248158587a  cmd/arclet/acp_test.go
+f5b3bbf9fe118de572b08b0cadbb972c127cd91528ac8eb14fbd6654068b5758  cmd/arclet/acp.go
+de729e0b5dee520cfce03e0bcd4f09bd642af63adff131f77b75efd640cc9d44  cmd/arclet/hardening_test.go
+dd5cd8d5abc05c02765a52945852c74b41225f8edf02ab1b81a2337e03bc59f4  cmd/arclet/import.go
+2e43aa53f342f67564eabf90c15caa7169819baa56c3ba954a26f1719dc4525f  cmd/arclet/main_test.go
+c89c4907ed4a36bb4442c45ae1da52c540c95471410e7789a288c097d326b538  cmd/arclet/main.go
+83b040594a61f899321e6ce3901f8308beed0a9a775648bb5cce7841c7cddc42  cmd/arclet/schedule.go
+8c4cd215408d6100ff081701ba06c5fbdb3854a8fc9f179e6ea28345686b6e46  cmd/arclet/skill_test.go
+a81397355db244dfb7ba204de434b618c086ce3893844b6e22c0a27b1a7c4215  cmd/arclet/skill.go
+70d2fdb97a7d03d4e3717b7c68da00ca93397174d1a10bdfb2e1a5b797689dac  cmd/arclet/tui_test.go
+2c521eb40a0e7a358092ad97df936c5eb4343c06db9392adcc1609c397a8c96e  cmd/arclet/tui.go
+173637414d9107674d1d3f37a1128d8c3690cd698dd2054f748cb23df52ca89a  internal/engine/cancel_test.go
+e8072f405f926996c676bafa6dc91859d4778a87af7d237a307eb032126eefc5  internal/engine/conversation_test.go
+cdec8488c99dfbb5f7c1f96761e5aa40de13860138607314c9fcdf7ef5ba576b  internal/engine/conversation.go
+3747db4fa243e57948d2dc13516b3c032c60a96af4d4bd0764d60985b6b21258  internal/engine/engine_test.go
+1f9a75e99c81db91db7c4e466a0b76527d457a37d65f563c530a2b9aaef2aec9  internal/engine/engine.go
+521e9faab93973d78c3e8503cfe3c2978b1b06de7b6bb9cea5873233226537ea  internal/engine/hardening_test.go
+9656e22f3bbb8ffbc5817cd5c07ad88d0e11efdb91e4d6655e074a0e27614d20  internal/engine/helpers_test.go
+c2a8b3838c6cecf9ba3948406969e982770a9e1f65b8018ebdadb11ecd13432e  internal/engine/run.go
+d96771ce5b92f8f337f38b07b68e185892cd07b2a0da4b67b4f791a6127d189b  internal/engine/s2_test.go
+c39415e9447263d0d31b68f704302574915e4196d0a3af135c37b3308c6a4c74  internal/engine/schedule_fix_test.go
+69f2e1ba67df311a3cb4359ce9ad702e1f0ffc841385cc0198092e49d81f9180  internal/engine/schedule_test.go
+a8ce30f95196a3209cb12d691f6a5e7dcce45eb9fee3f429dbe0727a85e43644  internal/engine/schedule.go
+0a4e9e12b5783a824c8340765181d840591b695f2f99c898564714618d3054cf  internal/engine/schema.sql
+b9b125637cb80f5e2eb9143ef39a5f3c53d746f30439f754756cef685618dc4a  internal/importer/apply.go
+426edbdc9d3c86841f521192315980e8e048cc97e6ec2074825616f3931ce99f  internal/importer/hermes_test.go
+0128ccccd6ec47923c8bf73a7bd906e7af86504ac7d2c62deb77fb2a4113ee7b  internal/importer/hermes.go
+080c3aecfb80c8eecee81974f1fce2d84d0e3f62bda6ddc5572df2277cb13f8d  internal/openai/client_test.go
+80d9c138d89492e36b6a480c01e4f66097112e57dd751d2f47eb3ac647f81956  internal/openai/client.go
+ea3f9c9e67d97f753c01fa5dda16da30ee91f4d455f9d29b150358f3bcfa977d  internal/secrets/store_test.go
+c8bd58e4e31096b1a80802ec4a69afe63722f3b3b931705174a1e099abd60ccf  internal/secrets/store.go
+13de994c1d37f321045e34866d0f1169f39a0b3ea1ca54ff080d62674c67ef29  /Users/rpw/work/arclet-gate.TD3IaY/gate.sh
+7530fdd7e3fe4562a0c8271179e5e3f9c26c980157b588d9aa6f558b7ba59d3f  go.mod
+c8b1d7068d2717a1204b290103f58b97af19684d21bca1b0f45c8c552812ad26  go.sum
+6501acf6a64f6892ceace322404bb1f30751e07e2bde1a35ec2b30270a6f8865  docs/plans/preview-smoke.py
+53a97b6fddc5d9b51cfa7c9e1d24477a5fa53f83420a21f4bccf66bfca26637a  docs/plans/tui-smoke.py
+be0a9d044ebb22711afb1543902589cdd7acae8da36eddb379667df513c21234  docs/spikes/2026-11-20-import/hermes-schema.sql
+all modules verified
+go version go1.26.11 darwin/arm64
+No vulnerabilities found.
+=== RUN   TestACPLoadReplayAndContinue
+--- PASS: TestACPLoadReplayAndContinue (0.00s)
+=== RUN   TestACPLoadUnknownDoesNotOpenSession
+--- PASS: TestACPLoadUnknownDoesNotOpenSession (0.00s)
+=== RUN   TestACPLoadUnresolvedBlocksPrompt
+--- PASS: TestACPLoadUnresolvedBlocksPrompt (0.00s)
+=== RUN   TestACPLoadPartialReplayRequiresReconnect
+--- PASS: TestACPLoadPartialReplayRequiresReconnect (0.00s)
+=== RUN   TestACPLoadRejectsOversizedHistoryPage
+--- PASS: TestACPLoadRejectsOversizedHistoryPage (0.00s)
+=== RUN   TestACPLoadAndListRequireRequestID
+--- PASS: TestACPLoadAndListRequireRequestID (0.00s)
+=== RUN   TestACPStopTargetsNewestPrompt
+--- PASS: TestACPStopTargetsNewestPrompt (0.00s)
+=== RUN   TestACPStopDoesNotTargetLoadedTurn
+=== RUN   TestACPStopDoesNotTargetLoadedTurn/loading
+=== RUN   TestACPStopDoesNotTargetLoadedTurn/loaded
+--- PASS: TestACPStopDoesNotTargetLoadedTurn (0.00s)
+    --- PASS: TestACPStopDoesNotTargetLoadedTurn/loading (0.00s)
+    --- PASS: TestACPStopDoesNotTargetLoadedTurn/loaded (0.00s)
+=== RUN   TestACPStopBeforeAdmissionAcknowledgment
+=== RUN   TestACPStopBeforeAdmissionAcknowledgment/admitted
+=== RUN   TestACPStopBeforeAdmissionAcknowledgment/admission_unknown
+--- PASS: TestACPStopBeforeAdmissionAcknowledgment (0.01s)
+    --- PASS: TestACPStopBeforeAdmissionAcknowledgment/admitted (0.01s)
+    --- PASS: TestACPStopBeforeAdmissionAcknowledgment/admission_unknown (0.01s)
+=== RUN   TestACPCommittedReplyReplacesDivergentPreview
+--- PASS: TestACPCommittedReplyReplacesDivergentPreview (0.25s)
+=== RUN   TestLiveCursorDoesNotReplayRetriedAttempt
+--- PASS: TestLiveCursorDoesNotReplayRetriedAttempt (0.00s)
+=== RUN   TestACPRecoveryWhenTerminalWriteFails
+--- PASS: TestACPRecoveryWhenTerminalWriteFails (0.00s)
+=== RUN   TestShowSanitizesStateAndRequest
+--- PASS: TestShowSanitizesStateAndRequest (0.00s)
+=== RUN   TestChatSkipsInvalidHistoryRequest
+--- PASS: TestChatSkipsInvalidHistoryRequest (0.00s)
+=== RUN   TestSocketPathUsesCleanHome
+--- PASS: TestSocketPathUsesCleanHome (0.00s)
+=== RUN   TestReadSkill
+=== RUN   TestReadSkill/valid
+=== RUN   TestReadSkill/CRLF_and_BOM
+=== RUN   TestReadSkill/opaque_frontmatter
+=== RUN   TestReadSkill/size_limit
+=== RUN   TestReadSkill/oversize
+=== RUN   TestReadSkill/invalid_UTF-8
+=== RUN   TestReadSkill/NUL
+=== RUN   TestReadSkill/no_frontmatter
+=== RUN   TestReadSkill/not_an_opening_fence
+=== RUN   TestReadSkill/not_a_closing_fence
+=== RUN   TestReadSkill/empty_body
+--- PASS: TestReadSkill (0.01s)
+    --- PASS: TestReadSkill/valid (0.00s)
+    --- PASS: TestReadSkill/CRLF_and_BOM (0.00s)
+    --- PASS: TestReadSkill/opaque_frontmatter (0.00s)
+    --- PASS: TestReadSkill/size_limit (0.00s)
+    --- PASS: TestReadSkill/oversize (0.00s)
+    --- PASS: TestReadSkill/invalid_UTF-8 (0.00s)
+    --- PASS: TestReadSkill/NUL (0.00s)
+    --- PASS: TestReadSkill/no_frontmatter (0.00s)
+    --- PASS: TestReadSkill/not_an_opening_fence (0.00s)
+    --- PASS: TestReadSkill/not_a_closing_fence (0.00s)
+    --- PASS: TestReadSkill/empty_body (0.00s)
+=== RUN   TestReadSkillRejectsEscape
+--- PASS: TestReadSkillRejectsEscape (0.00s)
+=== RUN   TestReadSkillRejectsLinkedSkillsDirectory
+--- PASS: TestReadSkillRejectsLinkedSkillsDirectory (0.00s)
+=== RUN   TestReadSkillRejectsNonRegular
+--- PASS: TestReadSkillRejectsNonRegular (0.00s)
+=== RUN   TestTUIRecentHistory
+--- PASS: TestTUIRecentHistory (0.00s)
+=== RUN   TestTUIArchiveRows
+--- PASS: TestTUIArchiveRows (0.00s)
+=== RUN   TestTUISubmissionUncertainty
+=== RUN   TestTUISubmissionUncertainty/lost_acknowledgment,_committed
+=== RUN   TestTUISubmissionUncertainty/lost_acknowledgment,_not_found
+=== RUN   TestTUISubmissionUncertainty/accepted,_wait_failed
+--- PASS: TestTUISubmissionUncertainty (0.00s)
+    --- PASS: TestTUISubmissionUncertainty/lost_acknowledgment,_committed (0.00s)
+    --- PASS: TestTUISubmissionUncertainty/lost_acknowledgment,_not_found (0.00s)
+    --- PASS: TestTUISubmissionUncertainty/accepted,_wait_failed (0.00s)
+=== RUN   TestTUIHistoryFailureBlocksSubmission
+--- PASS: TestTUIHistoryFailureBlocksSubmission (0.00s)
+PASS
+ok  	github.com/NevrLabs/arclet/cmd/arclet	1.783s
+=== RUN   TestCancelAdmission
+=== RUN   TestCancelAdmission/queued
+    cancel_test.go:19: ERROR: could not read blocks 48..63 in file "base/1/2838": No such file or directory (SQLSTATE 58P01)
+=== RUN   TestCancelAdmission/streaming
+    cancel_test.go:19: ERROR: could not read blocks 32..32 in file "base/1/2691": No such file or directory (SQLSTATE 58P01)
+=== RUN   TestCancelAdmission/cancel_wins
+    cancel_test.go:19: ERROR: could not read blocks 48..63 in file "base/1/1249": No such file or directory (SQLSTATE 58P01)
+=== RUN   TestCancelAdmission/commit_wins
+    cancel_test.go:19: ERROR: could not read blocks 48..63 in file "base/1/1255": No such file or directory (SQLSTATE 58P01)
+--- FAIL: TestCancelAdmission (0.10s)
+    --- FAIL: TestCancelAdmission/queued (0.02s)
+    --- FAIL: TestCancelAdmission/streaming (0.02s)
+    --- FAIL: TestCancelAdmission/cancel_wins (0.03s)
+    --- FAIL: TestCancelAdmission/commit_wins (0.02s)
+=== RUN   TestConversationSurvivesReopen
+    conversation_test.go:16: ERROR: could not load library "/Users/rpw/.cache/arclet-spike/postgresql-18.7.0-aarch64-apple-darwin/lib/plpgsql.dylib": dlopen(/Users/rpw/.cache/arclet-spike/postgresql-18.7.0-aarch64-apple-darwin/lib/plpgsql.dylib, 0x000A): tried: '/Users/rpw/.cache/arclet-spike/postgresql-18.7.0-aarch64-apple-darwin/lib/plpgsql.dylib' (open() failed with errno=23), '/System/Volumes/Preboot/Cryptexes/OS/Users/rpw/.cache/arclet-spike/postgresql-18.7.0-aarch64-apple-darwin/lib/plpgsql.dylib' (no such file), '/Users/rpw/.cache/arclet-spike/postgresql-18.7.0-aarch64-apple-darwin/lib/plpgsql.dylib' (open() failed with errno=23) (SQLSTATE 53000)
+--- FAIL: TestConversationSurvivesReopen (0.05s)
+=== RUN   TestAdmittedTurnKeepsSkillOnRetry
+    conversation_test.go:56: failed to connect to `user=arclet database=postgres`: /private/tmp/apg.4VjWVS/sock/.s.PGSQL.54329 (/private/tmp/apg.4VjWVS/sock): failed to write startup message: write failed: write unix ->/private/tmp/apg.4VjWVS/sock/.s.PGSQL.54329: write: broken pipe
+--- FAIL: TestAdmittedTurnKeepsSkillOnRetry (0.00s)
+=== RUN   TestAdmission
+    engine_test.go:82: failed to connect to `user=arclet database=postgres`: /private/tmp/apg.4VjWVS/sock/.s.PGSQL.54329 (/private/tmp/apg.4VjWVS/sock): failed to receive message: unexpected EOF
+--- FAIL: TestAdmission (0.11s)
+=== RUN   TestAdmissionRollsBackIfOutboxFails
+    engine_test.go:135: failed to connect to `user=arclet database=postgres`: /private/tmp/apg.4VjWVS/sock/.s.PGSQL.54329 (/private/tmp/apg.4VjWVS/sock): dial error: dial unix /private/tmp/apg.4VjWVS/sock/.s.PGSQL.54329: socket: too many open files in system
+--- FAIL: TestAdmissionRollsBackIfOutboxFails (0.00s)
+=== RUN   TestSignals
+    engine_test.go:160: failed to connect to `user=arclet database=postgres`: /private/tmp/apg.4VjWVS/sock/.s.PGSQL.54329 (/private/tmp/apg.4VjWVS/sock): dial error: dial unix /private/tmp/apg.4VjWVS/sock/.s.PGSQL.54329: socket: too many open files in system
+--- FAIL: TestSignals (0.00s)
+=== RUN   TestTimeoutRacesSignal
+    engine_test.go:254: failed to connect to `user=arclet database=postgres`: /private/tmp/apg.4VjWVS/sock/.s.PGSQL.54329 (/private/tmp/apg.4VjWVS/sock): dial error: dial unix /private/tmp/apg.4VjWVS/sock/.s.PGSQL.54329: socket: too many open files in system
+--- FAIL: TestTimeoutRacesSignal (0.00s)
+=== RUN   TestLeaseFence
+    engine_test.go:318: failed to connect to `user=arclet database=postgres`: /private/tmp/apg.4VjWVS/sock/.s.PGSQL.54329 (/private/tmp/apg.4VjWVS/sock): dial error: dial unix /private/tmp/apg.4VjWVS/sock/.s.PGSQL.54329: socket: too many open files in system
+--- FAIL: TestLeaseFence (0.00s)
+=== RUN   TestLeaseLockOrders
+    engine_test.go:460: failed to connect to `user=arclet database=postgres`: /private/tmp/apg.4VjWVS/sock/.s.PGSQL.54329 (/private/tmp/apg.4VjWVS/sock): dial error: dial unix /private/tmp/apg.4VjWVS/sock/.s.PGSQL.54329: socket: too many open files in system
+--- FAIL: TestLeaseLockOrders (0.00s)
+=== RUN   TestSelfFence
+    engine_test.go:597: failed to connect to `user=arclet database=postgres`: /private/tmp/apg.4VjWVS/sock/.s.PGSQL.54329 (/private/tmp/apg.4VjWVS/sock): dial error: dial unix /private/tmp/apg.4VjWVS/sock/.s.PGSQL.54329: socket: too many open files in system
+--- FAIL: TestSelfFence (0.00s)
+=== RUN   TestAttemptsReconcile
+    engine_test.go:676: failed to connect to `user=arclet database=postgres`: /private/tmp/apg.4VjWVS/sock/.s.PGSQL.54329 (/private/tmp/apg.4VjWVS/sock): dial error: dial unix /private/tmp/apg.4VjWVS/sock/.s.PGSQL.54329: socket: too many open files in system
+--- FAIL: TestAttemptsReconcile (0.00s)
+=== RUN   TestCrashLimit
+    engine_test.go:741: failed to connect to `user=arclet database=postgres`: /private/tmp/apg.4VjWVS/sock/.s.PGSQL.54329 (/private/tmp/apg.4VjWVS/sock): dial error: dial unix /private/tmp/apg.4VjWVS/sock/.s.PGSQL.54329: socket: too many open files in system
+--- FAIL: TestCrashLimit (0.00s)
+=== RUN   TestDrain
+    engine_test.go:785: failed to connect to `user=arclet database=postgres`: /private/tmp/apg.4VjWVS/sock/.s.PGSQL.54329 (/private/tmp/apg.4VjWVS/sock): dial error: dial unix /private/tmp/apg.4VjWVS/sock/.s.PGSQL.54329: socket: too many open files in system
+--- FAIL: TestDrain (0.00s)
+=== RUN   TestReplay
+    engine_test.go:885: failed to connect to `user=arclet database=postgres`: /private/tmp/apg.4VjWVS/sock/.s.PGSQL.54329 (/private/tmp/apg.4VjWVS/sock): dial error: dial unix /private/tmp/apg.4VjWVS/sock/.s.PGSQL.54329: socket: too many open files in system
+--- FAIL: TestReplay (0.00s)
+=== RUN   TestStreamThresholds
+    engine_test.go:1042: failed to connect to `user=arclet database=postgres`: /private/tmp/apg.4VjWVS/sock/.s.PGSQL.54329 (/private/tmp/apg.4VjWVS/sock): dial error: dial unix /private/tmp/apg.4VjWVS/sock/.s.PGSQL.54329: socket: too many open files in system
+--- FAIL: TestStreamThresholds (0.00s)
+=== RUN   TestStreamCancelDeadline
+    engine_test.go:1127: failed to connect to `user=arclet database=postgres`: /private/tmp/apg.4VjWVS/sock/.s.PGSQL.54329 (/private/tmp/apg.4VjWVS/sock): dial error: dial unix /private/tmp/apg.4VjWVS/sock/.s.PGSQL.54329: socket: too many open files in system
+--- FAIL: TestStreamCancelDeadline (0.00s)
+=== RUN   TestStreamProgressResetsDeadline
+    engine_test.go:1185: failed to connect to `user=arclet database=postgres`: /private/tmp/apg.4VjWVS/sock/.s.PGSQL.54329 (/private/tmp/apg.4VjWVS/sock): dial error: dial unix /private/tmp/apg.4VjWVS/sock/.s.PGSQL.54329: socket: too many open files in system
+--- FAIL: TestStreamProgressResetsDeadline (0.00s)
+=== RUN   TestStreamQueuedCommitBeatsDeadline
+    engine_test.go:1226: failed to connect to `user=arclet database=postgres`: /private/tmp/apg.4VjWVS/sock/.s.PGSQL.54329 (/private/tmp/apg.4VjWVS/sock): dial error: dial unix /private/tmp/apg.4VjWVS/sock/.s.PGSQL.54329: socket: too many open files in system
+--- FAIL: TestStreamQueuedCommitBeatsDeadline (0.00s)
+=== RUN   TestStreamCancelDoesNotHangOnCheckpoint
+    engine_test.go:1285: failed to connect to `user=arclet database=postgres`: /private/tmp/apg.4VjWVS/sock/.s.PGSQL.54329 (/private/tmp/apg.4VjWVS/sock): dial error: dial unix /private/tmp/apg.4VjWVS/sock/.s.PGSQL.54329: socket: too many open files in system
+--- FAIL: TestStreamCancelDoesNotHangOnCheckpoint (0.00s)
+=== RUN   TestRecoveryRunsTwice
+    engine_test.go:1314: failed to connect to `user=arclet database=postgres`: /private/tmp/apg.4VjWVS/sock/.s.PGSQL.54329 (/private/tmp/apg.4VjWVS/sock): dial error: dial unix /private/tmp/apg.4VjWVS/sock/.s.PGSQL.54329: socket: too many open files in system
+--- FAIL: TestRecoveryRunsTwice (0.00s)
+=== RUN   TestNotifyLatency
+    engine_test.go:1347: failed to connect to `user=arclet database=postgres`: /private/tmp/apg.4VjWVS/sock/.s.PGSQL.54329 (/private/tmp/apg.4VjWVS/sock): dial error: dial unix /private/tmp/apg.4VjWVS/sock/.s.PGSQL.54329: socket: too many open files in system
+--- FAIL: TestNotifyLatency (0.00s)
+=== RUN   TestHelperProcess
+    engine_test.go:1414: helper only
+--- SKIP: TestHelperProcess (0.00s)
+=== RUN   TestKill9
+    engine_test.go:1435: failed to connect to `user=arclet database=postgres`: /private/tmp/apg.4VjWVS/sock/.s.PGSQL.54329 (/private/tmp/apg.4VjWVS/sock): dial error: dial unix /private/tmp/apg.4VjWVS/sock/.s.PGSQL.54329: socket: too many open files in system
+--- FAIL: TestKill9 (0.00s)
+=== RUN   TestConnectTransport
+=== RUN   TestConnectTransport/unix
+=== RUN   TestConnectTransport/localhost
+=== RUN   TestConnectTransport/loopback-v4
+=== RUN   TestConnectTransport/loopback-v6
+=== RUN   TestConnectTransport/mapped-loopback
+=== RUN   TestConnectTransport/remote-default
+=== RUN   TestConnectTransport/remote-disable
+=== RUN   TestConnectTransport/remote-require
+=== RUN   TestConnectTransport/remote-allow
+=== RUN   TestConnectTransport/remote-verify-ca
+=== RUN   TestConnectTransport/remote-verify-full
+=== RUN   TestConnectTransport/remote-fallback
+=== RUN   TestConnectTransport/verified-fallback
+--- PASS: TestConnectTransport (0.00s)
+    --- PASS: TestConnectTransport/unix (0.00s)
+    --- PASS: TestConnectTransport/localhost (0.00s)
+    --- PASS: TestConnectTransport/loopback-v4 (0.00s)
+    --- PASS: TestConnectTransport/loopback-v6 (0.00s)
+    --- PASS: TestConnectTransport/mapped-loopback (0.00s)
+    --- PASS: TestConnectTransport/remote-default (0.00s)
+    --- PASS: TestConnectTransport/remote-disable (0.00s)
+    --- PASS: TestConnectTransport/remote-require (0.00s)
+    --- PASS: TestConnectTransport/remote-allow (0.00s)
+    --- PASS: TestConnectTransport/remote-verify-ca (0.00s)
+    --- PASS: TestConnectTransport/remote-verify-full (0.00s)
+    --- PASS: TestConnectTransport/remote-fallback (0.00s)
+    --- PASS: TestConnectTransport/verified-fallback (0.00s)
+=== RUN   TestConnectPinsSearchPath
+    hardening_test.go:56: failed to connect to `user=arclet database=postgres`: /private/tmp/apg.4VjWVS/sock/.s.PGSQL.54329 (/private/tmp/apg.4VjWVS/sock): dial error: dial unix /private/tmp/apg.4VjWVS/sock/.s.PGSQL.54329: socket: too many open files in system
+--- FAIL: TestConnectPinsSearchPath (0.00s)
+=== RUN   TestReadySessionsBound
+    hardening_test.go:62: failed to connect to `user=arclet database=postgres`: /private/tmp/apg.4VjWVS/sock/.s.PGSQL.54329 (/private/tmp/apg.4VjWVS/sock): failed to receive message: unexpected EOF
+--- FAIL: TestReadySessionsBound (0.11s)
+=== RUN   TestTaskHistoryIndex
+    hardening_test.go:78: failed to connect to `user=arclet database=postgres`: /private/tmp/apg.4VjWVS/sock/.s.PGSQL.54329 (/private/tmp/apg.4VjWVS/sock): dial error: dial unix /private/tmp/apg.4VjWVS/sock/.s.PGSQL.54329: socket: too many open files in system
+--- FAIL: TestTaskHistoryIndex (0.00s)
+=== RUN   TestSubmissionRequestIDConstraint
+    hardening_test.go:86: failed to connect to `user=arclet database=postgres`: /private/tmp/apg.4VjWVS/sock/.s.PGSQL.54329 (/private/tmp/apg.4VjWVS/sock): dial error: dial unix /private/tmp/apg.4VjWVS/sock/.s.PGSQL.54329: socket: too many open files in system
+--- FAIL: TestSubmissionRequestIDConstraint (0.00s)
+=== RUN   TestS2Memory
+    s2_test.go:35: set ARCLET_S2=1
+--- SKIP: TestS2Memory (0.00s)
+=== RUN   TestScheduleReviewFixes
+    schedule_fix_test.go:13: failed to connect to `user=arclet database=postgres`: /private/tmp/apg.4VjWVS/sock/.s.PGSQL.54329 (/private/tmp/apg.4VjWVS/sock): dial error: dial unix /private/tmp/apg.4VjWVS/sock/.s.PGSQL.54329: socket: too many open files in system
+--- FAIL: TestScheduleReviewFixes (0.00s)
+=== RUN   TestCronParse
+=== RUN   TestCronParse/field_masks
+=== RUN   TestCronParse/errors
+=== RUN   TestCronParse/next_runs
+=== RUN   TestCronParse/fall-back_repeat_fires_once
+--- PASS: TestCronParse (0.09s)
+    --- PASS: TestCronParse/field_masks (0.00s)
+    --- PASS: TestCronParse/errors (0.00s)
+    --- PASS: TestCronParse/next_runs (0.09s)
+    --- PASS: TestCronParse/fall-back_repeat_fires_once (0.00s)
+=== RUN   TestScheduleFire
+    schedule_test.go:141: failed to connect to `user=arclet database=s1_38470_31`: /private/tmp/apg.4VjWVS/sock/.s.PGSQL.54329 (/private/tmp/apg.4VjWVS/sock): failed to receive message: unexpected EOF
+--- FAIL: TestScheduleFire (0.03s)
+=== RUN   TestScheduleRace
+    schedule_test.go:249: failed to connect to `user=arclet database=postgres`: /private/tmp/apg.4VjWVS/sock/.s.PGSQL.54329 (/private/tmp/apg.4VjWVS/sock): failed to receive message: unexpected EOF
+--- FAIL: TestScheduleRace (0.00s)
+=== RUN   TestScheduleClaimReplay
+    schedule_test.go:288: failed to connect to `user=arclet database=postgres`: /private/tmp/apg.4VjWVS/sock/.s.PGSQL.54329 (/private/tmp/apg.4VjWVS/sock): failed to receive message: unexpected EOF
+--- FAIL: TestScheduleClaimReplay (0.00s)
+=== RUN   TestSchedulePauseDelete
+    schedule_test.go:309: failed to connect to `user=arclet database=postgres`: /private/tmp/apg.4VjWVS/sock/.s.PGSQL.54329 (/private/tmp/apg.4VjWVS/sock): failed to receive message: unexpected EOF
+--- FAIL: TestSchedulePauseDelete (0.00s)
+=== RUN   TestSchedulePoisonRow
+    schedule_test.go:359: failed to connect to `user=arclet database=postgres`: /private/tmp/apg.4VjWVS/sock/.s.PGSQL.54329 (/private/tmp/apg.4VjWVS/sock): failed to receive message: unexpected EOF
+--- FAIL: TestSchedulePoisonRow (0.00s)
+=== RUN   TestScheduleSQLErrorIsolated
+    schedule_test.go:385: failed to connect to `user=arclet database=postgres`: /private/tmp/apg.4VjWVS/sock/.s.PGSQL.54329 (/private/tmp/apg.4VjWVS/sock): failed to receive message: unexpected EOF
+--- FAIL: TestScheduleSQLErrorIsolated (0.00s)
+=== RUN   TestScheduleBacklogCoalesces
+    schedule_test.go:412: failed to connect to `user=arclet database=postgres`: /private/tmp/apg.4VjWVS/sock/.s.PGSQL.54329 (/private/tmp/apg.4VjWVS/sock): failed to receive message: unexpected EOF
+--- FAIL: TestScheduleBacklogCoalesces (0.00s)
+FAIL
+FAIL	github.com/NevrLabs/arclet/internal/engine	2.415s
+=== RUN   TestScaffoldRowsNeverImported
+    hermes_test.go:49: PRAGMA journal_mode=WAL: unable to open database file (14)
+    testing.go:1464: TempDir RemoveAll cleanup: openfdat /var/folders/4f/pnk8mfhx4318mtwl3tn6z2c40000gp/T/TestScaffoldRowsNeverImported3056471182: too many open files in system
+--- FAIL: TestScaffoldRowsNeverImported (0.00s)
+=== RUN   TestOlderStoreWithoutLaterColumns
+    hermes_test.go:74: PRAGMA journal_mode=WAL: unable to open database file (14)
+    testing.go:1464: TempDir RemoveAll cleanup: openfdat /var/folders/4f/pnk8mfhx4318mtwl3tn6z2c40000gp/T/TestOlderStoreWithoutLaterColumns4095879672: too many open files in system
+--- FAIL: TestOlderStoreWithoutLaterColumns (0.00s)
+=== RUN   TestRefusesUnsafeSources
+    hermes_test.go:85: PRAGMA journal_mode=WAL: unable to open database file (14)
+    testing.go:1464: TempDir RemoveAll cleanup: openfdat /var/folders/4f/pnk8mfhx4318mtwl3tn6z2c40000gp/T/TestRefusesUnsafeSources1505991101: too many open files in system
+--- FAIL: TestRefusesUnsafeSources (0.00s)
+=== RUN   TestRunLimits
+    hermes_test.go:128: PRAGMA journal_mode=WAL: unable to open database file (14)
+    testing.go:1464: TempDir RemoveAll cleanup: openfdat /var/folders/4f/pnk8mfhx4318mtwl3tn6z2c40000gp/T/TestRunLimits980771891: too many open files in system
+--- FAIL: TestRunLimits (0.00s)
+FAIL
+FAIL	github.com/NevrLabs/arclet/internal/importer	2.303s
+=== RUN   TestWire
+--- PASS: TestWire (0.00s)
+=== RUN   TestStreamFailures
+=== RUN   TestStreamFailures/missing_DONE
+=== RUN   TestStreamFailures/undelimited_DONE
+=== RUN   TestStreamFailures/provider_error
+=== RUN   TestStreamFailures/named_error
+=== RUN   TestStreamFailures/malformed
+=== RUN   TestStreamFailures/null_choice
+=== RUN   TestStreamFailures/NUL_text
+=== RUN   TestStreamFailures/tool_delta
+=== RUN   TestStreamFailures/legacy_delta
+=== RUN   TestStreamFailures/tool_finish
+=== RUN   TestStreamFailures/token_limit
+=== RUN   TestStreamFailures/oversize_line
+=== RUN   TestStreamFailures/oversize_multiline
+--- PASS: TestStreamFailures (0.01s)
+    --- PASS: TestStreamFailures/missing_DONE (0.00s)
+    --- PASS: TestStreamFailures/undelimited_DONE (0.00s)
+    --- PASS: TestStreamFailures/provider_error (0.00s)
+    --- PASS: TestStreamFailures/named_error (0.00s)
+    --- PASS: TestStreamFailures/malformed (0.00s)
+    --- PASS: TestStreamFailures/null_choice (0.00s)
+    --- PASS: TestStreamFailures/NUL_text (0.00s)
+    --- PASS: TestStreamFailures/tool_delta (0.00s)
+    --- PASS: TestStreamFailures/legacy_delta (0.00s)
+    --- PASS: TestStreamFailures/tool_finish (0.00s)
+    --- PASS: TestStreamFailures/token_limit (0.00s)
+    --- PASS: TestStreamFailures/oversize_line (0.00s)
+    --- PASS: TestStreamFailures/oversize_multiline (0.00s)
+=== RUN   TestOpenFailures
+=== RUN   TestOpenFailures/redirect
+=== RUN   TestOpenFailures/status
+=== RUN   TestOpenFailures/media_type
+=== RUN   TestOpenFailures/external_HTTP
+=== RUN   TestOpenFailures/userinfo
+=== RUN   TestOpenFailures/invalid_role
+=== RUN   TestOpenFailures/invalid_content
+=== RUN   TestOpenFailures/unexpected_options
+--- PASS: TestOpenFailures (0.00s)
+    --- PASS: TestOpenFailures/redirect (0.00s)
+    --- PASS: TestOpenFailures/status (0.00s)
+    --- PASS: TestOpenFailures/media_type (0.00s)
+    --- PASS: TestOpenFailures/external_HTTP (0.00s)
+    --- PASS: TestOpenFailures/userinfo (0.00s)
+    --- PASS: TestOpenFailures/invalid_role (0.00s)
+    --- PASS: TestOpenFailures/invalid_content (0.00s)
+    --- PASS: TestOpenFailures/unexpected_options (0.00s)
+=== RUN   TestCompletionTextBound
+--- PASS: TestCompletionTextBound (0.00s)
+=== RUN   TestStopStream
+=== RUN   TestStopStream/cancel
+=== RUN   TestStopStream/close
+--- PASS: TestStopStream (0.00s)
+    --- PASS: TestStopStream/cancel (0.00s)
+    --- PASS: TestStopStream/close (0.00s)
+PASS
+ok  	github.com/NevrLabs/arclet/internal/openai	0.505s
+=== RUN   TestReadToken
+=== RUN   TestReadToken/raw
+=== RUN   TestReadToken/LF
+=== RUN   TestReadToken/CRLF
+=== RUN   TestReadToken/max
+=== RUN   TestReadToken/max_with_CRLF
+=== RUN   TestReadToken/oversize
+=== RUN   TestReadToken/oversize_with_CRLF
+=== RUN   TestReadToken/empty
+=== RUN   TestReadToken/empty_with_CRLF
+=== RUN   TestReadToken/second_line
+=== RUN   TestReadToken/extra_newline
+=== RUN   TestReadToken/bare_CR
+=== RUN   TestReadToken/space
+=== RUN   TestReadToken/tab
+=== RUN   TestReadToken/NUL
+=== RUN   TestReadToken/DEL
+=== RUN   TestReadToken/non_ASCII
+--- PASS: TestReadToken (0.00s)
+    --- PASS: TestReadToken/raw (0.00s)
+    --- PASS: TestReadToken/LF (0.00s)
+    --- PASS: TestReadToken/CRLF (0.00s)
+    --- PASS: TestReadToken/max (0.00s)
+    --- PASS: TestReadToken/max_with_CRLF (0.00s)
+    --- PASS: TestReadToken/oversize (0.00s)
+    --- PASS: TestReadToken/oversize_with_CRLF (0.00s)
+    --- PASS: TestReadToken/empty (0.00s)
+    --- PASS: TestReadToken/empty_with_CRLF (0.00s)
+    --- PASS: TestReadToken/second_line (0.00s)
+    --- PASS: TestReadToken/extra_newline (0.00s)
+    --- PASS: TestReadToken/bare_CR (0.00s)
+    --- PASS: TestReadToken/space (0.00s)
+    --- PASS: TestReadToken/tab (0.00s)
+    --- PASS: TestReadToken/NUL (0.00s)
+    --- PASS: TestReadToken/DEL (0.00s)
+    --- PASS: TestReadToken/non_ASCII (0.00s)
+=== RUN   TestSealWireFormat
+--- PASS: TestSealWireFormat (0.00s)
+=== RUN   TestUnsealRejectsInvalidRecords
+=== RUN   TestUnsealRejectsInvalidRecords/wrong_name
+=== RUN   TestUnsealRejectsInvalidRecords/wrong_key
+=== RUN   TestUnsealRejectsInvalidRecords/short_key
+=== RUN   TestUnsealRejectsInvalidRecords/tampered_nonce
+=== RUN   TestUnsealRejectsInvalidRecords/tampered_tag
+=== RUN   TestUnsealRejectsInvalidRecords/missing_bytes
+=== RUN   TestUnsealRejectsInvalidRecords/truncated_tag
+=== RUN   TestUnsealRejectsInvalidRecords/authenticated_empty
+=== RUN   TestUnsealRejectsInvalidRecords/authenticated_oversize
+=== RUN   TestUnsealRejectsInvalidRecords/authenticated_space
+--- PASS: TestUnsealRejectsInvalidRecords (0.00s)
+    --- PASS: TestUnsealRejectsInvalidRecords/wrong_name (0.00s)
+    --- PASS: TestUnsealRejectsInvalidRecords/wrong_key (0.00s)
+    --- PASS: TestUnsealRejectsInvalidRecords/short_key (0.00s)
+    --- PASS: TestUnsealRejectsInvalidRecords/tampered_nonce (0.00s)
+    --- PASS: TestUnsealRejectsInvalidRecords/tampered_tag (0.00s)
+    --- PASS: TestUnsealRejectsInvalidRecords/missing_bytes (0.00s)
+    --- PASS: TestUnsealRejectsInvalidRecords/truncated_tag (0.00s)
+    --- PASS: TestUnsealRejectsInvalidRecords/authenticated_empty (0.00s)
+    --- PASS: TestUnsealRejectsInvalidRecords/authenticated_oversize (0.00s)
+    --- PASS: TestUnsealRejectsInvalidRecords/authenticated_space (0.00s)
+=== RUN   TestInitKeyDoesNotOverwrite
+--- PASS: TestInitKeyDoesNotOverwrite (0.04s)
+=== RUN   TestInitKeyRetriesDirectorySync
+=== RUN   TestInitKeyRetriesDirectorySync/keys
+=== RUN   TestInitKeyRetriesDirectorySync/home
+--- PASS: TestInitKeyRetriesDirectorySync (0.01s)
+    --- PASS: TestInitKeyRetriesDirectorySync/keys (0.01s)
+    --- PASS: TestInitKeyRetriesDirectorySync/home (0.01s)
+=== RUN   TestReadKeyRejectsUnsafePaths
+=== RUN   TestReadKeyRejectsUnsafePaths/missing
+=== RUN   TestReadKeyRejectsUnsafePaths/directory_mode
+=== RUN   TestReadKeyRejectsUnsafePaths/file_mode
+=== RUN   TestReadKeyRejectsUnsafePaths/short_file
+=== RUN   TestReadKeyRejectsUnsafePaths/long_file
+=== RUN   TestReadKeyRejectsUnsafePaths/directory_symlink
+=== RUN   TestReadKeyRejectsUnsafePaths/file_symlink
+=== RUN   TestReadKeyRejectsUnsafePaths/FIFO
+--- PASS: TestReadKeyRejectsUnsafePaths (0.01s)
+    --- PASS: TestReadKeyRejectsUnsafePaths/missing (0.00s)
+    --- PASS: TestReadKeyRejectsUnsafePaths/directory_mode (0.00s)
+    --- PASS: TestReadKeyRejectsUnsafePaths/file_mode (0.00s)
+    --- PASS: TestReadKeyRejectsUnsafePaths/short_file (0.00s)
+    --- PASS: TestReadKeyRejectsUnsafePaths/long_file (0.00s)
+    --- PASS: TestReadKeyRejectsUnsafePaths/directory_symlink (0.00s)
+    --- PASS: TestReadKeyRejectsUnsafePaths/file_symlink (0.00s)
+    --- PASS: TestReadKeyRejectsUnsafePaths/FIFO (0.00s)
+PASS
+ok  	github.com/NevrLabs/arclet/internal/secrets	1.052s
+FAIL
+exit=1

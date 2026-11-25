@@ -1,0 +1,94 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestEditorRevokeBeforeInsert(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 12*time.Second)
+	defer cancel()
+	opened, release := make(chan struct{}, 1), make(chan struct{})
+	e, client := editorHTTPFixture(t, func(ctx context.Context, _ json.RawMessage) (io.ReadCloser, error) {
+		opened <- struct{}{}
+		select {
+		case <-release:
+			return io.NopCloser(strings.NewReader("fixture answer")), nil
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	})
+	const base = "http://arclet/session/before-insert"
+	const token = "0123456789abcdef0123456789abcdef" // synthetic
+	stepMust(t, e.CreateSession(ctx, "before-insert"))
+	lock, err := e.Pool.Begin(ctx)
+	stepMust(t, err)
+	defer lock.Rollback(context.WithoutCancel(ctx))
+	const lockSQL = `SELECT 1 FROM arclet_core.session WHERE id=$1 FOR NO KEY UPDATE`
+	_, err = lock.Exec(ctx, lockSQL, "before-insert")
+	stepMust(t, err)
+
+	var ack struct {
+		Request        string `json:"request"`
+		EditorAccepted *bool  `json:"editorAccepted"`
+	}
+	submitted := make(chan error, 1)
+	go func() {
+		submitted <- exchangeEditor(ctx, client, http.MethodPost, base, &turn{Request: "root", Prompt: "hello"}, &ack, token, http.StatusAccepted)
+	}()
+	stepWait(t, "staged admission waiting for its session lock", func() bool {
+		var waiting bool
+		stepMust(t, e.Pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_stat_activity
+			WHERE datname=current_database() AND wait_event_type='Lock' AND query=$1)`, lockSQL).Scan(&waiting))
+		return waiting
+	})
+	const root = `FROM arclet_core.submission s JOIN arclet_core.task t ON t.id=s.task_id
+		WHERE s.session_id='before-insert' AND s.request_id='root'`
+	post := func(suffix string, want int) {
+		t.Helper()
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, base+suffix, nil)
+		stepMust(t, err)
+		req.Header.Set(editorTokenHeader, token)
+		resp, err := client.Do(req)
+		stepMust(t, err)
+		defer resp.Body.Close()
+		if resp.StatusCode != want {
+			t.Fatalf("%s: HTTP %d, want %d", suffix, resp.StatusCode, want)
+		}
+	}
+	post("/root/editor/revoke", http.StatusNoContent)
+	post("/root/editor/revoke", http.StatusNotFound)
+	var visible bool
+	stepMust(t, e.Pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 `+root+`)`).Scan(&visible))
+	if visible {
+		t.Fatal("submission became visible while its admission was blocked")
+	}
+	stepMust(t, lock.Commit(ctx))
+	select {
+	case err := <-submitted:
+		stepMust(t, err)
+	case <-ctx.Done():
+		t.Fatal("admission did not complete after releasing its lock")
+	}
+	if ack.Request != "root" || ack.EditorAccepted != nil {
+		t.Fatal("original admission did not commit as text-only")
+	}
+	select {
+	case <-opened:
+	case <-ctx.Done():
+		t.Fatal("revoked admission did not open its text model")
+	}
+	post("/root/live", http.StatusNotFound)
+	close(release)
+	stepWait(t, "one answer on the original root", func() bool {
+		var settled bool
+		stepMust(t, e.Pool.QueryRow(ctx, `SELECT t.state='done' AND coalesce(t.result->>'text'='fixture answer',false)
+			AND (SELECT count(*) FROM arclet_core.entry WHERE task_id=t.id AND kind='answer')=1 `+root).Scan(&settled))
+		return settled
+	})
+}

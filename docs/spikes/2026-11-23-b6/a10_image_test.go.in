@@ -1,0 +1,404 @@
+package engine
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/binary"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"hash/crc32"
+	"image/png"
+	"io"
+	"net"
+	"os"
+	"strconv"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+const (
+	a10Session = "a10"
+	a10Caption = "inspect the sample"
+	a10PNG     = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC"
+	a10Answer  = "a10 fixture answer"
+)
+
+// The runner stages the GREEN-only binding separately. RED compiles against
+// unchanged product bytes and never configures a profile or starts a worker.
+var a10Configure func(*testing.T, *Engine)
+
+type a10Part struct {
+	Type string `json:"type"`
+	MIME string `json:"mimeType,omitempty"`
+	Data string `json:"data,omitempty"`
+	Text string `json:"text,omitempty"`
+}
+
+func a10Input(caption string, parts ...a10Part) json.RawMessage {
+	return mustJSON(struct {
+		Prompt  string    `json:"prompt"`
+		Version int       `json:"parts_version"`
+		Parts   []a10Part `json:"parts"`
+	}{caption, 1, parts})
+}
+
+func a10Image(data string) a10Part { return a10Part{Type: "image", MIME: "image/png", Data: data} }
+
+type a10Fixture struct {
+	dsn     string
+	e, read *Engine
+}
+
+func a10Setup(t *testing.T) a10Fixture {
+	t.Helper()
+	if os.Getenv("ARCLET_TEST_DSN") == "" {
+		t.Fatal("setup: disposable PostgreSQL DSN required")
+	}
+	dsn := newDB(t)
+	f := a10Fixture{dsn, newEngine(t, dsn, "a10-admission", fastLimits()), newEngine(t, dsn, "a10-observer", fastLimits())}
+	must(t, f.e.CreateSession(t.Context(), a10Session))
+	return f
+}
+
+func (f a10Fixture) submit(t *testing.T, request string, input any) int64 {
+	t.Helper()
+	id, err := f.e.Submit(t.Context(), a10Session, request, TurnKind, input)
+	must(t, err)
+	if id <= 0 {
+		t.Fatal("no acknowledged task ID")
+	}
+	return id
+}
+
+func (f a10Fixture) admitted(t *testing.T, request, caption string, id int64) {
+	t.Helper()
+	wantEq(t, "exact ready root and submission", q[int](t, f.read, `SELECT count(*)::int
+		FROM arclet_core.task t JOIN arclet_core.submission s ON s.task_id=t.id AND s.session_id=t.session_id
+		WHERE t.id=$1 AND t.session_id=$2 AND s.request_id=$3 AND t.kind='turn'
+		AND t.parent_id IS NULL AND t.state='ready' AND t.phase=0 AND t.result IS NULL`, id, a10Session, request), 1)
+	wantEq(t, "unchanged caption", q[string](t, f.read, `SELECT input->>'prompt' FROM arclet_core.task WHERE id=$1`, id), caption)
+	policy := q[string](t, f.read, `SELECT (input->'context_budget')::text FROM arclet_core.task WHERE id=$1`, id)
+	var budget contextPolicy
+	must(t, json.Unmarshal([]byte(policy), &budget))
+	wantEq(t, "valid server-owned default A6 policy", budget, defaultContextPolicy())
+	wantEq(t, "one inbox", q[int](t, f.read, `SELECT count(*)::int FROM arclet_core.entry WHERE task_id=$1 AND kind='inbox'`, id), 1)
+	wantEq(t, "one outbox for exact inbox mirror", q[int](t, f.read, `SELECT count(*)::int
+		FROM arclet_core.task t JOIN arclet_core.entry e ON e.task_id=t.id AND e.session_id=t.session_id
+		JOIN arclet_core.outbox o ON o.entry_id=e.id WHERE t.id=$1 AND e.kind='inbox'
+		AND e.body=jsonb_build_object('input', t.input, 'request_id', $2::text, 'kind', t.kind)`, id, request), 1)
+	wantEq(t, "zero attempts before worker", attempts(t, f.read, id), "")
+}
+
+// F1: the first expected RED is the committed image count, not an admission,
+// SQL, compile, format, timeout or missing-schema failure.
+func TestA10AdmittedImagePersists(t *testing.T) {
+	f := a10Setup(t)
+	green := os.Getenv("ARCLET_A10_IMAGE_MODE") == "green"
+	if green {
+		if a10Configure == nil {
+			t.Fatal("setup: missing GREEN profile binding")
+		}
+		a10Configure(t, f.e)
+	}
+	data, err := base64.StdEncoding.Strict().DecodeString(a10PNG)
+	must(t, err)
+	_, err = png.Decode(bytes.NewReader(data))
+	must(t, err)
+	input := json.RawMessage(`{"prompt":"inspect the sample","parts_version":1,"parts":[{"type":"text","text":"inspect the sample"},{"type":"image","mimeType":"image/png","data":"` + a10PNG + `"}]}`)
+	id := f.submit(t, "image", input)
+	text := f.submit(t, "text", a10Caption)
+	f.admitted(t, "image", a10Caption, id)
+	f.admitted(t, "text", a10Caption, text)
+	wantEq(t, "text-only input stays unversioned", q[bool](t, f.read, `SELECT NOT (input ?| ARRAY['parts','parts_version']) FROM arclet_core.task WHERE id=$1`, text), true)
+	wantEq(t, "committed image blocks for admitted turn", q[int](t, f.read, `SELECT count(*)::int FROM arclet_core.task t,
+		jsonb_array_elements(coalesce(t.input->'parts', '[]'::jsonb)) p WHERE t.id=$1 AND p->>'type'='image'`, id), 1)
+	if !green {
+		return
+	}
+	wantEq(t, "committed parts version", q[int](t, f.read, `SELECT (input->>'parts_version')::int FROM arclet_core.task WHERE id=$1`, id), 1)
+	var got []a10Part
+	must(t, json.Unmarshal([]byte(q[string](t, f.read, `SELECT (input->'parts')::text FROM arclet_core.task WHERE id=$1`, id)), &got))
+	wantEq(t, "ordered block count", len(got), 2)
+	wantEq(t, "first caption block", got[0], a10Part{Type: "text", Text: a10Caption})
+	wantEq(t, "second block kind and MIME", got[1].Type+":"+got[1].MIME, "image:image/png")
+	decoded, err := base64.StdEncoding.Strict().DecodeString(got[1].Data)
+	must(t, err)
+	wantEq(t, "original decoded image digest", sha256.Sum256(decoded), sha256.Sum256(data))
+}
+
+func (f a10Fixture) drive(t *testing.T, e *Engine) {
+	t.Helper()
+	l, err := e.Acquire(t.Context(), a10Session)
+	must(t, err)
+	defer func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		check(t, l.Release(ctx))
+	}()
+	must(t, l.Drive(t.Context()))
+}
+
+type a10Recorder struct{ calls []json.RawMessage }
+
+func (m *a10Recorder) Open(_ context.Context, raw json.RawMessage) (io.ReadCloser, error) {
+	m.calls = append(m.calls, bytes.Clone(raw))
+	return io.NopCloser(strings.NewReader(a10Answer)), nil
+}
+
+func (f a10Fixture) answer(t *testing.T, id int64) {
+	t.Helper()
+	wantJSON(t, f.read, id, `{"text":"a10 fixture answer"}`)
+	wantEq(t, "one terminal answer/outbox", q[int](t, f.read, `SELECT count(*)::int FROM arclet_core.entry e
+		JOIN arclet_core.outbox o ON o.entry_id=e.id WHERE e.task_id=$1 AND e.kind='answer'`, id), 1)
+}
+
+// F3: distinguish a real failed COMMIT from an actual COMMIT with a lost
+// reply; recover the exact structured intent even after support is withdrawn.
+func TestA10AdmissionCommitOrders(t *testing.T) {
+	for _, order := range []string{"rollback", "lost_commit_reply"} {
+		t.Run(order, func(t *testing.T) {
+			lost := order == "lost_commit_reply"
+			f := a10Setup(t)
+			a10Configure(t, f.e)
+			ctx := t.Context()
+			var dropped atomic.Int32
+			if lost {
+				cfg := f.e.Pool.Config()
+				dial := cfg.ConnConfig.DialFunc
+				cfg.ConnConfig.DialFunc = func(ctx context.Context, network, addr string) (net.Conn, error) {
+					c, err := dial(ctx, network, addr)
+					if err != nil {
+						return nil, err
+					}
+					return &dropCommitReply{Conn: c, dropped: &dropped}, nil
+				}
+				pool, err := pgxpool.NewWithConfig(ctx, cfg)
+				must(t, err)
+				t.Cleanup(pool.Close)
+				f.e.Pool = pool
+			} else {
+				_, err := f.e.Pool.Exec(ctx, `CREATE FUNCTION arclet_core.a10_break_commit() RETURNS trigger LANGUAGE plpgsql AS $$
+					BEGIN RAISE EXCEPTION 'a10 deferred rollback'; END; $$;
+					CREATE CONSTRAINT TRIGGER a10_rollback AFTER INSERT ON arclet_core.submission
+					DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION arclet_core.a10_break_commit()`)
+				must(t, err)
+			}
+			caption := a10Part{Type: "text", Text: a10Caption}
+			image := a10Image(a10PNG)
+			input := a10Input(a10Caption, caption, image)
+			_, err := f.e.Submit(ctx, a10Session, "commit", TurnKind, input)
+			if err == nil {
+				t.Fatal("faulted COMMIT acknowledged success")
+			}
+			if !lost {
+				if !strings.Contains(err.Error(), "a10 deferred rollback") {
+					t.Fatal("admission missed deferred rollback fault")
+				}
+				for _, table := range []string{"submission", "task", "entry", "outbox", "attempt"} {
+					wantEq(t, "rows after rollback: "+table, q[int](t, f.read, `SELECT count(*)::int FROM arclet_core.`+table), 0)
+				}
+				return
+			}
+			wantEq(t, "discarded actual COMMIT replies", dropped.Load(), int32(1))
+			id := q[int64](t, f.read, `SELECT task_id FROM arclet_core.submission WHERE session_id=$1 AND request_id='commit'`, a10Session)
+			f.admitted(t, "commit", a10Caption, id)
+			recovered := f
+			recovered.e = newEngine(t, f.dsn, "a10-retry-without-profile", fastLimits())
+			wantEq(t, "exact retry keeps original task ID", recovered.submit(t, "commit", input), id)
+			a10Configure(t, recovered.e)
+			for _, changed := range []json.RawMessage{
+				a10Input(a10Caption, image, caption),
+				a10Input(a10Caption, caption, a10Image(a10PaddedImage(t, 82))),
+			} {
+				_, err := recovered.e.Submit(ctx, a10Session, "commit", TurnKind, changed)
+				if !errors.Is(err, ErrConflict) {
+					t.Fatal("changed image bytes or order did not conflict")
+				}
+			}
+			f.admitted(t, "commit", a10Caption, id)
+			wantEq(t, "one durable task after retry", q[int](t, f.read, `SELECT count(*)::int FROM arclet_core.task`), 1)
+		})
+	}
+}
+
+// Insert a private ancillary PNG chunk immediately before IEND. The result
+// has an exact byte length, valid checksums and the same decoded pixels.
+func a10PaddedImage(t *testing.T, size int) string {
+	t.Helper()
+	raw, err := base64.StdEncoding.Strict().DecodeString(a10PNG)
+	must(t, err)
+	n := size - len(raw) - 12
+	if n < 0 {
+		t.Fatal("setup: padded PNG size is too small")
+	}
+	end := len(raw) - 12
+	out := append([]byte(nil), raw[:end]...)
+	out = binary.BigEndian.AppendUint32(out, uint32(n))
+	chunk := len(out)
+	out = append(out, "arCl"...)
+	out = append(out, make([]byte, n)...)
+	out = binary.BigEndian.AppendUint32(out, crc32.ChecksumIEEE(out[chunk:]))
+	out = append(out, raw[end:]...)
+	_, err = png.Decode(bytes.NewReader(out))
+	must(t, err)
+	return base64.StdEncoding.EncodeToString(out)
+}
+
+// F4/M1: rebuild the mandatory user message on a fresh worker, rather than
+// reconstructing it from the admission call's in-memory input.
+func TestA10StructuredMandatoryRecovery(t *testing.T) {
+	for _, order := range []string{"empty_prompt_guard", "mandatory_build_ordered_parts", "text_guard_unchanged", "text_string_unchanged", "parts_withdrawn"} {
+		t.Run(order, func(t *testing.T) {
+			f := a10Setup(t)
+			a10Configure(t, f.e)
+			m := new(a10Recorder)
+			worker := newEngine(t, f.dsn, "a10-fresh-worker", fastLimits())
+			worker.Model = m
+			if order != "parts_withdrawn" {
+				a10Configure(t, worker)
+			}
+			var input any
+			switch order {
+			case "empty_prompt_guard", "parts_withdrawn":
+				input = a10Input("", a10Image(a10PNG))
+			case "mandatory_build_ordered_parts":
+				input = a10Input("left\nright", a10Part{Type: "text", Text: "left"}, a10Image(a10PNG), a10Part{Type: "text", Text: "right"})
+			case "text_guard_unchanged":
+				input = " "
+			case "text_string_unchanged":
+				input = "original string"
+			}
+			id := f.submit(t, "recover", input)
+			wantEq(t, "pre-recovery attempts", attempts(t, f.read, id), "")
+			f.e.Pool.Close()
+			f.drive(t, worker)
+			switch order {
+			case "text_guard_unchanged":
+				wantJSON(t, f.read, id, `{"error":"prompt must be nonempty text of at most 16 KiB"}`)
+				wantEq(t, "blank text never opened model", len(m.calls), 0)
+			case "parts_withdrawn":
+				wantJSON(t, f.read, id, `{"error":"input_wire_unsupported"}`)
+				wantEq(t, "withdrawn parts route never opened model", len(m.calls), 0)
+				wantEq(t, "no answer on withdrawn route", q[int](t, f.read, `SELECT count(*)::int FROM arclet_core.entry WHERE task_id=$1 AND kind='answer'`, id), 0)
+			default:
+				f.answer(t, id)
+				wantEq(t, "one model open", len(m.calls), 1)
+				if order == "text_string_unchanged" {
+					wantEq(t, "unchanged text model input", string(m.calls[0]), `{"messages":[{"role":"user","content":"original string"}]}`)
+				} else {
+					var req struct{ Messages []struct{ Role string } }
+					must(t, json.Unmarshal(m.calls[0], &req))
+					wantEq(t, "one mandatory user message", len(req.Messages), 1)
+					wantEq(t, "mandatory message role", req.Messages[0].Role, "user")
+					raw := string(m.calls[0])
+					wantEq(t, "original image carried into mandatory context once", strings.Count(raw, a10PNG), 1)
+					if order == "mandatory_build_ordered_parts" && !(strings.Index(raw, `"left"`) >= 0 &&
+						strings.Index(raw, `"left"`) < strings.Index(raw, a10PNG) && strings.Index(raw, a10PNG) < strings.Index(raw, `"right"`)) {
+						t.Fatal("mandatory user message did not preserve separate ordered caption blocks")
+					}
+				}
+			}
+		})
+	}
+}
+
+// F5: the first of three media pairs must be summarized, not the protected
+// two or the current input. Re-reading coverage must depend on the bytes.
+func TestA10CompactionCoverage(t *testing.T) {
+	f := a10Setup(t)
+	a10Configure(t, f.e)
+	m := new(a10Recorder)
+	f.e.Model = m
+	var ids []int64
+	var images []string
+	for i, size := range []int{4800, 1500, 1503, 1506} {
+		image := a10PaddedImage(t, size)
+		images = append(images, image)
+		if i == 3 {
+			f.e.ContextTokens = 8192 // current + protected suffix + reserve fit; all four do not
+		}
+		caption := "pair " + strconv.Itoa(i)
+		id := f.submit(t, "pair-"+strconv.Itoa(i), a10Input(caption, a10Part{Type: "text", Text: caption}, a10Image(image)))
+		ids = append(ids, id)
+		f.drive(t, f.e)
+		f.answer(t, id)
+	}
+	wantEq(t, "three seeds, one summary, one resumed open", len(m.calls), 5)
+	summary, resumed := string(m.calls[3]), string(m.calls[4])
+	wantEq(t, "oldest image in summary exactly once, not also in quote", strings.Count(summary, images[0]), 1)
+	wantEq(t, "no covered image in resumed call", strings.Count(resumed, images[0]), 0)
+	if !strings.Contains(resumed, `Context summary:\n`) {
+		t.Fatal("resumed call is missing the summary")
+	}
+	for _, img := range images[1:] {
+		wantEq(t, "uncovered image not sent to summary", strings.Count(summary, img), 0)
+		wantEq(t, "uncovered image carried forward once", strings.Count(resumed, img), 1)
+	}
+	verify := func() (int64, []int64, error) {
+		tx, err := f.read.Pool.BeginTx(t.Context(), pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+		must(t, err)
+		defer tx.Rollback(t.Context())
+		rev, _, _, native, err := ReadCompactedHistory(t.Context(), tx, a10Session, nil)
+		return rev, native, err
+	}
+	rev, covered, err := verify()
+	must(t, err)
+	wantEq(t, "published revision", rev, int64(1))
+	wantEq(t, "exact covered IDs", fmt.Sprint(covered), fmt.Sprint(ids[:1]))
+	f.e.ContextTokens = 8192
+	large := a10PaddedImage(t, 3600)
+	blocked := f.submit(t, "protected-overflow", a10Input("", a10Image(large)))
+	f.drive(t, f.e)
+	wantContextBudgetRefusal(t, f.read, blocked, "protected_suffix")
+	wantEq(t, "protected overflow did not dispatch", len(m.calls), 5)
+	wantEq(t, "no false revision", q[int](t, f.read, `SELECT count(*)::int FROM arclet_core.context_event WHERE disposition='compacted'`), 1)
+	_, err = f.e.Pool.Exec(t.Context(), `UPDATE arclet_core.task SET input=jsonb_set(input,'{parts,1,data}', to_jsonb($2::text)) WHERE id=$1`, ids[0], a10PaddedImage(t, 4801))
+	must(t, err)
+	if _, _, err := verify(); err == nil || err.Error() != "cannot verify compacted history" {
+		t.Fatal("covered image mutation did not invalidate revision")
+	}
+	pairs := []historyPair{{Kind: "native", First: 9, Last: 9, User: "plain", Reply: "answer"}}
+	old := sha256.Sum256([]byte(`[{"Kind":"native","First":9,"Last":9,"User":"plain","Reply":"answer"}]`))
+	spans := coverageOf(pairs)
+	wantEq(t, "one old text span", len(spans), 1)
+	wantEq(t, "old text receipt digest", spans[0].Hash, fmt.Sprintf("%x", old))
+}
+
+// F6: use the independent provider projection size (one user message, no
+// tools). Just above 8 KiB, well below the legacy mandatory byte ceiling.
+func TestA10EstimatorPaddingEdges(t *testing.T) {
+	for _, size := range []int{6001, 6002, 6003, 6004} {
+		for _, delta := range []int{0, -1} {
+			t.Run(fmt.Sprintf("%d/window%+d", size, delta), func(t *testing.T) {
+				f := a10Setup(t)
+				a10Configure(t, f.e)
+				image := a10PaddedImage(t, size)
+				const caption = "escaped\t\"caption\""
+				const file = "file\n\"body\""
+				const emptyProjection = `{"messages":[{"role":"user","content":[{"type":"text","text":"escaped\t\"caption\""},{"type":"image_url","image_url":{"url":"data:image/png;base64,"}},{"type":"text","text":"Attached text file (data):\nfile\n\"body\""}]}]}`
+				want := len(emptyProjection) + 4*((size+2)/3) + 256 + 8
+				f.e.ContextTokens = want + delta
+				m := new(a10Recorder)
+				f.e.Model = m
+				id := f.submit(t, "budget", a10Input(caption, a10Part{Type: "text", Text: caption}, a10Image(image),
+					a10Part{Type: "text_file", MIME: "text/plain", Text: file}))
+				f.drive(t, f.e)
+				if delta == 0 {
+					f.answer(t, id)
+					wantEq(t, "equality opens model once", len(m.calls), 1)
+					return
+				}
+				wantContextBudgetRefusal(t, f.read, id, "mandatory")
+				wantEq(t, "one-over never opens model", len(m.calls), 0)
+			})
+		}
+	}
+}

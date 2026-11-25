@@ -1,0 +1,100 @@
+checkout 66b5bd142c6fe1801d6bd37d586fb27efbd9a2b7 (with uncommitted changes)
+ca8af51da3eedbe9f42934fba715e2629f1a21cde47faa48ca8d60c50efa034e  /Users/rpw/work/arclet-gate.IxvbF3/gate.sh
+7530fdd7e3fe4562a0c8271179e5e3f9c26c980157b588d9aa6f558b7ba59d3f  go.mod
+c8b1d7068d2717a1204b290103f58b97af19684d21bca1b0f45c8c552812ad26  go.sum
+c8bd58e4e31096b1a80802ec4a69afe63722f3b3b931705174a1e099abd60ccf  internal/secrets/store.go
+d27d8bc18a755c87067a34e24005cf17170de79645e7b52582df1d580f6bfdbe  internal/secrets/store_test.go
+go version go1.26.11 darwin/arm64
+=== RUN   TestReadToken
+=== RUN   TestReadToken/raw
+=== RUN   TestReadToken/LF
+=== RUN   TestReadToken/CRLF
+=== RUN   TestReadToken/max
+=== RUN   TestReadToken/max_with_CRLF
+=== RUN   TestReadToken/oversize
+=== RUN   TestReadToken/oversize_with_CRLF
+=== RUN   TestReadToken/empty
+=== RUN   TestReadToken/empty_with_CRLF
+=== RUN   TestReadToken/second_line
+=== RUN   TestReadToken/extra_newline
+=== RUN   TestReadToken/bare_CR
+=== RUN   TestReadToken/space
+=== RUN   TestReadToken/tab
+=== RUN   TestReadToken/NUL
+=== RUN   TestReadToken/DEL
+=== RUN   TestReadToken/non_ASCII
+--- PASS: TestReadToken (0.00s)
+    --- PASS: TestReadToken/raw (0.00s)
+    --- PASS: TestReadToken/LF (0.00s)
+    --- PASS: TestReadToken/CRLF (0.00s)
+    --- PASS: TestReadToken/max (0.00s)
+    --- PASS: TestReadToken/max_with_CRLF (0.00s)
+    --- PASS: TestReadToken/oversize (0.00s)
+    --- PASS: TestReadToken/oversize_with_CRLF (0.00s)
+    --- PASS: TestReadToken/empty (0.00s)
+    --- PASS: TestReadToken/empty_with_CRLF (0.00s)
+    --- PASS: TestReadToken/second_line (0.00s)
+    --- PASS: TestReadToken/extra_newline (0.00s)
+    --- PASS: TestReadToken/bare_CR (0.00s)
+    --- PASS: TestReadToken/space (0.00s)
+    --- PASS: TestReadToken/tab (0.00s)
+    --- PASS: TestReadToken/NUL (0.00s)
+    --- PASS: TestReadToken/DEL (0.00s)
+    --- PASS: TestReadToken/non_ASCII (0.00s)
+=== RUN   TestSealWireFormat
+--- PASS: TestSealWireFormat (0.00s)
+=== RUN   TestUnsealRejectsInvalidRecords
+=== RUN   TestUnsealRejectsInvalidRecords/wrong_name
+=== RUN   TestUnsealRejectsInvalidRecords/wrong_key
+=== RUN   TestUnsealRejectsInvalidRecords/short_key
+=== RUN   TestUnsealRejectsInvalidRecords/tampered_nonce
+=== RUN   TestUnsealRejectsInvalidRecords/tampered_tag
+=== RUN   TestUnsealRejectsInvalidRecords/missing_bytes
+=== RUN   TestUnsealRejectsInvalidRecords/truncated_tag
+=== RUN   TestUnsealRejectsInvalidRecords/authenticated_empty
+=== RUN   TestUnsealRejectsInvalidRecords/authenticated_oversize
+=== RUN   TestUnsealRejectsInvalidRecords/authenticated_space
+--- PASS: TestUnsealRejectsInvalidRecords (0.00s)
+    --- PASS: TestUnsealRejectsInvalidRecords/wrong_name (0.00s)
+    --- PASS: TestUnsealRejectsInvalidRecords/wrong_key (0.00s)
+    --- PASS: TestUnsealRejectsInvalidRecords/short_key (0.00s)
+    --- PASS: TestUnsealRejectsInvalidRecords/tampered_nonce (0.00s)
+    --- PASS: TestUnsealRejectsInvalidRecords/tampered_tag (0.00s)
+    --- PASS: TestUnsealRejectsInvalidRecords/missing_bytes (0.00s)
+    --- PASS: TestUnsealRejectsInvalidRecords/truncated_tag (0.00s)
+    --- PASS: TestUnsealRejectsInvalidRecords/authenticated_empty (0.00s)
+    --- PASS: TestUnsealRejectsInvalidRecords/authenticated_oversize (0.00s)
+    --- PASS: TestUnsealRejectsInvalidRecords/authenticated_space (0.00s)
+=== RUN   TestInitKeyDoesNotOverwrite
+--- PASS: TestInitKeyDoesNotOverwrite (0.04s)
+=== RUN   TestInitKeyRetriesDirectorySync
+=== RUN   TestInitKeyRetriesDirectorySync/keys
+=== RUN   TestInitKeyRetriesDirectorySync/home
+--- PASS: TestInitKeyRetriesDirectorySync (0.01s)
+    --- PASS: TestInitKeyRetriesDirectorySync/keys (0.01s)
+    --- PASS: TestInitKeyRetriesDirectorySync/home (0.01s)
+=== RUN   TestReadKeyReportsDescriptorExhaustion
+    store_test.go:242: descriptor exhaustion should refuse with a path-free diagnostic, got secret key must be an owned 32-byte regular file with mode 0600
+--- FAIL: TestReadKeyReportsDescriptorExhaustion (0.01s)
+=== RUN   TestReadKeyRejectsUnsafePaths
+=== RUN   TestReadKeyRejectsUnsafePaths/missing
+=== RUN   TestReadKeyRejectsUnsafePaths/directory_mode
+=== RUN   TestReadKeyRejectsUnsafePaths/file_mode
+=== RUN   TestReadKeyRejectsUnsafePaths/short_file
+=== RUN   TestReadKeyRejectsUnsafePaths/long_file
+=== RUN   TestReadKeyRejectsUnsafePaths/directory_symlink
+=== RUN   TestReadKeyRejectsUnsafePaths/file_symlink
+=== RUN   TestReadKeyRejectsUnsafePaths/FIFO
+--- PASS: TestReadKeyRejectsUnsafePaths (0.01s)
+    --- PASS: TestReadKeyRejectsUnsafePaths/missing (0.00s)
+    --- PASS: TestReadKeyRejectsUnsafePaths/directory_mode (0.00s)
+    --- PASS: TestReadKeyRejectsUnsafePaths/file_mode (0.00s)
+    --- PASS: TestReadKeyRejectsUnsafePaths/short_file (0.00s)
+    --- PASS: TestReadKeyRejectsUnsafePaths/long_file (0.00s)
+    --- PASS: TestReadKeyRejectsUnsafePaths/directory_symlink (0.00s)
+    --- PASS: TestReadKeyRejectsUnsafePaths/file_symlink (0.00s)
+    --- PASS: TestReadKeyRejectsUnsafePaths/FIFO (0.00s)
+FAIL
+FAIL	github.com/NevrLabs/arclet/internal/secrets	0.582s
+FAIL
+exit=1

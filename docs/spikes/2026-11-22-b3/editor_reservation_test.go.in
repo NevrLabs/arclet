@@ -1,0 +1,85 @@
+package engine
+
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+)
+
+func TestEditorResultReservation(t *testing.T) {
+	const label = "B3 reservation fixture"
+	const projection = `{"providers":[{"label":"` + label + `","canRunChildTask":true}]}`
+	const fallback = `{"error":"tool result exceeds context budget"}`
+	for _, tc := range []struct {
+		name  string
+		short int
+		want  string
+	}{
+		{"exact_fit", 0, projection},
+		{"one_byte_short", 1, fallback},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			e := newEngine(t, newDB(t), "worker", fastLimits())
+			stored := q[string](t, e, `SELECT $1::jsonb::text`, projection)
+			limit := len(contextJSON(t, stored)) - tc.short
+			if len(contextJSON(t, projection)) > limit || len(stored) > limit || len(stored) > 65536 {
+				t.Fatal("fixture must fit before JSONB text is encoded as a string")
+			}
+			if len(contextJSON(t, fallback)) > limit {
+				t.Fatal("fixture reservation must fit the fallback")
+			}
+
+			must(t, e.CreateSession(ctx, "s"))
+			id, err := e.SubmitTurn(ctx, "s", "r", "first prompt", "")
+			must(t, err)
+			lease, err := e.Acquire(ctx, "s")
+			must(t, err)
+			root, err := lease.pick(ctx)
+			must(t, err)
+			if root == nil || root.id != id {
+				t.Fatal("fixture root was not picked")
+			}
+			calls := json.RawMessage("[" + callJSON("editor", editorToolName, "{}") + "]")
+			cp := turnState{Steps: 1, Msgs: []message{{Role: "assistant", ToolCalls: calls}}}
+			must(t, json.Unmarshal(calls, &cp.Pending))
+			must(t, lease.finish(ctx, root, Spawn(cp, "tool", toolInput{
+				Tool: editorToolName, Args: json.RawMessage(`{}`), ReplyBytes: limit,
+			}), nil))
+			child, err := lease.pick(ctx)
+			must(t, err)
+			if child == nil || child.kind != "tool" || child.parent == nil || *child.parent != id {
+				t.Fatal("fixture editor child was not picked")
+			}
+			var in toolInput
+			must(t, json.Unmarshal(child.input, &in))
+			wantEq(t, "stored reservation", in.ReplyBytes, limit)
+			// Inject at the shared result boundary, not at the editor wire.
+			out, err := lease.boundedToolResult(ctx, json.RawMessage(projection), in.ReplyBytes)
+			must(t, err)
+			must(t, lease.finish(ctx, child, out, nil))
+			wantJSON(t, e, child.id, tc.want)
+			wantEq(t, "matching committed root signal", q[bool](t, e, `SELECT state='ready'
+				AND wait_result='child' AND signal_value=$2::jsonb FROM arclet_core.task WHERE id=$1`, id, tc.want), true)
+
+			model := &toolModel{step: func(msgs []wireMsg) (string, string) {
+				if len(msgs) != 3 || msgs[2].Role != "tool" || msgs[2].ToolCallID != "editor" ||
+					canonical(msgs[2].Content) != canonical(tc.want) || len(contextJSON(t, msgs[2].Content)) > limit {
+					t.Error("resumed model request did not receive one paired result within the reservation")
+				}
+				if tc.short != 0 && strings.Contains(contextJSON(t, msgs), label) {
+					t.Error("rejected projection reached the model")
+				}
+				return "finished", ""
+			}}
+			e.Model = model
+			must(t, lease.Drive(ctx))
+			wantEq(t, "model requests", model.requests(), 1)
+			wantJSON(t, e, id, `{"text":"finished"}`)
+			if tc.short != 0 {
+				wantEq(t, "no rejected projection in task rows", q[bool](t, e, `SELECT NOT EXISTS (
+					SELECT 1 FROM arclet_core.task t WHERE t.id IN ($1,$2) AND strpos(to_jsonb(t)::text,$3)>0)`, id, child.id, label), true)
+			}
+		})
+	}
+}

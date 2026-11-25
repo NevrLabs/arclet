@@ -1,0 +1,337 @@
+package engine
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+// Only the connection that runs the exact intent insert may drop its COMMIT reply.
+type intentDropConn struct {
+	dropCommitReply
+	armed atomic.Bool
+}
+
+func (c *intentDropConn) Write(b []byte) (int, error) {
+	if c.armed.Load() {
+		return c.dropCommitReply.Write(b)
+	}
+	return c.Conn.Write(b)
+}
+
+// intentOrderTrace arms the connection that starts the exact intent insert.
+type intentOrderTrace struct {
+	child    int64
+	onIntent func(*pgx.Conn)
+}
+
+func (tr intentOrderTrace) TraceQueryStart(ctx context.Context, c *pgx.Conn, q pgx.TraceQueryStartData) context.Context {
+	if strings.HasPrefix(q.SQL, "INSERT INTO arclet_core.intent") &&
+		len(q.Args) == 3 && q.Args[0] == tr.child {
+		tr.onIntent(c)
+	}
+	return ctx
+}
+
+func (intentOrderTrace) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
+
+// intentCommitTrace parks the worker after the exact intent transaction
+// commits, so Cancel can commit inside the window before child settlement.
+type intentCommitTrace struct {
+	child int64
+	conns sync.Map
+	seen  chan struct{}
+	done  chan struct{}
+	once  sync.Once
+}
+
+func (t *intentCommitTrace) TraceQueryStart(ctx context.Context, c *pgx.Conn, q pgx.TraceQueryStartData) context.Context {
+	if strings.HasPrefix(q.SQL, "INSERT INTO arclet_core.intent") &&
+		len(q.Args) == 3 && q.Args[0] == t.child {
+		t.conns.Store(c, true)
+	}
+	return ctx
+}
+
+func (t *intentCommitTrace) TraceQueryEnd(_ context.Context, c *pgx.Conn, q pgx.TraceQueryEndData) {
+	if _, ok := t.conns.Load(c); !ok || q.CommandTag.String() != "COMMIT" || q.Err != nil {
+		return
+	}
+	t.once.Do(func() { close(t.seen) })
+	<-t.done
+}
+
+// TestEditorIntentOrder drives the intent-only dispositions at the child-pick
+// boundary on real picker and spawn paths. Every order binds the durable
+// outcome to the v2 acceptance table: an intent exists only for the exact
+// first child of a waiting root under the spawning lease's live custody, and
+// every denial settles the child without waking the parent.
+func TestEditorIntentOrder(t *testing.T) {
+	for _, order := range []string{
+		"revoke_before_pick", "cancel_before_child", "child_retry", "takeover_no_origin",
+		"lost_spawn_ack", "drain_before_decision", "intent_commit_dropped", "cancel_after_intent",
+	} {
+		t.Run(order, func(t *testing.T) {
+			ctx := t.Context()
+			dsn := newDB(t)
+			e := newEngine(t, dsn, "worker", fastLimits())
+			read := newEngine(t, dsn, "observer", fastLimits())
+			must(t, e.CreateSession(ctx, "s"))
+			root, err := e.SubmitTurn(ctx, "s", "r", "intent order fixture", "")
+			must(t, err)
+			lease, err := e.Acquire(ctx, "s")
+			must(t, err)
+			defer lease.Release(ctx)
+
+			deadline := time.Now().Add(30 * time.Second)
+			var revoked atomic.Bool
+			var declaredFor atomic.Int64
+			e.EditorReady = func(_ context.Context, session string, id int64) time.Time {
+				if session == "s" && id == root {
+					return deadline
+				}
+				return time.Time{}
+			}
+			e.EditorDeclarationCurrent = func(session string, id int64, original time.Time) bool {
+				declaredFor.Store(id)
+				return session == "s" && id == root && original.Equal(deadline) && !revoked.Load() && time.Now().Before(deadline)
+			}
+			e.Tools["echo"] = schemaTool("safe", func(context.Context, json.RawMessage, string) (any, error) {
+				return "ordinary", nil
+			})
+			e.Tools[editorToolName] = Tool{Version: 3, Replay: "safe", Schema: json.RawMessage(`{"type":"object"}`), Description: "d", Run: func(context.Context, json.RawMessage, string) (any, error) {
+				t.Error("reserved registry entry executed")
+				return nil, nil
+			}}
+			model := &toolModel{}
+			model.step = func(_ []wireMsg) (string, string) {
+				if model.requests() == 1 {
+					return "", "[" + callJSON("shared", "echo", "{}") + "," + callJSON("editor-a", editorToolName, "{}") + "]"
+				}
+				return "finished", ""
+			}
+			e.Model = model
+
+			run := func(id int64, phase, attempt int) {
+				t.Helper()
+				picked, err := lease.pick(ctx)
+				must(t, err)
+				if picked == nil || picked.id != id || picked.phase != phase || picked.attempt != attempt {
+					t.Fatalf("did not pick task %d at phase %d attempt %d (picked=%v)", id, phase, attempt, picked)
+				}
+				if err := lease.runAdmission(ctx, picked); err != nil {
+					t.Logf("diag task=%d rootAttempts=%s taskAttempts=%s rootState=%s taskState=%s gen=%d runtime=%s editorChild=%d",
+						id, attempts(t, read, root), attempts(t, read, id), taskState(t, read, root), taskState(t, read, id), lease.Gen, lease.e.Runtime, lease.editorChild)
+					t.Fatalf("run task %d failed: %+v", id, err)
+				}
+			}
+			runE := func(id int64, phase, attempt int) error {
+				picked, err := lease.pick(ctx)
+				if err != nil {
+					return err
+				}
+				if picked == nil || picked.id != id || picked.phase != phase || picked.attempt != attempt {
+					return errors.New("intent order fixture: unexpected pick")
+				}
+				return lease.runAdmission(ctx, picked)
+			}
+			takeOver := func() {
+				t.Helper()
+				expire(t, read, "s")
+				read.Model, read.EditorReady, read.EditorDeclarationCurrent = model, e.EditorReady, e.EditorDeclarationCurrent
+				other, err := read.Acquire(ctx, "s")
+				must(t, err)
+				if other.Gen <= lease.Gen {
+					t.Fatal("fixture did not acquire a newer lease generation")
+				}
+				lease = other
+				t.Cleanup(func() { other.Release(ctx) })
+			}
+
+			run(root, 0, 1)
+			run(root, 1, 2)
+			ordinary := q[int64](t, read, `SELECT id FROM arclet_core.task WHERE parent_id=$1 AND input->>'tool'='echo'`, root)
+			run(ordinary, 0, 1)
+			wantJSON(t, read, ordinary, `"ordinary"`)
+			if order == "lost_spawn_ack" {
+				var dropped atomic.Int32
+				cfg := e.Pool.Config()
+				cfg.ConnConfig.Tracer = spawnOrderTrace{root: root, onSpawn: func(c *pgx.Conn) {
+					if wire, ok := c.PgConn().Conn().(*spawnOrderConn); ok {
+						wire.armed.Store(true)
+					}
+				}}
+				dial := cfg.ConnConfig.DialFunc
+				cfg.ConnConfig.DialFunc = func(ctx context.Context, network, addr string) (net.Conn, error) {
+					c, err := dial(ctx, network, addr)
+					if err != nil {
+						return nil, err
+					}
+					return &spawnOrderConn{dropCommitReply: dropCommitReply{Conn: c, dropped: &dropped}}, nil
+				}
+				pool, err := pgxpool.NewWithConfig(ctx, cfg)
+				must(t, err)
+				t.Cleanup(pool.Close)
+				original := e.Pool
+				e.Pool = pool
+				defer func() { e.Pool = original }()
+				if err := runE(root, 2, 3); err == nil {
+					t.Fatal("dropped spawn commit did not error")
+				}
+				wantEq(t, "one dropped spawn reply", dropped.Load(), int32(1))
+				wantEq(t, "receipt stays zero after the drop", lease.editorChild, int64(0))
+			} else {
+				run(root, 2, 3)
+			}
+			wantEq(t, "declaration addressed the root", declaredFor.Load(), root)
+			child := q[int64](t, read, `SELECT id FROM arclet_core.task
+				WHERE parent_id=$1 AND session_id='s' AND kind='tool' AND input->>'tool'=$2`, root, editorToolName)
+			intents := func() int {
+				return q[int](t, read, `SELECT count(*)::int FROM arclet_core.intent WHERE task_id=$1`, child)
+			}
+			replies := func(content string) []string {
+				var out []string
+				for _, msg := range model.reqs[model.requests()-1].Messages {
+					if msg.Role == "tool" && canonical(msg.Content) == content {
+						out = append(out, msg.ToolCallID)
+					}
+				}
+				return out
+			}
+			var rootDone bool
+			switch order {
+			case "revoke_before_pick":
+				revoked.Store(true)
+				run(child, 0, 1)
+				wantEq(t, "no intent on revoke", intents(), 0)
+				wantJSON(t, read, child, `{"error":"tool not offered"}`)
+				rootDone = true
+			case "cancel_before_child":
+				must(t, read.Cancel(ctx, "s", "r"))
+				wantEq(t, "no intent after cancel", intents(), 0)
+				wantEq(t, "child closed by cancel", taskState(t, read, child), "done")
+				wantJSON(t, read, child, `{"cancelled":true}`)
+				wantJSON(t, read, root, `{"cancelled":true}`)
+			case "child_retry":
+				picked, err := lease.pick(ctx)
+				must(t, err)
+				if picked == nil || picked.id != child || picked.phase != 0 || picked.attempt != 1 {
+					t.Fatalf("did not pick the child first at attempt 1")
+				}
+				must(t, lease.interruptSelf(ctx, picked))
+				run(child, 0, 2)
+				wantEq(t, "no intent after same-lease retry", intents(), 0)
+				wantJSON(t, read, child, `{"error":"tool not offered"}`)
+				rootDone = true
+			case "takeover_no_origin":
+				takeOver()
+				run(child, 0, 1)
+				wantEq(t, "no intent without lease-local origin", intents(), 0)
+				wantJSON(t, read, child, `{"error":"tool not offered"}`)
+				rootDone = true
+			case "lost_spawn_ack":
+				run(child, 0, 1)
+				wantEq(t, "no intent without the receipt", intents(), 0)
+				wantJSON(t, read, child, `{"error":"tool not offered"}`)
+				rootDone = true
+			case "drain_before_decision":
+				pendingDrain, err := lease.pick(ctx)
+				must(t, err)
+				if pendingDrain == nil || pendingDrain.id != child || pendingDrain.phase != 0 || pendingDrain.attempt != 1 {
+					t.Fatalf("did not pick the child first at attempt 1")
+				}
+				lease.Drain()
+				must(t, lease.runAdmission(ctx, pendingDrain))
+				wantEq(t, "no intent on drain", intents(), 0)
+				wantEq(t, "attempt drained", attempts(t, read, child), "drained")
+				wantEq(t, "task ready after drain", taskState(t, read, child), "ready")
+				wantEq(t, "crash count untouched", crashes(t, read, child), 0)
+				wantEq(t, "root still waiting", taskState(t, read, root), "waiting")
+				takeOver()
+				run(child, 0, 2)
+				wantEq(t, "no intent on drained resume", intents(), 0)
+				wantJSON(t, read, child, `{"error":"tool not offered"}`)
+				rootDone = true
+			case "intent_commit_dropped":
+				var dropped atomic.Int32
+				cfg := e.Pool.Config()
+				cfg.ConnConfig.Tracer = intentOrderTrace{child: child, onIntent: func(c *pgx.Conn) {
+					if wire, ok := c.PgConn().Conn().(*intentDropConn); ok {
+						wire.armed.Store(true)
+					}
+				}}
+				dial := cfg.ConnConfig.DialFunc
+				cfg.ConnConfig.DialFunc = func(ctx context.Context, network, addr string) (net.Conn, error) {
+					c, err := dial(ctx, network, addr)
+					if err != nil {
+						return nil, err
+					}
+					return &intentDropConn{dropCommitReply: dropCommitReply{Conn: c, dropped: &dropped}}, nil
+				}
+				pool, err := pgxpool.NewWithConfig(ctx, cfg)
+				must(t, err)
+				t.Cleanup(pool.Close)
+				original := e.Pool
+				e.Pool = pool
+				defer func() { e.Pool = original }()
+				if err := runE(child, 0, 1); err == nil {
+					t.Fatal("dropped intent commit did not error")
+				}
+				wantEq(t, "one dropped intent reply", dropped.Load(), int32(1))
+				wantEq(t, "durable intent survives the drop", intents(), 1)
+				wantEq(t, "child still running", taskState(t, read, child), "running")
+				wantEq(t, "receipt stays consumed", lease.editorChild, int64(0))
+				takeOver()
+				run(child, 0, 2)
+				wantEq(t, "recovery never inserts again", intents(), 1)
+				wantJSON(t, read, child, `{"note": "may have partially run", "interrupted": true}`)
+				rootDone = true
+			case "cancel_after_intent":
+				tr := &intentCommitTrace{child: child, seen: make(chan struct{}), done: make(chan struct{})}
+				cfg := e.Pool.Config()
+				cfg.ConnConfig.Tracer = tr
+				pool, err := pgxpool.NewWithConfig(ctx, cfg)
+				must(t, err)
+				t.Cleanup(pool.Close)
+				original := e.Pool
+				e.Pool = pool
+				defer func() { e.Pool = original }()
+				done := make(chan error, 1)
+				go func() { done <- runE(child, 0, 1) }()
+				select {
+				case <-tr.seen:
+				case <-time.After(10 * time.Second):
+					t.Fatal("intent commit was never observed")
+				}
+				must(t, read.Cancel(ctx, "s", "r"))
+				close(tr.done)
+				if err := <-done; err != nil {
+					t.Fatalf("child run errored after cancel: %v", err)
+				}
+				wantEq(t, "intent retained through cancel", intents(), 1)
+				wantJSON(t, read, child, `{"cancelled":true}`)
+				wantJSON(t, read, root, `{"cancelled":true}`)
+			}
+			if !rootDone {
+				return
+			}
+			run(root, 3, 4)
+			wantJSON(t, read, root, `{"text":"finished"}`)
+			wantEq(t, "no second editor child", q[int](t, read, `SELECT count(*)::int FROM arclet_core.task
+				WHERE parent_id=$1 AND input->>'tool'=$2`, root, editorToolName), 1)
+			wantEq(t, "model saw one continuation", model.requests(), 2)
+			if order != "intent_commit_dropped" {
+				wantEq(t, "one paired refusal", strings.Join(replies(`{"error":"tool not offered"}`), ","), "editor-a")
+			}
+		})
+	}
+}

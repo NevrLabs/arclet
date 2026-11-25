@@ -1,0 +1,7 @@
+waiting for server to start.... done
+server started
+d5e2af7a5f720abf565e1a065cf8144c1f56c2e4d3b384e8950c05e25003a5e4  docs/plans/preview-smoke.py
+9261acce5253c7df11fae59540d16ca2212074c705390abdb719a5868dd489ea  docs/plans/tui-smoke.py
+b02c804083d8cd7702636477c90abcfe64ded18c00d99b706aa08baee9c55f76  arclet
+PASS: quit before POST acknowledgment; exit hint recovered one admitted turn
+PASS: terminal → Unix socket → PostgreSQL → SSE fixture, duplicate gateway refused, history and model context recovered after restart

@@ -1,0 +1,1431 @@
+package main
+
+// Binding amendments from the design review:
+// - **A1 (Order 3):** make the loser-withdrawal observation peer-visible — the
+//   composed peer must observe the scoped `$/cancel_request` envelope and its UI
+//   dismissal of B's offer, not merely local retirement. This operationalizes
+//   the design's own G1 clause (design line 27; approval-waits-design.md:44);
+//   Order 3 currently says "withdraw B's offer by its wire ID" without naming
+//   the peer-side observation.
+// - **A2 (Order 3, same run or a variant):** hold ACP stdout blocked while the
+//   losing pipe's offer is retired, and assert retirement completes without
+//   joining the blocked writer — the design names "never wait on blocked stdout"
+//   (line 27) but no acceptance order drives it today.
+// M1: historical S5 PASS is composed-write.log:111, not the pin lines.
+// M2: test fresh wire IDs and independent stale pairs, not any reserved prefix.
+// M3: if D4 lands first, re-pin main.go/run.go anchors before implementing.
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"os/signal"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/NevrLabs/arclet/internal/engine"
+	"github.com/NevrLabs/arclet/internal/openai"
+	"github.com/NevrLabs/arclet/internal/tools"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+const (
+	rfPrompt = "Run the workspace fixture."
+	rfFinal  = "A2 write fixture complete."
+	rfDiff   = "--- a/note.txt\n+++ b/note.txt\n@@ -1,1 +1,1 @@\n-before\n+after\n"
+	rfOffer  = "session/request_permission"
+	rfCancel = "$/cancel_request"
+)
+
+func rfEqual[T any](t *testing.T, name string, got, want T) {
+	t.Helper()
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("%s = %v, want %v", name, got, want)
+	}
+}
+
+func rfTake[T any](t *testing.T, ch <-chan T, name string) T {
+	t.Helper()
+	select {
+	case v := <-ch:
+		return v
+	case <-time.After(6 * time.Second):
+		t.Fatalf("fixture did not observe %s", name)
+		var zero T
+		return zero
+	}
+}
+
+type rfFrame struct {
+	ID      json.RawMessage
+	Method  string
+	Params  json.RawMessage
+	Result  json.RawMessage
+	Error   *rfError
+	Version string `json:"jsonrpc"`
+}
+
+type rfError struct {
+	Code int
+	Data json.RawMessage
+}
+
+func rfDecode[T any](t *testing.T, b []byte) T {
+	t.Helper()
+	var v T
+	stepMust(t, json.Unmarshal(b, &v))
+	return v
+}
+
+// The peer renders one permission card and dismisses it on its scoped wire
+// cancellation. Merely observing a dropped answer is not UI dismissal.
+type rfPeer struct {
+	t       *testing.T
+	in      *io.PipeWriter
+	frames  chan []byte
+	done    chan struct{}
+	err     error // published by closing done
+	visible json.RawMessage
+	close   func()
+}
+
+type rfOutput func([]byte) (int, error)
+
+func (w rfOutput) Write(p []byte) (int, error) { return w(p) }
+
+func rfStartPeer(t *testing.T, client *http.Client, gate func(rfFrame) error) *rfPeer {
+	t.Helper()
+	ctx, cancel := context.WithCancel(t.Context())
+	read, write := io.Pipe()
+	p := &rfPeer{t: t, in: write, frames: make(chan []byte, 128), done: make(chan struct{})}
+	go func() {
+		defer close(p.done)
+		p.err = runACP(ctx, client, read, rfOutput(func(b []byte) (int, error) {
+			var f rfFrame
+			if err := json.Unmarshal(b, &f); err != nil {
+				return 0, err
+			}
+			if gate != nil {
+				if err := gate(f); err != nil {
+					return 0, err
+				}
+			}
+			select {
+			case p.frames <- bytes.Clone(b):
+				return len(b), nil
+			case <-ctx.Done():
+				return 0, ctx.Err()
+			}
+		}), io.Discard)
+	}()
+	p.close = sync.OnceFunc(func() {
+		_ = write.Close()
+		defer cancel()
+		defer read.Close()
+		rfTake(t, p.done, "ACP exit after EOF")
+		stepMust(t, p.err)
+	})
+	t.Cleanup(func() {
+		select {
+		case <-p.done: // A deliberate write-failure arm can already have joined.
+		default:
+			p.close()
+		}
+	})
+	// Bound input even if a broken retirement holds the SDK read loop.
+	timer := time.AfterFunc(35*time.Second, func() { _ = write.Close() })
+	t.Cleanup(func() { timer.Stop() })
+	context.AfterFunc(ctx, func() { _ = write.Close() })
+	p.send(1, "initialize", map[string]int{"protocolVersion": 1})
+	f, before := p.reply(1)
+	rfEqual(t, "initialize side frames", len(before), 0)
+	rfEqual(t, "protocol version", rfDecode[map[string]json.RawMessage](t, f.Result)["protocolVersion"], json.RawMessage("1"))
+	return p
+}
+
+func (p *rfPeer) send(id any, method string, params any) {
+	p.t.Helper()
+	v := map[string]any{"jsonrpc": "2.0", "method": method, "params": params}
+	if id != nil {
+		v["id"] = id
+	}
+	stepMust(p.t, json.NewEncoder(p.in).Encode(v))
+}
+
+func (p *rfPeer) answer(id json.RawMessage, option string) {
+	p.replyToOffer(id, option)
+	if bytes.Equal(p.visible, id) {
+		p.visible = nil
+	}
+}
+
+func (p *rfPeer) replyToOffer(id json.RawMessage, option string) {
+	p.t.Helper()
+	outcome := map[string]string{"outcome": "cancelled"}
+	if option != "" {
+		outcome = map[string]string{"outcome": "selected", "optionId": option}
+	}
+	stepMust(p.t, json.NewEncoder(p.in).Encode(map[string]any{
+		"jsonrpc": "2.0", "id": id, "result": map[string]any{"outcome": outcome},
+	}))
+}
+
+func (p *rfPeer) frame(b []byte) rfFrame {
+	p.t.Helper()
+	f := rfDecode[rfFrame](p.t, b)
+	rfEqual(p.t, "JSON-RPC version", f.Version, "2.0")
+	switch f.Method {
+	case rfOffer:
+		rfEqual(p.t, "only one visible approval card", len(p.visible), 0)
+		if len(f.ID) == 0 || string(f.ID) == "null" {
+			p.t.Fatal("permission request has no wire ID")
+		}
+		p.visible = f.ID
+	case rfCancel:
+		params := rfDecode[map[string]json.RawMessage](p.t, f.Params)
+		rfEqual(p.t, "scoped cancellation notification", len(f.ID), 0)
+		rfEqual(p.t, "only the permission request is addressed", len(params), 1)
+		rfEqual(p.t, "scoped cancellation target", params["requestId"], p.visible)
+		if len(p.visible) == 0 {
+			p.t.Fatal("cancellation did not dismiss a visible card")
+		}
+		p.visible = nil
+	}
+	return f
+}
+
+func (p *rfPeer) next() rfFrame {
+	p.t.Helper()
+	return p.frame(rfTake(p.t, p.frames, "ACP frame"))
+}
+
+func (p *rfPeer) reply(id int) (rfFrame, []rfFrame) {
+	p.t.Helper()
+	var before []rfFrame
+	for {
+		f := p.next()
+		if f.Method == "" {
+			rfEqual(p.t, "response ID", string(f.ID), fmt.Sprint(id))
+			return f, before
+		}
+		before = append(before, f)
+	}
+}
+
+// A timer ends the observation window, not the test. EOF is a fixture failure,
+// never evidence of zero offers.
+func (p *rfPeer) drain(window time.Duration) []rfFrame {
+	p.t.Helper()
+	var frames []rfFrame
+	timer := time.NewTimer(window)
+	defer timer.Stop()
+	for {
+		select {
+		case b := <-p.frames:
+			frames = append(frames, p.frame(b))
+		case <-p.done:
+			p.t.Fatalf("ACP exited during bounded frame observation: %v", p.err)
+		case <-timer.C:
+			select {
+			case <-p.done:
+				p.t.Fatalf("ACP exited during bounded frame observation: %v", p.err)
+			default:
+				return frames
+			}
+		}
+	}
+}
+
+func (p *rfPeer) noFrames() {
+	p.t.Helper()
+	rfEqual(p.t, "unexpected ACP frames over three poll intervals", len(p.drain(3*livePoll)), 0)
+}
+
+func (p *rfPeer) barrier(id int) []rfFrame {
+	p.send(id, "session/list", map[string]any{})
+	res, frames := p.reply(id)
+	if res.Error != nil {
+		p.t.Fatalf("session/list barrier: %+v", res.Error)
+	}
+	return frames
+}
+
+type rfFixture struct {
+	*testing.T
+	ctx              context.Context
+	db               *pgx.Conn
+	pool             *pgxpool.Pool
+	dsn              string
+	root, home, ws   string
+	endpoint, target string
+	output           string
+	original         os.FileInfo
+	calls, renames   atomic.Int32
+	lastResult       chan string
+	session, request string
+	rootID, child    int64
+	view             approvalView
+	initial          rfFrame
+	pending          string
+}
+
+func rfNew(t *testing.T, incomplete bool) *rfFixture {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 40*time.Second)
+	t.Cleanup(cancel)
+	if os.Getenv("ARCLET_TEST_DSN") == "" {
+		t.Fatal("setup: ARCLET_TEST_DSN is required")
+	}
+	dsn := doctorTestDB(t, true)
+	pool, err := engine.Connect(ctx, dsn, engine.DefaultLimits)
+	stepMust(t, err)
+	t.Cleanup(pool.Close)
+	db, err := pgx.Connect(ctx, dsn)
+	stepMust(t, err)
+	t.Cleanup(func() { _ = db.Close(context.Background()) })
+	_, err = db.Exec(ctx, "SET default_transaction_read_only = on")
+	stepMust(t, err)
+	// Keep Darwin's sun_path short. No live install or provider is used.
+	root, err := os.MkdirTemp("/tmp", "arfr-")
+	stepMust(t, err)
+	t.Cleanup(func() { _ = os.RemoveAll(root) })
+	f := &rfFixture{T: t, ctx: ctx, pool: pool, db: db, dsn: dsn, root: root, home: filepath.Join(root, "h"), ws: filepath.Join(root, "ws"),
+		output: "after\n", lastResult: make(chan string, 8)}
+	if incomplete {
+		f.output = strings.Repeat("x", 9000) + "\n"
+	}
+	stepMust(t, os.Mkdir(f.home, 0700))
+	stepMust(t, os.Mkdir(f.ws, 0700))
+	f.target = filepath.Join(f.ws, "note.txt")
+	stepMust(t, os.WriteFile(f.target, []byte("before\n"), 0644))
+	stepMust(t, os.Chmod(f.target, 0644))
+	f.original, err = os.Stat(f.target)
+	stepMust(t, err)
+	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Messages []struct {
+				Role, Content string
+				ToolCallID    string `json:"tool_call_id"`
+			}
+		}
+		if json.NewDecoder(r.Body).Decode(&req) != nil {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		m := req.Messages
+		w.Header().Set("Content-Type", "text/event-stream")
+		switch f.calls.Add(1) {
+		case 1:
+			if len(m) != 1 || m[0].Role != "user" || m[0].Content != rfPrompt {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			args, _ := json.Marshal(map[string]string{"path": "note.txt", "content": f.output})
+			fmt.Fprintf(w, "data: {\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"a2w-call\",\"type\":\"function\",\"function\":{\"name\":\"write_file\",\"arguments\":%q}}]}}]}\n\n", string(args))
+			fmt.Fprint(w, "data: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"tool_calls\"}]}\n\n")
+		case 2:
+			if len(m) != 3 || m[0].Content != rfPrompt || m[1].Role != "assistant" || m[2].Role != "tool" || m[2].ToolCallID != "a2w-call" {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			f.lastResult <- m[2].Content
+			fmt.Fprintf(w, "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":%q}}]}\n\n", rfFinal)
+			fmt.Fprint(w, "data: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n")
+		default:
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		fmt.Fprint(w, "data: [DONE]\n\n")
+	}))
+	t.Cleanup(provider.Close)
+	f.endpoint = provider.URL
+	return f
+}
+
+// Run the actual Unix gateway with the production registrations. The only
+// extra observer counts successful Renameat calls, not final file identities.
+func (f *rfFixture) start(home string) (*http.Client, *engine.Engine, func()) {
+	f.Helper()
+	f.Setenv("ARCLET_HOME", home)
+	f.Setenv("ARCLET_SKILL", "")
+	f.Setenv("ARCLET_WORKSPACE_WRITE", "1")
+	f.Setenv("ARCLET_MCP_STDIO", "")
+	// D4 checks LookupEnv, not a nonempty string.
+	stepMust(f.T, os.Unsetenv("ARCLET_MCP_STDIO"))
+	client, err := gatewayClient()
+	stepMust(f.T, err)
+	f.Cleanup(client.CloseIdleConnections)
+	e := &engine.Engine{Pool: f.pool, Runtime: newID(), Lim: engine.DefaultLimits,
+		Model: openai.Client{Endpoint: f.endpoint, Model: "a2w-fixture"}}
+	set, closeRead, err := tools.ReadOnly(f.ws, home)
+	stepMust(f.T, err)
+	e.Tools = set
+	f.Cleanup(func() { stepMust(f.T, closeRead()) })
+	closeWrite, err := e.RegisterWorkspaceWrites(f.ws, func() bool { return os.Getenv("ARCLET_WORKSPACE_WRITE") == "1" }, func(_ context.Context, event, _ string) error {
+		if event == "renamed" {
+			f.renames.Add(1)
+		}
+		return nil
+	})
+	stepMust(f.T, err)
+	f.Cleanup(func() { stepMust(f.T, closeWrite()) })
+	ctx, cancel := context.WithCancel(f.ctx)
+	done := make(chan error, 1)
+	go func() { done <- serve(ctx, e) }()
+	stop := sync.OnceFunc(func() {
+		cancel()
+		stepMust(f.T, rfTake(f.T, done, "gateway exit"))
+	})
+	f.Cleanup(stop)
+	stepWait(f.T, "real Unix gateway", func() bool {
+		var sessions []string
+		return exchange(f.ctx, client, "GET", "http://arclet/sessions", nil, &sessions) == nil
+	})
+	return client, e, stop
+}
+
+// Logical lease owned by a separate runtime keeps the picker out without
+// holding SQL locks needed by Signal. The test never drives this lease.
+func (f *rfFixture) hold() func() {
+	f.Helper()
+	e := &engine.Engine{Pool: f.pool, Runtime: newID(), Lim: engine.DefaultLimits}
+	var lease *engine.Lease
+	stepWait(f.T, "independent worker hold", func() bool {
+		var err error
+		lease, err = e.Acquire(f.ctx, f.session)
+		if err == engine.ErrLeaseHeld {
+			return false
+		}
+		stepMust(f.T, err)
+		return true
+	})
+	release := sync.OnceFunc(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		stepMust(f.T, lease.Release(ctx))
+	})
+	f.Cleanup(release)
+	return release
+}
+
+func (f *rfFixture) observe() string {
+	f.Helper()
+	var row string
+	stepMust(f.T, f.db.QueryRow(f.ctx, `SELECT jsonb_build_array(to_jsonb(s),to_jsonb(r),to_jsonb(c))::text
+		FROM arclet_core.submission s JOIN arclet_core.task r ON r.id=s.task_id
+		JOIN arclet_core.task c ON c.parent_id=r.id
+		WHERE s.session_id=$1 AND s.request_id=$2 AND r.id=$3 AND r.state='waiting'
+		AND c.id=$4 AND c.state='sleeping' AND c.wait_signal='approval/v1' AND c.wait_result IS NULL
+		AND c.signal_value IS NULL AND c.wake_at>clock_timestamp()`, f.session, f.request, f.rootID, f.child).Scan(&row))
+	return row
+}
+
+func (f *rfFixture) count(q string, args ...any) int {
+	f.Helper()
+	var n int
+	stepMust(f.T, f.db.QueryRow(f.ctx, q, args...).Scan(&n))
+	return n
+}
+
+func (f *rfFixture) effects(signals, intents, renames int) {
+	f.Helper()
+	rfEqual(f.T, "approval signal rows", f.count("SELECT count(*) FROM arclet_core.signal"), signals)
+	rfEqual(f.T, "write intent rows", f.count("SELECT count(*) FROM arclet_core.intent"), intents)
+	rfEqual(f.T, "successful renames", int(f.renames.Load()), renames)
+	rfEqual(f.T, "original submission only", f.count("SELECT count(*) FROM arclet_core.submission"), 1)
+}
+
+func (f *rfFixture) disk(content string, original bool) {
+	f.Helper()
+	b, err := os.ReadFile(f.target)
+	stepMust(f.T, err)
+	rfEqual(f.T, "workspace target bytes", string(b), content)
+	entries, err := os.ReadDir(f.ws)
+	stepMust(f.T, err)
+	rfEqual(f.T, "workspace entries", len(entries), 1)
+	info, err := os.Lstat(f.target)
+	stepMust(f.T, err)
+	rfEqual(f.T, "workspace target mode", info.Mode(), f.original.Mode())
+	rfEqual(f.T, "workspace target inode unchanged", os.SameFile(info, f.original), original)
+	st, before := info.Sys().(*syscall.Stat_t), f.original.Sys().(*syscall.Stat_t)
+	rfEqual(f.T, "workspace target owner/group/link count", [3]uint64{uint64(st.Uid), uint64(st.Gid), uint64(st.Nlink)},
+		[3]uint64{uint64(before.Uid), uint64(before.Gid), 1})
+	if original && content == "before\n" {
+		rfEqual(f.T, "workspace mtime unchanged", info.ModTime(), f.original.ModTime())
+	}
+}
+
+func (f *rfFixture) stillPending() {
+	f.Helper()
+	rfEqual(f.T, "same unexpired pending row and original admission", f.observe(), f.pending)
+	f.effects(0, 0, 0)
+	rfEqual(f.T, "model admission count", f.calls.Load(), int32(1))
+	f.disk("before\n", true)
+}
+
+func rfPromptSend(p *rfPeer, id int, session, text string) {
+	p.send(id, "session/prompt", map[string]any{"sessionId": session, "prompt": []map[string]string{{"type": "text", "text": text}}})
+}
+
+func (f *rfFixture) begin(client *http.Client) *rfPeer {
+	f.Helper()
+	f.Setenv("ARCLET_ACP_WRITE_REVIEW", "1")
+	p := rfStartPeer(f.T, client, nil)
+	p.send(2, "session/new", map[string]any{"cwd": f.ws, "mcpServers": []any{}})
+	opened, before := p.reply(2)
+	rfEqual(f.T, "new session side frames", len(before), 0)
+	f.session = rfDecode[map[string]string](f.T, opened.Result)["sessionId"]
+	if !validID(f.session) {
+		f.Fatal("session/new returned no session")
+	}
+	rfPromptSend(p, 3, f.session, rfPrompt)
+	f.initial = p.next()
+	rfEqual(f.T, "original ACP permission method", f.initial.Method, rfOffer)
+	var waitSignal string
+	var desc []byte
+	stepMust(f.T, f.db.QueryRow(f.ctx, `SELECT s.request_id,s.task_id,c.id,c.phase,c.wait_signal,c.wait_bind,c.wake_at,c.checkpoint->'approval'
+		FROM arclet_core.submission s JOIN arclet_core.task c ON c.parent_id=s.task_id
+		WHERE s.session_id=$1 AND c.kind='tool'`, f.session).
+		Scan(&f.request, &f.rootID, &f.child, &f.view.Wait, &waitSignal, &f.view.Bind, &f.view.Deadline, &desc))
+	f.view.Task, f.view.Request = fmt.Sprint(f.child), f.request
+	rfEqual(f.T, "original wait signal", waitSignal, "approval/v1")
+	f.view.Review = rfDecode[map[string]json.RawMessage](f.T, desc)["review"]
+	review := rfDecode[engine.WorkspaceWriteReview](f.T, f.view.Review)
+	if review.Complete {
+		rfEqual(f.T, "committed unified diff", review.Diff, rfDiff)
+	}
+	f.checkOffer(f.initial, review.Complete)
+	f.pending = f.observe()
+	f.stillPending()
+	return p
+}
+
+func (f *rfFixture) checkOffer(frame rfFrame, allow bool) map[string]string {
+	f.Helper()
+	rfEqual(f.T, "approval method", frame.Method, rfOffer)
+	p := rfDecode[struct {
+		SessionID string
+		ToolCall  struct {
+			ToolCallID, Title string
+			Content           []map[string]any
+		}
+		Options []struct{ Kind, Name, OptionID string }
+	}](f.T, frame.Params)
+	rfEqual(f.T, "review session", p.SessionID, f.session)
+	rfEqual(f.T, "approval identity", p.ToolCall.ToolCallID, fmt.Sprintf("approval:%d:%d", f.child, f.view.Wait))
+	r := rfDecode[engine.WorkspaceWriteReview](f.T, f.view.Review)
+	rfEqual(f.T, "original summary and expiry", p.ToolCall.Title, fmt.Sprintf("write_file: overwrite note.txt (7 bytes → %d bytes, 0 edits, mode 0644; expires %s)", len(f.output), f.view.Deadline.UTC().Format(time.RFC3339)))
+	rfEqual(f.T, "original rendered diff", p.ToolCall.Content, []map[string]any{{"type": "content", "content": map[string]any{"type": "text", "text": r.Diff}}})
+	want := []string{"reject_once:Reject once"}
+	if allow {
+		want = append([]string{"allow_once:Allow once"}, want...)
+	}
+	ids := make(map[string]string)
+	var labels []string
+	for _, o := range p.Options {
+		if o.OptionID == "" || o.OptionID == ids["allow_once"] || o.OptionID == ids["reject_once"] {
+			f.Fatal("missing or reused option ID")
+		}
+		labels = append(labels, o.Kind+":"+o.Name)
+		ids[o.Kind] = o.OptionID
+	}
+	rfEqual(f.T, "one-shot options", labels, want)
+	return ids
+}
+
+func rfAllowOffers(frames []rfFrame) int {
+	n := 0
+	for _, f := range frames {
+		if f.Method != rfOffer {
+			continue
+		}
+		var p struct {
+			Options []struct{ Kind, Name string }
+		}
+		if json.Unmarshal(f.Params, &p) == nil {
+			for _, o := range p.Options {
+				if o.Kind == "allow_once" && o.Name == "Allow once" {
+					n++
+					break
+				}
+			}
+		}
+	}
+	return n
+}
+
+func (f *rfFixture) load(p *rfPeer, session, request string, history ...string) {
+	f.Helper()
+	p.send(2, "session/load", map[string]any{"sessionId": session, "cwd": f.ws, "mcpServers": []any{}})
+	res, frames := p.reply(2)
+	want := map[string]any{"arclet.dev/loadedSession": session}
+	if request != "" {
+		want["arclet.dev/turn"] = map[string]any{"sessionId": session, "requestId": request}
+	}
+	rfEqual(f.T, "exact loaded metadata", rfDecode[map[string]any](f.T, res.Result), map[string]any{"_meta": want})
+	rfEqual(f.T, "history frame count before load response", len(frames), len(history))
+	for i, frame := range frames {
+		kind := "user_message_chunk"
+		if i > 0 {
+			kind = "agent_message_chunk"
+		}
+		rfEqual(f.T, "replay notification", frame.Method, "session/update")
+		u := rfDecode[rfUpdate](f.T, frame.Params)
+		rfEqual(f.T, "canonical replay", []string{u.SessionID, u.Update.SessionUpdate, u.Update.Content.Type, u.Update.Content.Text},
+			[]string{session, kind, "text", history[i]})
+	}
+}
+
+func (f *rfFixture) reconnect(client *http.Client, gate func(rfFrame) error) *rfPeer {
+	f.Helper()
+	p := rfStartPeer(f.T, client, gate)
+	f.load(p, f.session, f.request, rfPrompt)
+	return p
+}
+
+func (f *rfFixture) fresh(p *rfPeer, allow bool) (rfFrame, map[string]string) {
+	f.Helper()
+	offer := p.next()
+	return offer, f.freshIDs(offer, allow)
+}
+
+func (f *rfFixture) freshIDs(offer rfFrame, allow bool) map[string]string {
+	f.Helper()
+	ids := f.checkOffer(offer, allow)
+	old := f.checkOffer(f.initial, rfDecode[engine.WorkspaceWriteReview](f.T, f.view.Review).Complete)
+	if bytes.Equal(offer.ID, f.initial.ID) {
+		f.Fatal("re-offer reused the original wire requestId")
+	}
+	for kind, id := range ids {
+		if id == old[kind] {
+			f.Fatal("re-offer reused an old option ID")
+		}
+	}
+	return ids
+}
+
+func (f *rfFixture) settle(result map[string]any, option string, writes int) {
+	f.Helper()
+	stepWait(f.T, "original terminal submission", func() bool {
+		return f.count(`SELECT count(*) FROM arclet_core.task WHERE id=$1 AND state='done' AND result->>'text'=$2`, f.rootID, rfFinal) == 1
+	})
+	rfEqual(f.T, "one canonical answer for the original root", f.count(`SELECT count(*) FROM arclet_core.entry
+		WHERE task_id=$1 AND kind='answer' AND body->>'text'=$2`, f.rootID, rfFinal), 1)
+	got := rfTake(f.T, f.lastResult, "correlated a2w-call result")
+	rfEqual(f.T, "correlated model tool result", rfDecode[map[string]any](f.T, []byte(got)), result)
+	rfEqual(f.T, "provider calls (one admission and one continuation)", f.calls.Load(), int32(2))
+	signals := 0
+	if option != "" {
+		signals++
+		rfEqual(f.T, "original matching decision receipt", f.count(`SELECT count(*) FROM arclet_core.signal
+			WHERE task_id=$1 AND wait_id=$2 AND bind=$3 AND name='approval/v1' AND sender=$4 AND value=to_jsonb($5::text)`,
+			f.child, f.view.Wait, f.view.Bind, fmt.Sprintf("local-unix:uid:%d", os.Geteuid()), option), 1)
+	}
+	f.effects(signals, writes, writes)
+	if writes != 0 {
+		rfEqual(f.T, "intent matches original committed plan and wait", f.count(`SELECT count(*) FROM arclet_core.intent i
+			WHERE i.task_id=$1 AND i.tool='write_file' AND i.tool_version=1 AND i.replay='unsafe' AND i.op_key=$2
+			AND i.args=jsonb_build_object('plan',$3::jsonb,'wait_id',$4::int,'bind',$5::text)`, f.child,
+			fmt.Sprintf("%s:%d", f.session, f.child), f.plan(), f.view.Wait, f.view.Bind), 1)
+		f.disk(f.output, false)
+	}
+}
+
+func (f *rfFixture) plan() json.RawMessage {
+	return rfDecode[[]struct {
+		Checkpoint map[string]json.RawMessage
+	}](f.T, []byte(f.pending))[2].Checkpoint["approval_operation"]
+}
+
+func (f *rfFixture) historyOnly(client *http.Client, terminal bool) {
+	p := rfStartPeer(f.T, client, nil)
+	defer p.close()
+	if terminal {
+		f.load(p, f.session, "", rfPrompt, rfFinal)
+	} else {
+		f.load(p, f.session, f.request, rfPrompt)
+	}
+	p.noFrames()
+}
+
+// S5 retains the original process boundary and actual SIGTERM. The child
+// runs the shipping serve command; the restarted gateway uses the observer.
+func (f *rfFixture) cliGateway(enabled bool) (*http.Client, func()) {
+	f.Helper()
+	f.Setenv("ARCLET_HOME", f.home)
+	cmd := exec.Command(os.Args[0], "-test.run=^TestACPWorkspaceWriteReoffer$")
+	cmd.Env = []string{"ARCLET_REOFFER_GATEWAY_CHILD=1", "ARCLET_HOME=" + f.home, "ARCLET_DSN=" + f.dsn,
+		"ARCLET_WORKSPACE=" + f.ws, "ARCLET_MODEL=a2w-fixture", "ARCLET_ENDPOINT=" + f.endpoint}
+	if enabled {
+		cmd.Env = append(cmd.Env, "ARCLET_WORKSPACE_WRITE=1")
+	}
+	cmd.Stderr = os.Stderr
+	stepMust(f.T, cmd.Start())
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	stop := sync.OnceFunc(func() {
+		sigErr := cmd.Process.Signal(syscall.SIGTERM)
+		select {
+		case err := <-done:
+			stepMust(f.T, sigErr)
+			stepMust(f.T, err)
+		case <-time.After(8 * time.Second):
+			_ = cmd.Process.Kill()
+			<-done
+			f.Fatal("gateway did not exit cleanly after SIGTERM")
+		}
+	})
+	f.Cleanup(stop)
+	client, err := gatewayClient()
+	stepMust(f.T, err)
+	f.Cleanup(client.CloseIdleConnections)
+	stepWait(f.T, "serve subprocess Unix gateway", func() bool {
+		var sessions []string
+		return exchange(f.ctx, client, "GET", "http://arclet/sessions", nil, &sessions) == nil
+	})
+	return client, stop
+}
+
+func (f *rfFixture) s5(green bool) {
+	client, stop := f.cliGateway(true)
+	old := f.begin(client)
+	stop() // Stop the gateway first; no permission response was sent.
+	old.close()
+	f.stillPending()
+	client, _, _ = f.start(f.home)
+	p := f.reconnect(client, nil)
+	rfPromptSend(p, 3, f.session, "Must not readmit")
+	blocked, frames := p.reply(3)
+	if blocked.Error == nil {
+		f.Fatal("loaded session admitted a replacement prompt")
+	}
+	rfEqual(f.T, "blocked prompt keeps original recovery ID", rfDecode[map[string]string](f.T, blocked.Error.Data),
+		map[string]string{"sessionId": f.session, "requestId": f.request})
+	frames = append(frames, p.drain(4*livePoll)...)
+	f.stillPending()
+	rfEqual(f.T, "S5 post-load write Approval offers with Allow once", rfAllowOffers(frames), 1)
+	if !green {
+		return
+	}
+	rfEqual(f.T, "only one post-load permission frame", len(frames), 1)
+	ids := f.freshIDs(frames[0], true)
+	p.answer(frames[0].ID, ids["allow_once"])
+	f.settle(map[string]any{"status": "written"}, "allow_once", 1)
+	f.finalUpdate(p)
+}
+
+type rfUpdate struct {
+	SessionID string
+	Update    struct {
+		SessionUpdate string
+		Content       struct{ Type, Text string }
+	}
+}
+
+func (f *rfFixture) finalUpdate(p *rfPeer) {
+	f.Helper()
+	var text string
+	for text != rfFinal {
+		frame := p.next()
+		rfEqual(f.T, "recovered terminal emits update, not a prompt response", frame.Method, "session/update")
+		u := rfDecode[rfUpdate](f.T, frame.Params)
+		rfEqual(f.T, "terminal update session", u.SessionID, f.session)
+		rfEqual(f.T, "terminal update kind", u.Update.SessionUpdate, "agent_message_chunk")
+		text += u.Update.Content.Text
+		if !strings.HasPrefix(rfFinal, text) {
+			f.Fatalf("unexpected recovered terminal text: %q", text)
+		}
+	}
+	p.noFrames()
+}
+
+func (f *rfFixture) url(session, request string) string {
+	return "http://arclet/session/" + session + "/" + request + "/approval"
+}
+
+func (f *rfFixture) bound(c *http.Client, session string) *http.ClientConn {
+	f.Helper()
+	conn, err := c.Transport.(*unixGatewayTransport).NewClientConn(f.ctx, "http", "arclet:80")
+	stepMust(f.T, err)
+	f.Cleanup(func() { _ = conn.Close() })
+	status, _ := f.http(conn, "POST", "http://arclet/session/"+session+"/approval/open", nil)
+	rfEqual(f.T, "fresh bound Unix approval connection", status, http.StatusNoContent)
+	return conn
+}
+
+func (f *rfFixture) http(c http.RoundTripper, method, url string, body []byte) (int, string) {
+	f.Helper()
+	ctx, cancel := context.WithTimeout(f.ctx, 6*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, method, url, bytes.NewReader(body))
+	stepMust(f.T, err)
+	res, err := c.RoundTrip(req)
+	stepMust(f.T, err)
+	defer res.Body.Close()
+	b, err := io.ReadAll(res.Body)
+	stepMust(f.T, err)
+	return res.StatusCode, string(b)
+}
+
+func (f *rfFixture) decision(option, bind string) []byte {
+	f.Helper()
+	a := f.view.approvalAnswer
+	a.Option, a.Bind = option, bind
+	b, err := json.Marshal(a)
+	stepMust(f.T, err)
+	return b
+}
+
+func (f *rfFixture) post(conn *http.ClientConn, option string, status int, receipt string) {
+	f.Helper()
+	got, body := f.http(conn, "POST", f.url(f.session, f.request), f.decision(option, f.view.Bind))
+	rfEqual(f.T, "scoped decision HTTP status", got, status)
+	if receipt != "" {
+		rfEqual(f.T, "scoped decision receipt", rfDecode[map[string]string](f.T, []byte(body))["status"], receipt)
+	}
+}
+
+// Observe actual front-door traffic through the concrete Unix transport used by
+// runACP. For the ACK-loss arm only, read and discard the first decision reply.
+type rfTapConn struct {
+	net.Conn
+	write func([]byte) bool
+	drop  atomic.Bool
+	lost  chan []byte
+}
+
+func (c *rfTapConn) Write(b []byte) (int, error) {
+	if c.write(b) {
+		c.drop.Store(true)
+	}
+	return c.Conn.Write(b)
+}
+
+func (c *rfTapConn) Read(b []byte) (int, error) {
+	n, err := c.Conn.Read(b)
+	if n == 0 || !c.drop.CompareAndSwap(true, false) {
+		return n, err
+	}
+	// Read a whole status line even if the kernel split the HTTP response.
+	// No decision response bytes are returned to the ACP client.
+	_ = c.Conn.SetReadDeadline(time.Now().Add(time.Second))
+	line, _ := bufio.NewReader(io.MultiReader(bytes.NewReader(b[:n]), c.Conn)).ReadBytes('\n')
+	_ = c.Conn.Close()
+	c.lost <- line
+	return 0, io.EOF
+}
+
+func (f *rfFixture) tap(client *http.Client, write func([]byte) bool, lost chan []byte) *http.Client {
+	f.Helper()
+	orig := client.Transport.(*unixGatewayTransport).Transport
+	x := orig.Clone()
+	x.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		c, err := orig.DialContext(ctx, network, addr)
+		if err != nil {
+			return nil, err
+		}
+		return &rfTapConn{Conn: c, write: write, lost: lost}, nil
+	}
+	f.Cleanup(x.CloseIdleConnections)
+	return &http.Client{Transport: &unixGatewayTransport{x}, Timeout: client.Timeout}
+}
+
+func (f *rfFixture) verb(method string) string {
+	return method + " /session/" + f.session + "/" + f.request + "/approval "
+}
+
+func (f *rfFixture) withPending() *http.Client {
+	f.Helper()
+	client, _, _ := f.start(f.home)
+	old := f.begin(client)
+	old.close()
+	f.stillPending()
+	return client
+}
+
+func (f *rfFixture) eofAllow() {
+	c := f.withPending()
+	p := f.reconnect(c, nil)
+	offer, ids := f.fresh(p, true)
+	p.noFrames()
+	f.stillPending()
+	p.answer(offer.ID, ids["allow_once"])
+	f.settle(map[string]any{"status": "written"}, "allow_once", 1)
+	f.finalUpdate(p)
+}
+
+func (f *rfFixture) rejectOrDismiss(dismiss bool) {
+	c := f.withPending()
+	p := f.reconnect(c, nil)
+	offer, ids := f.fresh(p, true)
+	if dismiss {
+		p.answer(offer.ID, "")
+		p.noFrames()
+		f.stillPending()
+		q := f.reconnect(c, nil)
+		next, newIDs := f.fresh(q, true)
+		if bytes.Equal(offer.ID, next.ID) || newIDs["reject_once"] == ids["reject_once"] || newIDs["allow_once"] == ids["allow_once"] {
+			f.Fatal("fresh pipe reused the dismissed offer's wire or option IDs")
+		}
+		q.noFrames()
+		f.stillPending()
+		return
+	}
+	p.answer(offer.ID, ids["reject_once"])
+	f.settle(map[string]any{"error": "approval_denied"}, "reject_once", 0)
+	f.finalUpdate(p)
+	f.disk("before\n", true)
+}
+
+func (f *rfFixture) twoPipes(reverse bool) {
+	c := f.withPending()
+	release := f.hold()
+	var loserPosts, loserLive atomic.Int32
+	// A2 variant: stop the real loser stdout Write at the cancel frame. Keep
+	// it blocked until the watcher makes another exact live read after commit.
+	entered, unblock := make(chan struct{}), make(chan struct{})
+	unblockOnce := sync.OnceFunc(func() { close(unblock) })
+	defer unblockOnce()
+	gate := func(frame rfFrame) error {
+		if reverse && frame.Method == rfCancel {
+			select {
+			case <-entered:
+			default:
+				close(entered)
+			}
+			<-unblock
+		}
+		return nil
+	}
+	loser := f.tap(c, func(b []byte) bool {
+		switch {
+		case bytes.HasPrefix(b, []byte(f.verb("POST"))):
+			loserPosts.Add(1)
+		case bytes.HasPrefix(b, []byte("GET /session/"+f.session+"/"+f.request+"/live")):
+			loserLive.Add(1)
+		}
+		return false
+	}, nil)
+	var a, b *rfPeer
+	if reverse {
+		b = f.reconnect(loser, gate)
+		a = f.reconnect(c, nil) // B, the second load, wins this run.
+	} else {
+		a = f.reconnect(c, nil)
+		b = f.reconnect(loser, nil)
+	}
+	win, winIDs := f.fresh(a, true)
+	lose, loseIDs := f.fresh(b, true)
+	if bytes.Equal(win.ID, lose.ID) || winIDs["allow_once"] == loseIDs["allow_once"] || winIDs["reject_once"] == loseIDs["reject_once"] {
+		f.Fatal("two visible offers share wire or one-shot option IDs")
+	}
+	f.stillPending()
+	a.answer(win.ID, winIDs["allow_once"])
+	stepWait(f.T, "one committed winner while picker held", func() bool {
+		return f.count("SELECT count(*) FROM arclet_core.signal") == 1
+	})
+	f.effects(1, 0, 0)
+	if reverse {
+		rfTake(f.T, entered, "loser cancellation blocked in stdout.Write")
+		before := loserLive.Load()
+		stepWait(f.T, "loser watcher advances without joining blocked stdout", func() bool {
+			return loserLive.Load() > before
+		})
+		rfEqual(f.T, "cancellation bytes have not reached the peer", len(b.frames), 0)
+		b.replyToOffer(lose.ID, loseIDs["reject_once"])
+		rfEqual(f.T, "retired reply cannot POST with stdout still blocked", loserPosts.Load(), int32(0))
+		unblockOnce()
+	}
+	cancel := b.next()
+	rfEqual(f.T, "peer observed scoped withdrawal", cancel.Method, rfCancel)
+	rfEqual(f.T, "peer dismissed the losing permission card", len(b.visible), 0)
+	b.answer(lose.ID, loseIDs["reject_once"])
+	rfEqual(f.T, "loser reply produced no frames", len(b.barrier(8)), 0)
+	b.noFrames()
+	rfEqual(f.T, "late loser cannot POST", loserPosts.Load(), int32(0))
+	release()
+	f.settle(map[string]any{"status": "written"}, "allow_once", 1)
+	f.finalUpdate(a)
+	f.finalUpdate(b)
+}
+
+func (f *rfFixture) postRace(rival string) {
+	c := f.withPending()
+	release := f.hold()
+	connA, connB := f.bound(c, f.session), f.bound(c, f.session)
+	lock, err := f.pool.Begin(f.ctx)
+	stepMust(f.T, err)
+	defer lock.Rollback(context.Background())
+	_, err = lock.Exec(f.ctx, `SELECT 1 FROM arclet_core.lease WHERE session_id=$1 FOR UPDATE`, f.session)
+	stepMust(f.T, err)
+	// Queue two valid scoped POSTs at the shipping lease lock before commit.
+	// Use Do/Read here so worker goroutines return errors rather than Fatal.
+	type response struct {
+		status int
+		body   string
+		err    error
+	}
+	post := func(conn *http.ClientConn, option string) <-chan response {
+		body := f.decision(option, f.view.Bind)
+		ch := make(chan response, 1)
+		go func() {
+			req, err := http.NewRequestWithContext(f.ctx, "POST", f.url(f.session, f.request), bytes.NewReader(body))
+			if err != nil {
+				ch <- response{err: err}
+				return
+			}
+			res, err := conn.RoundTrip(req)
+			if err != nil {
+				ch <- response{err: err}
+				return
+			}
+			defer res.Body.Close()
+			b, err := io.ReadAll(res.Body)
+			ch <- response{res.StatusCode, string(b), err}
+		}()
+		return ch
+	}
+	blocked := func(want int) {
+		stepWait(f.T, "decision queued on the actual lease lock", func() bool {
+			return f.count(`SELECT count(*) FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock'
+				AND query LIKE 'SELECT 1 FROM arclet_core.lease WHERE session_id=$1 FOR NO KEY UPDATE%'`) == want
+		})
+	}
+	a := post(connA, "allow_once")
+	blocked(1)
+	b := post(connB, rival)
+	blocked(2)
+	f.stillPending()
+	stepMust(f.T, lock.Commit(f.ctx))
+	first, second := rfTake(f.T, a, "winning POST"), rfTake(f.T, b, "competing POST")
+	stepMust(f.T, first.err)
+	stepMust(f.T, second.err)
+	rfEqual(f.T, "first POST delivered", first.status, http.StatusOK)
+	rfEqual(f.T, "first POST receipt", rfDecode[map[string]string](f.T, []byte(first.body))["status"], "delivered")
+	if rival == "allow_once" {
+		rfEqual(f.T, "same POST duplicate", second.status, http.StatusOK)
+		rfEqual(f.T, "same POST receipt", rfDecode[map[string]string](f.T, []byte(second.body))["status"], "duplicate")
+	} else {
+		rfEqual(f.T, "opposite POST closed", second.status, http.StatusConflict)
+	}
+	f.effects(1, 0, 0)
+	release()
+	f.settle(map[string]any{"status": "written"}, "allow_once", 1)
+}
+
+func (f *rfFixture) invisible(conn *http.ClientConn, endpoint string) {
+	f.Helper()
+	for _, method := range []string{"GET", "POST"} {
+		var body []byte
+		if method == "POST" {
+			body = f.decision("allow_once", f.view.Bind)
+		}
+		status, text := f.http(conn, method, endpoint, body)
+		missing := strings.TrimSuffix(endpoint, f.request+"/approval") + "missing-request/approval"
+		missingStatus, missingText := f.http(conn, method, missing, body)
+		rfEqual(f.T, method+" missing control", missingStatus, http.StatusNotFound)
+		rfEqual(f.T, method+" scope refusal", status, missingStatus)
+		rfEqual(f.T, method+" response indistinguishable from missing", text, missingText)
+	}
+}
+
+func (f *rfFixture) scope() {
+	c := f.withPending()
+	release := f.hold()
+	p := f.reconnect(c, nil)
+	offer, ids := f.fresh(p, true)
+	other := "foreign-session"
+	e := &engine.Engine{Pool: f.pool}
+	stepMust(f.T, e.CreateSession(f.ctx, other))
+	q := rfStartPeer(f.T, c, nil)
+	f.load(q, other, "")
+	q.answer(offer.ID, ids["allow_once"])
+	rfEqual(f.T, "foreign ACP reply produced no frames", len(q.barrier(8)), 0)
+	q.noFrames()
+	foreignSession := f.bound(c, other)
+	f.invisible(foreignSession, f.url(f.session, f.request))
+	f.invisible(foreignSession, f.url(other, f.request)) // engine lineage check, not just path mismatch
+
+	home := filepath.Join(f.root, "foreign")
+	stepMust(f.T, os.Mkdir(home, 0700))
+	foreign, _, stopForeign := f.start(home) // same UID, root and DB, distinct home inode
+	foreignPeer := f.reconnect(foreign, nil)
+	foreignPeer.replyToOffer(offer.ID, ids["allow_once"])
+	rfEqual(f.T, "foreign install reply produced no frames", len(foreignPeer.barrier(8)), 0)
+	foreignPeer.noFrames()
+	foreignInstall := f.bound(foreign, f.session)
+	f.invisible(foreignInstall, f.url(f.session, f.request))
+	f.stillPending()
+	owner := f.bound(c, f.session)
+	status, body := f.http(owner, "GET", f.url(f.session, f.request), nil)
+	rfEqual(f.T, "authorized install sees descriptor", status, http.StatusOK)
+	view := rfDecode[approvalView](f.T, []byte(body))
+	rfEqual(f.T, "authorized install sees exact bound tuple", view.approvalAnswer, f.view.approvalAnswer)
+	p.answer(offer.ID, ids["allow_once"])
+	stepWait(f.T, "authorized commit before probing receipt", func() bool {
+		return f.count("SELECT count(*) FROM arclet_core.signal") == 1
+	})
+	f.post(owner, "allow_once", http.StatusOK, "duplicate") // prove the receipt is still current
+	f.invisible(foreignSession, f.url(other, f.request))
+	f.invisible(foreignInstall, f.url(f.session, f.request))
+	f.effects(1, 0, 0)
+	foreignPeer.close()
+	stopForeign() // only the authorized install can pick when the hold lifts
+	release()
+	f.settle(map[string]any{"status": "written"}, "allow_once", 1)
+}
+
+func (f *rfFixture) expiry() {
+	c, _, _ := f.start(f.home)
+	old := f.begin(c)
+	old.close()
+	release := f.hold()
+	// Shorten the actual DB deadline AND its committed copy before loading;
+	// no clock sleep while holding a transaction or rewriting the wait after display.
+	stepMust(f.T, f.pool.QueryRow(f.ctx, `WITH deadline AS (SELECT clock_timestamp()+interval '3 seconds' AS at)
+		UPDATE arclet_core.task SET wake_at=at,checkpoint=jsonb_set(checkpoint,'{approval,deadline}',to_jsonb(at))
+		FROM deadline WHERE id=$1 RETURNING wake_at`, f.child).Scan(&f.view.Deadline))
+	p := f.reconnect(c, nil)
+	// The original offer predates the deliberate deadline adjustment.
+	offer := p.next()
+	ids := f.checkOffer(offer, true)
+	conn := f.bound(c, f.session)
+	stepWait(f.T, "DB deadline crossed while child still sleeping", func() bool {
+		return f.count(`SELECT count(*) FROM arclet_core.task WHERE id=$1 AND state='sleeping'
+			AND clock_timestamp()>=wake_at AND wait_result IS NULL`, f.child) == 1
+	})
+	f.historyOnly(c, false)
+	cancel := p.next()
+	rfEqual(f.T, "expired display withdrawn", cancel.Method, rfCancel)
+	p.answer(offer.ID, ids["allow_once"])
+	rfEqual(f.T, "expired reply produced no frames", len(p.barrier(8)), 0)
+	f.post(conn, "allow_once", http.StatusConflict, "")
+	f.effects(0, 0, 0)
+	release()
+	f.settle(map[string]any{"error": "approval_expired"}, "", 0)
+	f.disk("before\n", true)
+}
+
+func (f *rfFixture) stopWins() {
+	c := f.withPending()
+	p := f.reconnect(c, nil)
+	offer, ids := f.fresh(p, true)
+	conn := f.bound(c, f.session)
+	p.send(nil, "session/cancel", map[string]string{"sessionId": f.session})
+	stepWait(f.T, "confirmed cancel on the original root", func() bool {
+		return f.count(`SELECT count(*) FROM arclet_core.task WHERE id=$1 AND result @> '{"cancelled":true}'`, f.rootID) == 1
+	})
+	rfEqual(f.T, "cancel clears approval state", f.count(`SELECT count(*) FROM arclet_core.task WHERE id=$1
+		AND NOT (checkpoint ?| ARRAY['approval','approval_operation','approval_draft'])
+		AND wait_result IS NULL AND signal_value IS NULL`, f.child), 1)
+	rfEqual(f.T, "Stop withdraws permission", p.next().Method, rfCancel)
+	p.answer(offer.ID, ids["allow_once"])
+	rfEqual(f.T, "stopped reply produced no frames", len(p.barrier(8)), 0)
+	p.noFrames()
+	f.post(conn, "allow_once", http.StatusConflict, "")
+	f.effects(0, 0, 0)
+	rfEqual(f.T, "Stop did not restart model", f.calls.Load(), int32(1))
+	f.disk("before\n", true)
+}
+
+func (f *rfFixture) wireReplay() {
+	c := f.withPending()
+	var posts atomic.Int32
+	watched := f.tap(c, func(b []byte) bool {
+		if bytes.HasPrefix(b, []byte(f.verb("POST"))) {
+			posts.Add(1)
+		}
+		return false
+	}, nil)
+	p := f.reconnect(watched, nil)
+	offer, ids := f.fresh(p, true)
+	oldIDs := f.checkOffer(f.initial, true)
+	// Use the fresh counterpart in each refusal so neither check masks the other.
+	for i, bad := range []struct {
+		id     json.RawMessage
+		option string
+	}{{f.initial.ID, ids["allow_once"]}, {offer.ID, oldIDs["allow_once"]}} {
+		p.replyToOffer(bad.id, bad.option)
+		rfEqual(f.T, "stale reply produced no frames", len(p.barrier(8+i)), 0)
+		p.noFrames()
+		rfEqual(f.T, "stale reply did not POST", posts.Load(), int32(0))
+		f.stillPending()
+	}
+	p.send(11, rfOffer, offer.Params)
+	refused, frames := p.reply(11)
+	if refused.Error == nil || refused.Error.Code != -32601 || len(frames) != 0 {
+		f.Fatal("client-initiated permission RPC was not refused")
+	}
+	f.stillPending()
+	p.answer(offer.ID, ids["allow_once"])
+	p.answer(offer.ID, ids["allow_once"])
+	f.settle(map[string]any{"status": "written"}, "allow_once", 1)
+	f.finalUpdate(p)
+	rfEqual(f.T, "valid selection POSTed exactly once despite duplicate reply", posts.Load(), int32(1))
+}
+
+func (f *rfFixture) failedLoad() {
+	c := f.withPending()
+	var opens atomic.Int32
+	watched := f.tap(c, func(b []byte) bool {
+		if bytes.HasPrefix(b, []byte("POST /session/"+f.session+"/approval/open ")) {
+			opens.Add(1)
+		}
+		return false
+	}, nil)
+	entered, release := make(chan struct{}), make(chan struct{})
+	releaseOnce := sync.OnceFunc(func() { close(release) })
+	defer releaseOnce()
+	p := rfStartPeer(f.T, watched, func(frame rfFrame) error {
+		if string(frame.ID) == "2" && frame.Method == "" {
+			close(entered) // replay already wrote, load confirmation never does
+			<-release
+			return io.ErrShortWrite
+		}
+		return nil
+	})
+	p.send(2, "session/load", map[string]string{"sessionId": f.session, "cwd": f.ws})
+	rfEqual(f.T, "partial replay precedes failed load response", p.next().Method, "session/update")
+	rfTake(f.T, entered, "load response at held stdout")
+	p.noFrames()
+	rfEqual(f.T, "unwritten load response did not open approval socket", opens.Load(), int32(0))
+	releaseOnce()
+	rfTake(f.T, p.done, "ACP load with short stdout write")
+	if p.err == nil || !strings.Contains(p.err.Error(), "ACP output write failed") {
+		f.Fatalf("short load response did not fail the connection: %v", p.err)
+	}
+	rfEqual(f.T, "failed load never opened approval socket", opens.Load(), int32(0))
+	f.stillPending()
+}
+
+func (f *rfFixture) drift() {
+	c := f.withPending()
+	owner := f.bound(c, f.session)
+	status, _ := f.http(owner, "POST", f.url(f.session, f.request), f.decision("allow_once", strings.Repeat("0", 64)))
+	rfEqual(f.T, "wrong bind refuses otherwise valid pending decision", status, http.StatusConflict)
+	f.stillPending()
+	stepMust(f.T, os.WriteFile(f.target, []byte("changed\n"), 0644))
+	p := f.reconnect(c, nil)
+	offer, ids := f.fresh(p, true)
+	p.answer(offer.ID, ids["allow_once"])
+	f.settle(map[string]any{"error": "workspace_stale"}, "allow_once", 0)
+	f.disk("changed\n", true)
+}
+
+func (f *rfFixture) decisionRestart(rollback bool) {
+	c, stop := f.cliGateway(true)
+	old := f.begin(c)
+	old.close()
+	release := f.hold()
+	if rollback {
+		// Error at COMMIT, not before the signal INSERT or ready UPDATE.
+		_, err := f.pool.Exec(f.ctx, `CREATE FUNCTION arclet_core.rf_rollback() RETURNS trigger LANGUAGE plpgsql AS $$
+			BEGIN RAISE EXCEPTION 'fixture decision commit rollback'; END; $$;
+			CREATE CONSTRAINT TRIGGER rf_rollback AFTER INSERT ON arclet_core.signal
+			DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION arclet_core.rf_rollback()`, pgx.QueryExecModeSimpleProtocol)
+		stepMust(f.T, err)
+	}
+	lost := make(chan []byte, 4)
+	var posts atomic.Int32
+	tapped := f.tap(c, func(b []byte) bool {
+		if bytes.HasPrefix(b, []byte(f.verb("POST"))) {
+			posts.Add(1)
+			return true
+		}
+		return false
+	}, lost)
+	p := f.reconnect(tapped, nil)
+	offer, ids := f.fresh(p, true)
+	p.answer(offer.ID, ids["allow_once"])
+	ack := rfTake(f.T, lost, "deliberately unforwarded decision ACK")
+	want := "HTTP/1.1 200 "
+	if rollback {
+		want = "HTTP/1.1 503 "
+	}
+	if !bytes.HasPrefix(ack, []byte(want)) {
+		f.Fatalf("decision ACK did not start with %q", want)
+	}
+	for _, frame := range p.drain(3 * livePoll) {
+		rfEqual(f.T, "no re-offer or synthetic prompt response after a lost ACK", frame.Method, "session/update")
+	}
+	rfEqual(f.T, "uncertain decision was not auto-POSTed", posts.Load(), int32(1))
+	if rollback {
+		f.stillPending()
+		_, err := f.pool.Exec(f.ctx, `DROP TRIGGER rf_rollback ON arclet_core.signal`)
+		stepMust(f.T, err)
+	} else {
+		f.effects(1, 0, 0)
+		rfEqual(f.T, "exact original decision receipt before restart", f.count(`SELECT count(*) FROM arclet_core.signal
+			WHERE task_id=$1 AND wait_id=$2 AND name='approval/v1' AND bind=$3 AND value='"allow_once"'::jsonb`,
+			f.child, f.view.Wait, f.view.Bind), 1)
+		rfEqual(f.T, "atomic original wake committed before restart", f.count(`SELECT count(*) FROM arclet_core.task
+			WHERE id=$1 AND state='ready' AND wait_result='signal' AND signal_value='"allow_once"'::jsonb`, f.child), 1)
+		f.disk("before\n", true)
+	}
+	stop()
+	p.close()
+	c, _, _ = f.start(f.home)
+	if rollback {
+		f.stillPending()
+		q := f.reconnect(c, nil)
+		next, opts := f.fresh(q, true)
+		if bytes.Equal(next.ID, offer.ID) || opts["allow_once"] == ids["allow_once"] {
+			f.Fatal("rolled-back wait re-offered old wire credentials")
+		}
+		q.noFrames()
+		q.answer(next.ID, opts["allow_once"])
+	} else {
+		f.effects(1, 0, 0)
+		f.historyOnly(c, false)
+	}
+	release()
+	f.settle(map[string]any{"status": "written"}, "allow_once", 1)
+	f.historyOnly(c, true)
+	f.effects(1, 1, 1)
+}
+
+func (f *rfFixture) rejectOnly(incomplete bool) {
+	c := f.withPending()
+	if !incomplete {
+		f.Setenv("ARCLET_ACP_WRITE_REVIEW", "")
+	}
+	p := f.reconnect(c, nil)
+	offer, ids := f.fresh(p, false)
+	if incomplete {
+		f.post(f.bound(c, f.session), "allow_once", http.StatusConflict, "")
+		f.stillPending()
+	} else {
+		p.replyToOffer(offer.ID, f.checkOffer(f.initial, true)["allow_once"])
+		rfEqual(f.T, "unattested selection produced no frames", len(p.barrier(8)), 0)
+		p.noFrames()
+		f.stillPending()
+	}
+	p.answer(offer.ID, ids["reject_once"])
+	f.settle(map[string]any{"error": "approval_denied"}, "reject_once", 0)
+	f.disk("before\n", true)
+}
+
+func (f *rfFixture) defaultOff() {
+	c, _, stop := f.start(f.home)
+	old := f.begin(c)
+	old.close()
+	stop()
+	f.stillPending()
+	c, _ = f.cliGateway(false) // no ARCLET_WORKSPACE_WRITE in this process
+	f.historyOnly(c, false)
+	conn, url := f.bound(c, f.session), f.url(f.session, f.request)
+	code, _ := f.http(conn, "GET", url, nil)
+	rfEqual(f.T, "default OFF hides review", code, http.StatusNotFound)
+	code, _ = f.http(conn, "POST", url, f.decision("allow_once", f.view.Bind))
+	if code != http.StatusNotFound && code != http.StatusConflict {
+		f.Fatalf("default OFF did not refuse Allow: HTTP %d", code)
+	}
+	f.stillPending()
+}
+
+func (f *rfFixture) inert() {
+	c, e, _ := f.start(f.home)
+	f.Setenv("ARCLET_ACP_WRITE_REVIEW", "")
+	p := rfStartPeer(f.T, c, nil)
+	p.send(2, "session/new", map[string]string{"cwd": f.ws})
+	opened, frames := p.reply(2)
+	rfEqual(f.T, "new session side frames", len(frames), 0)
+	f.session = rfDecode[map[string]string](f.T, opened.Result)["sessionId"]
+	stepMust(f.T, e.CreateSession(f.ctx, f.session))
+	f.hold()
+	rfPromptSend(p, 3, f.session, rfPrompt)
+	stepWait(f.T, "real inert test admission under held lease", func() bool {
+		return f.count(`SELECT count(*) FROM arclet_core.submission WHERE session_id=$1`, f.session) == 1
+	})
+	stepMust(f.T, f.db.QueryRow(f.ctx, `SELECT request_id,task_id FROM arclet_core.submission WHERE session_id=$1`, f.session).Scan(&f.request, &f.rootID))
+	// No public turn phase issues an inert wait. Seed the same committed A3
+	// root shape as a3_frontdoor_test.go.in, but never seed a decision or wake.
+	const op = `{"tool":"a3-inert","version":1,"scope":"fixture-local","target":"synthetic target","args":{"marker":"fixture-only"}}`
+	f.view.Task, f.view.Wait = fmt.Sprint(f.rootID), 1
+	f.view.Bind = fmt.Sprintf("%x", sha256.Sum256([]byte("arclet:approval/v1\x00"+op)))
+	tag, err := f.pool.Exec(f.ctx, `WITH deadline AS (SELECT clock_timestamp()+interval '1 minute' AS at)
+		UPDATE arclet_core.task SET state='sleeping',phase=1,wake_at=at,wait_signal='approval/v1',wait_bind=$3,
+		checkpoint=jsonb_build_object('approval_operation',$4::jsonb,'approval',jsonb_build_object(
+		'version',1,'session_id',$2::text,'root_id',id,'task_id',id,'wait_id',1,'name','approval/v1',
+		'bind',$3::text,'deadline',at,'review',jsonb_build_object('tool','a3-inert','target','synthetic target')))
+		FROM deadline WHERE id=$1 AND session_id=$2 AND state='ready'`, f.rootID, f.session, f.view.Bind, op)
+	stepMust(f.T, err)
+	rfEqual(f.T, "one seeded inert wait", tag.RowsAffected(), int64(1))
+	offer := p.next()
+	rfEqual(f.T, "ordinary prompt still shows inert offer", offer.Method, rfOffer)
+	rfEqual(f.T, "inert Allow once does not require write attestation", rfAllowOffers([]rfFrame{offer}), 1)
+	// A concurrent history load cannot offer the same inert wait.
+	f.historyOnly(c, false)
+	p.close()
+	f.historyOnly(c, false)
+	f.effects(0, 0, 0)
+	f.post(f.bound(c, f.session), "allow_once", http.StatusOK, "delivered")
+	f.effects(1, 0, 0)
+	rfEqual(f.T, "inert wait did not invoke workspace model", f.calls.Load(), int32(0))
+	f.disk("before\n", true)
+}
+
+// S5 is first. Subtest Fatal stops that arm only, so the RED receipt also
+// reports every GREEN-only skip instead of hiding the census after a failure.
+func TestACPWorkspaceWriteReoffer(t *testing.T) {
+	if os.Getenv("ARCLET_REOFFER_GATEWAY_CHILD") == "1" {
+		ctx, stop := signal.NotifyContext(t.Context(), syscall.SIGTERM)
+		defer stop()
+		stepMust(t, run(ctx, []string{"serve"}, nil, io.Discard))
+		return
+	}
+	mode := os.Args[len(os.Args)-1]
+	if mode != "red" && mode != "green" {
+		t.Fatal("fixture requires explicit red|green argv")
+	}
+	t.Run("S5_restart_allow", func(t *testing.T) { rfNew(t, false).s5(mode == "green") })
+	orders := []struct {
+		name       string
+		incomplete bool
+		run        func(*rfFixture)
+	}{
+		{"O1_eof_allow", false, (*rfFixture).eofAllow},
+		{"O2_reject", false, func(f *rfFixture) { f.rejectOrDismiss(false) }},
+		{"O2_dismiss", false, func(f *rfFixture) { f.rejectOrDismiss(true) }},
+		{"O3_A_wins_peer_withdrawal", false, func(f *rfFixture) { f.twoPipes(false) }},
+		{"O3_B_wins_blocked_stdout", false, func(f *rfFixture) { f.twoPipes(true) }},
+		{"O3_same_POST_race", false, func(f *rfFixture) { f.postRace("allow_once") }},
+		{"O3_opposite_POST_race", false, func(f *rfFixture) { f.postRace("reject_once") }},
+		{"O4_foreign_session_and_install", false, (*rfFixture).scope},
+		{"O5_expiry_before_pick", false, (*rfFixture).expiry},
+		{"O6_stop_wins", false, (*rfFixture).stopWins},
+		{"O7_independent_wire_replays", false, (*rfFixture).wireReplay},
+		{"O7_failed_load_write", false, (*rfFixture).failedLoad},
+		{"O8_disk_drift_and_wrong_bind", false, (*rfFixture).drift},
+		{"O9_rollback_restart", false, func(f *rfFixture) { f.decisionRestart(true) }},
+		{"O9_commit_ACK_loss_restart", false, func(f *rfFixture) { f.decisionRestart(false) }},
+		{"O10_unattested_reject_only", false, func(f *rfFixture) { f.rejectOnly(false) }},
+		{"O10_incomplete_reject_only", true, func(f *rfFixture) { f.rejectOnly(true) }},
+		{"O10_default_OFF_restart", false, (*rfFixture).defaultOff},
+		{"O10_inert_prompt_not_load", false, (*rfFixture).inert},
+	}
+	for _, arm := range orders {
+		t.Run(arm.name, func(t *testing.T) {
+			if mode == "red" {
+				t.Skip("GREEN only: " + arm.name)
+			}
+			arm.run(rfNew(t, arm.incomplete))
+		})
+	}
+}

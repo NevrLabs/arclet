@@ -1,0 +1,72 @@
+checkout 66b5bd142c6fe1801d6bd37d586fb27efbd9a2b7 (with uncommitted changes)
+waiting for server to start.... done
+server started
+f4cf40508ffecb6a9fe3db9ca42f84b69e705e99235c828c45387f93424d7d9b  cmd/arclet/acp.go
+f2111666edd6b824c888c79bae291b891138c064648550649d2ae6b2ed6c39cf  cmd/arclet/acp_stop_test.go
+3ac0a3ac48f27a64ea92851791f6ffdf018eb8fd9c4fec706b7de9248158587a  cmd/arclet/acp_test.go
+de729e0b5dee520cfce03e0bcd4f09bd642af63adff131f77b75efd640cc9d44  cmd/arclet/hardening_test.go
+dd5cd8d5abc05c02765a52945852c74b41225f8edf02ab1b81a2337e03bc59f4  cmd/arclet/import.go
+1c0d0be5520d67899c1a1022ec2b38a6dab03156e5fdd086e17efd3f7f5a5951  cmd/arclet/main.go
+2e43aa53f342f67564eabf90c15caa7169819baa56c3ba954a26f1719dc4525f  cmd/arclet/main_test.go
+83b040594a61f899321e6ce3901f8308beed0a9a775648bb5cce7841c7cddc42  cmd/arclet/schedule.go
+a81397355db244dfb7ba204de434b618c086ce3893844b6e22c0a27b1a7c4215  cmd/arclet/skill.go
+8c4cd215408d6100ff081701ba06c5fbdb3854a8fc9f179e6ea28345686b6e46  cmd/arclet/skill_test.go
+2c521eb40a0e7a358092ad97df936c5eb4343c06db9392adcc1609c397a8c96e  cmd/arclet/tui.go
+70d2fdb97a7d03d4e3717b7c68da00ca93397174d1a10bdfb2e1a5b797689dac  cmd/arclet/tui_test.go
+173637414d9107674d1d3f37a1128d8c3690cd698dd2054f748cb23df52ca89a  internal/engine/cancel_test.go
+cdec8488c99dfbb5f7c1f96761e5aa40de13860138607314c9fcdf7ef5ba576b  internal/engine/conversation.go
+e8072f405f926996c676bafa6dc91859d4778a87af7d237a307eb032126eefc5  internal/engine/conversation_test.go
+1f9a75e99c81db91db7c4e466a0b76527d457a37d65f563c530a2b9aaef2aec9  internal/engine/engine.go
+3747db4fa243e57948d2dc13516b3c032c60a96af4d4bd0764d60985b6b21258  internal/engine/engine_test.go
+521e9faab93973d78c3e8503cfe3c2978b1b06de7b6bb9cea5873233226537ea  internal/engine/hardening_test.go
+9656e22f3bbb8ffbc5817cd5c07ad88d0e11efdb91e4d6655e074a0e27614d20  internal/engine/helpers_test.go
+1e1f5ac8d6dc431586ae89b83daa3e41174138dc24682e8c45c6250749c8fc68  internal/engine/migrations/catalog.sql
+c2a8b3838c6cecf9ba3948406969e982770a9e1f65b8018ebdadb11ecd13432e  internal/engine/run.go
+d96771ce5b92f8f337f38b07b68e185892cd07b2a0da4b67b4f791a6127d189b  internal/engine/s2_test.go
+a8ce30f95196a3209cb12d691f6a5e7dcce45eb9fee3f429dbe0727a85e43644  internal/engine/schedule.go
+c39415e9447263d0d31b68f704302574915e4196d0a3af135c37b3308c6a4c74  internal/engine/schedule_fix_test.go
+69f2e1ba67df311a3cb4359ce9ad702e1f0ffc841385cc0198092e49d81f9180  internal/engine/schedule_test.go
+0a4e9e12b5783a824c8340765181d840591b695f2f99c898564714618d3054cf  internal/engine/schema.sql
+b9b125637cb80f5e2eb9143ef39a5f3c53d746f30439f754756cef685618dc4a  internal/importer/apply.go
+0128ccccd6ec47923c8bf73a7bd906e7af86504ac7d2c62deb77fb2a4113ee7b  internal/importer/hermes.go
+426edbdc9d3c86841f521192315980e8e048cc97e6ec2074825616f3931ce99f  internal/importer/hermes_test.go
+80d9c138d89492e36b6a480c01e4f66097112e57dd751d2f47eb3ac647f81956  internal/openai/client.go
+080c3aecfb80c8eecee81974f1fce2d84d0e3f62bda6ddc5572df2277cb13f8d  internal/openai/client_test.go
+c8bd58e4e31096b1a80802ec4a69afe63722f3b3b931705174a1e099abd60ccf  internal/secrets/store.go
+ea3f9c9e67d97f753c01fa5dda16da30ee91f4d455f9d29b150358f3bcfa977d  internal/secrets/store_test.go
+9c9180720393614a32efad1f5595233f911a6bebd6c7fcba67f37463666da81b  /Users/rpw/work/arclet-gate.8i0cwb/gate.sh
+7530fdd7e3fe4562a0c8271179e5e3f9c26c980157b588d9aa6f558b7ba59d3f  go.mod
+c8b1d7068d2717a1204b290103f58b97af19684d21bca1b0f45c8c552812ad26  go.sum
+d9c22e4bd418ccd2c486fbabce83d4c31d0ebda1dbf328b896589ac383ed21c5  docs/plans/preview-smoke.py
+53a97b6fddc5d9b51cfa7c9e1d24477a5fa53f83420a21f4bccf66bfca26637a  docs/plans/tui-smoke.py
+be0a9d044ebb22711afb1543902589cdd7acae8da36eddb379667df513c21234  docs/spikes/2026-11-20-import/hermes-schema.sql
+all modules verified
+go version go1.26.11 darwin/arm64
+No vulnerabilities found.
+legacy catalog 0: SET
+900a9ed188df84da788e8e220318e3b79e5065bba5309667e733612e1abe2dd5
+legacy catalog 1: SET
+93dceaa740c7c8239148264cffc9093798a7db59a9f2a6cadb11121130ceec1a
+legacy catalog 2: SET
+c62fe317926253d647d9dd3088b4780b05f02961469354add7afe5690e6b4d92
+legacy catalog 3: SET
+c1f140c74a872d7920991d25db5fc91df716a2a436e01264625507022d0b25b3
+legacy catalog 4: SET
+626552958250cbf7d38e7b64a6fc669b1ff631b8a0e5d12aa2a42c5e8d600577
+legacy catalog 5: SET
+e116ae0b5d342e058981c74e60a22da7b3dd2b788ef5904af22e3921731af970
+legacy catalog 6: SET
+b18783193a47576c7008b7d7413eb1fb63c46497f08662a001e36311982f1544
+legacy catalog 7: SET
+4bb774b2fbf8a6919187fe150bdd381cdd3544bbb49eb5358bd1664906f87219
+Traceback (most recent call last):
+  File "/Users/rpw/work/arclet-gate.8i0cwb/docs/plans/preview-smoke.py", line 921, in <module>
+    smoke(str(Path(sys.argv[1]).resolve()), home, provider)
+  File "/Users/rpw/work/arclet-gate.8i0cwb/docs/plans/preview-smoke.py", line 630, in smoke
+    migration_smoke(binary, home, pg, connection, dsn, query)
+  File "/Users/rpw/work/arclet-gate.8i0cwb/docs/plans/preview-smoke.py", line 522, in migration_smoke
+    plan = run(legacy, 'migrate', '--plan')
+  File "/Users/rpw/work/arclet-gate.8i0cwb/docs/plans/preview-smoke.py", line 485, in run
+    assert result.returncode == 0, (args, result.stderr)
+AssertionError: (('migrate', '--plan'), 'usage: arclet init | serve | secrets set NAME | sessions [after] | chat [session] | history [session [request]] | tui [session] | cancel SESSION REQUEST | schedule add|list|pause|resume|rm | import hermes --from PATH [--apply] | acp\n')
+exit=1

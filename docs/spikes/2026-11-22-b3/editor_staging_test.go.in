@@ -1,0 +1,48 @@
+package main
+
+import (
+	"testing"
+	"testing/synctest"
+	"time"
+)
+
+func TestEditorAdmissionStaging(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var admissions editorAdmissions
+		key := editorAdmissionKey{"session", "request"}
+		const token = "0123456789abcdef0123456789abcdef" // synthetic
+		deadline := time.Now().Add(editorAdmissionWindow)
+		start := make(chan struct{})
+		staged := make(chan *editorAdmission, 2)
+		for range 2 {
+			go func() {
+				<-start
+				staged <- admissions.stage(key, token, deadline)
+			}()
+		}
+		close(start)
+		owner, other := <-staged, <-staged
+		if (owner == nil) == (other == nil) {
+			t.Fatal("concurrent staging did not select exactly one owner")
+		}
+		if owner == nil {
+			owner = other
+		}
+
+		time.Sleep(time.Until(deadline) - time.Second)
+		if !admissions.committed(key, owner, 1) {
+			t.Fatal("the owner could not promote before expiry")
+		}
+		time.Sleep(time.Until(deadline) + time.Nanosecond)
+		synctest.Wait()
+		replacement := admissions.stage(key, token, time.Now().Add(editorAdmissionWindow))
+		if replacement == nil {
+			t.Fatal("promotion kept the original entry beyond its deadline")
+		}
+		defer admissions.discard(key, replacement)
+		admissions.discard(key, owner)
+		if admissions.committed(key, owner, 2) || !admissions.committed(key, replacement, 3) {
+			t.Fatal("stale ownership affected the replacement")
+		}
+	})
+}

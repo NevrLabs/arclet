@@ -1,0 +1,1275 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"io"
+	"net"
+	"net/http"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgproto3"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/NevrLabs/arclet/internal/engine"
+)
+
+const (
+	orderPath        = "/session/start/call"
+	orderToken       = "0123456789abcdef0123456789abcdef" // synthetic
+	orderProjection  = `{"providers":[{"label":"Order Fixture","canRunChildTask":true}]}`
+	orderInterrupted = `{"interrupted":true,"note":"may have partially run"}`
+	orderNotStarted  = `{"error":"editor tool not started"}`
+	orderNotOffered  = `{"error":"tool not offered"}`
+	orderContext     = `{"error":"tool result exceeds context budget"}`
+	orderCancelled   = `{"cancelled":true}`
+	orderAnswer      = `{"text":"order fixture answer"}`
+)
+
+type orderGate struct {
+	seen, open chan struct{}
+	release    func()
+}
+
+func newOrderGate() *orderGate {
+	g := &orderGate{seen: make(chan struct{}), open: make(chan struct{})}
+	g.release = sync.OnceFunc(func() { close(g.open) })
+	return g
+}
+
+func (g *orderGate) park(ctx context.Context) {
+	close(g.seen)
+	select {
+	case <-g.open:
+	case <-ctx.Done():
+	}
+}
+
+func orderRead[T any](t *testing.T, ctx context.Context, ch <-chan T) T {
+	t.Helper()
+	select {
+	case v := <-ch:
+		return v
+	case <-ctx.Done():
+		t.Fatalf("waiting for order barrier: %v", ctx.Err())
+		var zero T
+		return zero
+	}
+}
+
+type orderTrace struct {
+	ctx                      context.Context
+	gates                    map[string]*orderGate
+	pending                  sync.Map // *pgx.Conn -> marks for the current transaction
+	child                    atomic.Int64
+	settles, wakes, measures atomic.Int32
+	fences, dropped          atomic.Int32
+}
+
+// Like the intent-orders transport: forward the selected COMMIT, then read
+// and discard its acknowledgement. Only the handoff fence arms this connection.
+type orderDropConn struct {
+	net.Conn
+	tr          *orderTrace
+	armed, drop atomic.Bool
+}
+
+func (c *orderDropConn) Write(b []byte) (int, error) {
+	commit, _ := (&pgproto3.Query{String: "commit"}).Encode(nil)
+	if bytes.Equal(b, commit) && c.armed.Swap(false) {
+		c.drop.Store(true)
+	}
+	return c.Conn.Write(b)
+}
+
+func (c *orderDropConn) Read(b []byte) (int, error) {
+	if !c.drop.Swap(false) {
+		return c.Conn.Read(b)
+	}
+	ack, _ := (&pgproto3.CommandComplete{CommandTag: []byte("COMMIT")}).Encode(nil)
+	got := make([]byte, len(ack))
+	if _, err := io.ReadFull(c.Conn, got); err != nil {
+		return 0, err
+	}
+	if !bytes.Equal(got, ack) {
+		return 0, errors.New("expected COMMIT acknowledgement on fixture connection")
+	}
+	c.tr.dropped.Add(1)
+	c.tr.gates["drop-reply"].park(c.tr.ctx)
+	_ = c.Conn.Close()
+	return 0, io.ErrUnexpectedEOF
+}
+
+type orderMarks struct {
+	gate          string
+	settled, woke bool
+}
+
+func (tr *orderTrace) TraceQueryStart(ctx context.Context, c *pgx.Conn, q pgx.TraceQueryStartData) context.Context {
+	var m orderMarks
+	if v, ok := tr.pending.Load(c); ok {
+		m = v.(orderMarks)
+	}
+	switch {
+	case strings.HasPrefix(q.SQL, "INSERT INTO arclet_core.task(session_id, parent_id, kind, input)"):
+		if raw, ok := q.Args[3].(json.RawMessage); ok && strings.Contains(string(raw), declarationName) {
+			m.gate = "spawn"
+		} else {
+			m.gate = "sibling"
+		}
+	case strings.HasPrefix(q.SQL, "INSERT INTO arclet_core.intent") && len(q.Args) == 3 && q.Args[1] == declarationName:
+		tr.child.Store(q.Args[0].(int64))
+		m.gate = "intent"
+	case strings.HasPrefix(q.SQL, "SELECT state, phase, signal_value IS NULL AND wait_result IS NULL,") && q.Args[1] == "start":
+		switch tr.fences.Add(1) {
+		case 1:
+			if g := tr.gates["arm-fence"]; g != nil {
+				g.park(tr.ctx)
+			}
+		case 2:
+			if g := tr.gates["take-fence"]; g != nil {
+				g.park(tr.ctx)
+			}
+			if wire, ok := c.PgConn().Conn().(*orderDropConn); ok {
+				wire.armed.Store(true)
+			}
+		}
+	case strings.HasPrefix(q.SQL, "WITH result AS MATERIALIZED") && len(q.Args) == 2:
+		if raw, ok := q.Args[0].([]byte); ok && strings.Contains(string(raw), `"providers"`) {
+			tr.measures.Add(1)
+			if g := tr.gates["measure"]; g != nil {
+				g.park(tr.ctx) // Before opening a finish transaction or holding any task lock.
+			}
+		}
+	case strings.HasPrefix(q.SQL, "UPDATE arclet_core.task SET state='done', result=$2 WHERE id=$1"):
+		if id, _ := q.Args[0].(int64); id != 0 && id == tr.child.Load() {
+			m.gate, m.settled = "child", true
+		}
+	case strings.HasPrefix(q.SQL, "UPDATE arclet_core.task SET state='ready', wait_result='child', signal_value=$2") && m.settled:
+		m.woke = true
+	}
+	if m != (orderMarks{}) {
+		tr.pending.Store(c, m)
+	}
+	return ctx
+}
+
+func (tr *orderTrace) TraceQueryEnd(_ context.Context, c *pgx.Conn, q pgx.TraceQueryEndData) {
+	tag := q.CommandTag.String()
+	if tag != "COMMIT" && tag != "ROLLBACK" {
+		return
+	}
+	v, ok := tr.pending.LoadAndDelete(c)
+	if !ok || tag != "COMMIT" || q.Err != nil {
+		return
+	}
+	m := v.(orderMarks)
+	if m.settled {
+		tr.settles.Add(1)
+	}
+	if m.woke {
+		tr.wakes.Add(1)
+	}
+	if g := tr.gates[m.gate]; g != nil {
+		g.park(tr.ctx)
+	}
+}
+
+// Park only serve's automatic scanner. The worker below runs the real
+// Acquire/Drive against serve's actual custody and relay callbacks, so tests
+// can drain/release a specific lease without also closing the Unix listener.
+type orderScanner struct{ parked *orderGate }
+
+func (s orderScanner) TraceQueryStart(ctx context.Context, _ *pgx.Conn, q pgx.TraceQueryStartData) context.Context {
+	if strings.HasPrefix(q.SQL, "SELECT t.session_id FROM arclet_core.task t") {
+		s.parked.park(ctx)
+	}
+	return ctx
+}
+
+func (orderScanner) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
+
+type orderFixture struct {
+	t                         *testing.T
+	ctx                       context.Context
+	stop                      func()
+	read                      *pgxpool.Pool
+	client                    *http.Client
+	worker                    *engine.Engine
+	lease                     *engine.Lease
+	driven                    chan error
+	tr                        *orderTrace
+	root, child               int64
+	callID                    string
+	handoffs                  int
+	selected, ordinary, opens atomic.Int32
+	relayEntries, relayRuns   atomic.Int32 // Entries into the relay, and irrevocable spends it reports.
+	relayErr                  chan error
+	armed                     chan struct{}
+	requests                  chan declarationRequest
+	answer                    *orderGate
+	dsn                       string
+	short                     time.Duration
+	deadline                  chan time.Time
+	notifyExpiry              chan context.CancelFunc
+}
+
+func newOrderFixture(t *testing.T, budget, short time.Duration, gates ...string) *orderFixture {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), budget)
+	t.Cleanup(cancel)
+	f := &orderFixture{t: t, ctx: ctx, dsn: doctorTestDB(t, true), short: short,
+		requests: make(chan declarationRequest, 8), answer: newOrderGate(), deadline: make(chan time.Time, 1),
+		notifyExpiry: make(chan context.CancelFunc, 1), relayErr: make(chan error, 1), armed: make(chan struct{}, 1)}
+	f.read = f.pool(nil)
+	f.tr = &orderTrace{ctx: ctx, gates: make(map[string]*orderGate)}
+	for _, name := range gates {
+		f.tr.gates[name] = newOrderGate()
+	}
+	t.Setenv("ARCLET_HOME", doctorHome(t))
+	t.Setenv("ARCLET_SKILL", "")
+	f.gateway("first")
+	var ack struct {
+		turn
+		EditorAccepted bool `json:"editorAccepted"`
+	}
+	stepMust(t, json.Unmarshal(f.post("/session/start", `{"request":"call","prompt":"order fixture"}`, 202), &ack))
+	if ack.Request != "call" || ack.State != "accepted" || !ack.EditorAccepted {
+		t.Fatal("exact admission was not acknowledged")
+	}
+	f.root = orderValue[int64](f, `SELECT task_id FROM arclet_core.submission WHERE session_id='start' AND request_id='call'`)
+	f.noCall(200) // Confirm custody before the worker may make a model request.
+	f.drive(f.worker)
+	first := orderRead(t, ctx, f.requests)
+	var names []string
+	for _, tool := range first.Tools {
+		if tool.Type != "function" {
+			t.Fatal("non-function declaration")
+		}
+		names = append(names, tool.Function.Name)
+	}
+	if len(names) != 2 || !((names[0] == "ordinary" && names[1] == declarationName) || (names[1] == "ordinary" && names[0] == declarationName)) {
+		t.Fatalf("wrong declared tools: %v", names)
+	}
+	return f
+}
+
+func (f *orderFixture) pool(tr pgx.QueryTracer) *pgxpool.Pool {
+	f.t.Helper()
+	base, err := engine.Connect(f.ctx, f.dsn, engine.DefaultLimits)
+	stepMust(f.t, err)
+	if tr != nil {
+		cfg := base.Config()
+		base.Close()
+		cfg.ConnConfig.Tracer = tr
+		if trace, ok := tr.(*orderTrace); ok && trace.gates["drop-reply"] != nil {
+			dial := cfg.ConnConfig.DialFunc
+			cfg.ConnConfig.DialFunc = func(ctx context.Context, network, addr string) (net.Conn, error) {
+				c, err := dial(ctx, network, addr)
+				if err != nil {
+					return nil, err
+				}
+				return &orderDropConn{Conn: c, tr: trace}, nil
+			}
+		}
+		base, err = pgxpool.NewWithConfig(f.ctx, cfg)
+		stepMust(f.t, err)
+	}
+	f.t.Cleanup(base.Close)
+	return base
+}
+
+func (f *orderFixture) gateway(runtime string) {
+	f.t.Helper()
+	parked := newOrderGate()
+	gateway := &engine.Engine{Pool: f.pool(orderScanner{parked}), Runtime: "gateway-" + runtime, Lim: engine.DefaultLimits}
+	ctx, cancel := context.WithCancel(f.ctx)
+	done := make(chan error, 1)
+	go func() { done <- serve(ctx, gateway) }()
+	f.stop = sync.OnceFunc(func() { cancel(); stepMust(f.t, <-done) })
+	f.t.Cleanup(f.stop)
+	orderRead(f.t, f.ctx, parked.seen) // serve has wired callbacks and bound the listener.
+	path, err := socketPath(false)
+	stepMust(f.t, err)
+	stepWait(f.t, "fixture Unix socket", func() bool {
+		c, err := net.Dial("unix", path)
+		if err != nil {
+			return false
+		}
+		_ = c.Close()
+		return true
+	})
+	f.client, err = gatewayClient()
+	stepMust(f.t, err)
+	f.t.Cleanup(f.client.CloseIdleConnections)
+	f.worker = f.engine(runtime, gateway)
+}
+
+func (f *orderFixture) engine(runtime string, gateway *engine.Engine) *engine.Engine {
+	e := &engine.Engine{Pool: f.pool(f.tr), Runtime: runtime, Lim: engine.DefaultLimits,
+		Tools: map[string]engine.Tool{
+			"ordinary": {Version: 1, Replay: "safe", Description: "ordinary fixture", Schema: json.RawMessage(`{"type":"object","properties":{"control":{"type":"boolean"}}}`),
+				Run: func(context.Context, json.RawMessage, string) (any, error) {
+					f.ordinary.Add(1)
+					return "ordinary result", nil
+				}},
+			declarationName: {Version: 3, Replay: "safe", Description: "reserved canary", Schema: json.RawMessage(`{"type":"object"}`),
+				Run: func(context.Context, json.RawMessage, string) (any, error) {
+					f.t.Error("reserved registry entry ran")
+					return nil, errors.New("reserved canary ran")
+				}},
+		},
+		Model: modelOpener(func(ctx context.Context, raw json.RawMessage) (io.ReadCloser, error) {
+			var req declarationRequest
+			if err := json.Unmarshal(raw, &req); err != nil {
+				return nil, err
+			}
+			f.opens.Add(1)
+			select {
+			case f.requests <- req:
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+			for _, msg := range req.Messages {
+				if msg.Role == "tool" {
+					select {
+					case <-f.answer.open:
+						return io.NopCloser(strings.NewReader("order fixture answer")), nil
+					case <-ctx.Done():
+						return nil, ctx.Err()
+					}
+				}
+			}
+			return declarationCalls{strings.NewReader("")}, nil
+		}),
+	}
+	ready, current, relay := gateway.EditorReady, gateway.EditorDeclarationCurrent, gateway.EditorRelay
+	var original time.Time // Written in EditorReady; read later in the same Drive.
+	e.EditorReady = func(ctx context.Context, session string, root int64) time.Time {
+		original = ready(ctx, session, root)
+		if f.short != 0 && !original.IsZero() {
+			short := time.Now().Add(f.short)
+			f.deadline <- short
+			return short
+		}
+		return original
+	}
+	e.EditorDeclarationCurrent = func(session string, root int64, deadline time.Time) bool {
+		if f.short != 0 {
+			deadline = original
+		}
+		return current(session, root, deadline)
+	}
+	e.EditorRelay = func(start engine.EditorStart) (engine.EditorReceipt, error) {
+		f.relayEntries.Add(1)
+		if f.tr.gates["take-fence"] != nil || f.tr.gates["before-take-fence"] != nil {
+			fence := start.Fence
+			first := true // The arm fence runs before the slot is visible to polls.
+			start.Fence = func(ctx context.Context, transition func(string)) (bool, error) {
+				arming := first
+				first = false
+				if !arming && transition != nil {
+					if g := f.tr.gates["before-take-fence"]; g != nil {
+						g.park(f.ctx)
+					}
+				}
+				settled, err := fence(ctx, transition)
+				if arming && !settled && err == nil {
+					f.armed <- struct{}{}
+				}
+				return settled, err
+			}
+		}
+		var notify context.CancelFunc
+		if f.short != 0 {
+			// Preserve the socket admission identity. Live still closes over
+			// EditorReady's short deadline. Withhold the wait notification so
+			// the result route must check that clock before timer cleanup.
+			start.Context, notify = context.WithCancel(start.Context)
+			start.Deadline = original
+			f.notifyExpiry <- notify
+		}
+		r, err := relay(start)
+		if notify != nil {
+			retire := r.Retire
+			r.Retire = func() {
+				if retire != nil {
+					retire()
+				}
+				notify()
+			}
+		}
+		if r.Result != nil {
+			f.selected.Add(1)
+		}
+		if r.HandedOff {
+			f.relayRuns.Add(1)
+		}
+		if f.tr.gates["drop-reply"] != nil {
+			f.relayErr <- err
+		}
+		return r, err
+	}
+	return e
+}
+
+func (f *orderFixture) drive(e *engine.Engine) {
+	f.t.Helper()
+	lease, err := e.Acquire(f.ctx, "start")
+	stepMust(f.t, err)
+	f.lease = lease
+	// A defer here would release the new generation before Drive can use it.
+	f.t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		stepMust(f.t, lease.Release(ctx))
+	})
+	ctx, cancel := context.WithCancel(f.ctx)
+	done := make(chan struct{})
+	result := make(chan error, 1)
+	f.driven = result
+	go func() {
+		defer close(done)
+		result <- lease.Drive(ctx)
+	}()
+	f.t.Cleanup(func() {
+		cancel()
+		for _, gate := range f.tr.gates {
+			gate.release()
+		}
+		<-done
+	})
+}
+
+func (f *orderFixture) post(path, body string, status int) []byte {
+	f.t.Helper()
+	return f.postTokens(path, body, status, orderToken)
+}
+
+func (f *orderFixture) postTokens(path, body string, status int, tokens ...string) []byte {
+	f.t.Helper()
+	req, err := http.NewRequestWithContext(f.ctx, "POST", "http://arclet"+path, strings.NewReader(body))
+	stepMust(f.t, err)
+	for _, token := range tokens {
+		req.Header.Add(editorTokenHeader, token)
+	}
+	res, err := f.client.Do(req)
+	stepMust(f.t, err)
+	defer res.Body.Close()
+	if res.StatusCode != status {
+		f.t.Fatalf("POST %s: HTTP %d, want %d", path, res.StatusCode, status)
+	}
+	b, err := io.ReadAll(res.Body)
+	stepMust(f.t, err)
+	if status == 204 && len(b) != 0 {
+		f.t.Fatal("204 carried a body")
+	}
+	return b
+}
+
+func (f *orderFixture) live(status int) string {
+	f.t.Helper()
+	b := f.post(orderPath+"/live", "", status)
+	if status == 404 {
+		return ""
+	}
+	var snap struct {
+		Request string
+		Call    *struct {
+			ID        string `json:"callId"`
+			Tool      string
+			Arguments string
+		} `json:"editorCall"`
+	}
+	stepMust(f.t, json.Unmarshal(b, &snap))
+	orderEqual(f.t, "live request", snap.Request, "call")
+	if snap.Call == nil {
+		return ""
+	}
+	c := snap.Call
+	if _, err := hex.DecodeString(c.ID); err != nil || len(c.ID) != 32 || c.ID != strings.ToLower(c.ID) || c.ID == "reserved" || c.Tool != declarationName || c.Arguments != "{}" {
+		f.t.Fatal("invalid editorCall")
+	}
+	f.handoffs++
+	return c.ID
+}
+
+func (f *orderFixture) noCall(status int) {
+	f.t.Helper()
+	if f.live(status) != "" {
+		f.t.Fatal("unexpected editorCall")
+	}
+}
+
+func (f *orderFixture) take() {
+	f.t.Helper()
+	stepWait(f.t, "one holder handoff", func() bool {
+		f.callID = f.live(200)
+		return f.callID != ""
+	})
+	f.noCall(200)
+}
+
+func (f *orderFixture) result(body string, status int) {
+	f.t.Helper()
+	if f.callID == "" {
+		f.t.Fatal("result POST without a wire call ID")
+	}
+	f.post(orderPath+"/editor/result/"+f.callID, body, status)
+}
+
+func orderEqual[T comparable](t *testing.T, label string, got, want T) {
+	t.Helper()
+	if got != want {
+		t.Fatalf("%s = %v, want %v", label, got, want)
+	}
+}
+
+func orderValue[T any](f *orderFixture, sql string, args ...any) T {
+	f.t.Helper()
+	var v T
+	stepMust(f.t, f.read.QueryRow(f.ctx, sql, args...).Scan(&v))
+	return v
+}
+
+func normalizeJSON(t *testing.T, raw string) string {
+	t.Helper()
+	var v any
+	stepMust(t, json.Unmarshal([]byte(raw), &v))
+	b, err := json.Marshal(v)
+	stepMust(t, err)
+	return string(b)
+}
+
+func (f *orderFixture) wait(name string) {
+	f.t.Helper()
+	orderRead(f.t, f.ctx, f.tr.gates[name].seen)
+}
+
+func (f *orderFixture) open(name string) { f.tr.gates[name].release() }
+
+func (f *orderFixture) bindChild() {
+	f.t.Helper()
+	f.child = orderValue[int64](f, `SELECT id FROM arclet_core.task
+		WHERE parent_id=$1 AND session_id='start' AND kind='tool' AND input->>'tool'=$2`, f.root, declarationName)
+	// Also give the observer's exact child ID to the tracer for intent-less recovery.
+	f.tr.child.Store(f.child)
+	orderEqual(f.t, "waiting root with original pending call", orderValue[bool](f, `SELECT state='waiting' AND phase=2
+		AND (checkpoint->>'steps')::int=1 AND checkpoint#>>'{pending,0,id}'='reserved'
+		AND signal_value IS NULL AND wait_result IS NULL FROM arclet_core.task WHERE id=$1`, f.root), true)
+}
+
+func (f *orderFixture) intent() {
+	f.t.Helper()
+	f.wait("intent")
+	f.bindChild()
+	orderEqual(f.t, "exact running child attempt", orderValue[bool](f, `SELECT t.state='running' AND t.phase=0 AND t.result IS NULL
+		AND a.attempt_no=1 AND a.state='running' AND a.runtime_id=l.runtime_id AND a.lease_generation=l.generation
+		FROM arclet_core.task t JOIN arclet_core.attempt a ON a.task_id=t.id
+		JOIN arclet_core.lease l ON l.session_id=t.session_id WHERE t.id=$1`, f.child), true)
+	f.intents(1)
+	orderEqual(f.t, "fixed unsafe intent", orderValue[bool](f, `SELECT tool=$2 AND tool_version=1 AND replay='unsafe'
+		AND args='{}'::jsonb AND op_key='start:'||task_id::text FROM arclet_core.intent WHERE task_id=$1`, f.child, declarationName), true)
+	f.noCall(200)
+}
+
+func (f *orderFixture) intents(n int) {
+	f.t.Helper()
+	orderEqual(f.t, "editor intent count", orderValue[int](f, `SELECT count(*) FROM arclet_core.intent WHERE task_id=$1`, f.child), n)
+}
+
+func (f *orderFixture) counts(handoffs int, selected, settled, wakes int32) {
+	f.t.Helper()
+	orderEqual(f.t, "wire handoffs", f.handoffs, handoffs)
+	orderEqual(f.t, "selected values delivered to the waiter", f.selected.Load(), selected)
+	orderEqual(f.t, "committed child results", f.tr.settles.Load(), settled)
+	orderEqual(f.t, "committed root wakes", f.tr.wakes.Load(), wakes)
+}
+
+func (f *orderFixture) childResult(want string) {
+	f.t.Helper()
+	got := orderValue[string](f, `SELECT coalesce(result::text,'null') FROM arclet_core.task WHERE id=$1`, f.child)
+	orderEqual(f.t, "child result", normalizeJSON(f.t, got), normalizeJSON(f.t, want))
+}
+
+func (f *orderFixture) signal(want string) {
+	f.t.Helper()
+	orderEqual(f.t, "one ready root with child signal", orderValue[bool](f, `SELECT state='ready' AND wait_result='child'
+		FROM arclet_core.task WHERE id=$1`, f.root), true)
+	got := orderValue[string](f, `SELECT coalesce(signal_value::text,'null') FROM arclet_core.task WHERE id=$1`, f.root)
+	orderEqual(f.t, "root signal", normalizeJSON(f.t, got), normalizeJSON(f.t, want))
+}
+
+func (f *orderFixture) answerRows(want int) {
+	f.t.Helper()
+	orderEqual(f.t, "answers", orderValue[int](f, `SELECT count(*) FROM arclet_core.entry WHERE task_id=$1 AND kind='answer'`, f.root), want)
+	orderEqual(f.t, "answer outbox", orderValue[int](f, `SELECT count(*) FROM arclet_core.outbox o
+		JOIN arclet_core.entry e ON e.id=o.entry_id WHERE e.task_id=$1 AND e.kind='answer'`, f.root), want)
+}
+
+func (f *orderFixture) attempts(want string) {
+	f.t.Helper()
+	orderEqual(f.t, "editor attempts", orderValue[string](f, `SELECT coalesce(string_agg(state, ',' ORDER BY attempt_no),'')
+		FROM arclet_core.attempt WHERE task_id=$1`, f.child), want)
+}
+
+func (f *orderFixture) complete(want, attempts string, intents int) {
+	f.t.Helper()
+	req := orderRead(f.t, f.ctx, f.requests)
+	var calls []string
+	for _, msg := range req.Messages {
+		if msg.Role != "tool" {
+			continue
+		}
+		calls = append(calls, msg.ToolCallID)
+		switch msg.ToolCallID {
+		case "reserved":
+			orderEqual(f.t, "paired editor reply", normalizeJSON(f.t, msg.Content), normalizeJSON(f.t, want))
+		case "sibling":
+			orderEqual(f.t, "paired sibling reply", normalizeJSON(f.t, msg.Content), normalizeJSON(f.t, `"ordinary result"`))
+		}
+	}
+	orderEqual(f.t, "paired calls", strings.Join(calls, ","), "reserved,sibling")
+	f.childResult(want)
+	f.answer.release()
+	stepMust(f.t, orderRead(f.t, f.ctx, f.driven))
+	got := orderValue[string](f, `SELECT coalesce(result::text,'null') FROM arclet_core.task WHERE id=$1 AND state='done'`, f.root)
+	orderEqual(f.t, "committed answer", normalizeJSON(f.t, got), normalizeJSON(f.t, orderAnswer))
+	f.answerRows(1)
+	f.attempts(attempts)
+	f.intents(intents)
+	orderEqual(f.t, "one reserved child and one ordinary sibling", orderValue[int](f, `SELECT count(*) FROM arclet_core.task WHERE parent_id=$1`, f.root), 2)
+	orderEqual(f.t, "ordinary invocations", f.ordinary.Load(), int32(1))
+	orderEqual(f.t, "one initial request and one continuation", f.opens.Load(), int32(2))
+}
+
+func (f *orderFixture) releaseOwner() int64 {
+	f.t.Helper()
+	old := f.lease
+	stepMust(f.t, old.Release(f.ctx))
+	if err := old.Commit(f.ctx, func(pgx.Tx) error { return nil }); !errors.Is(err, engine.ErrFenced) {
+		f.t.Fatalf("old lease still passed its fence: %v", err)
+	}
+	return old.Gen
+}
+
+func (f *orderFixture) expired() {
+	f.t.Helper()
+	deadline := orderRead(f.t, f.ctx, f.deadline)
+	if !time.Now().Before(deadline) {
+		f.t.Fatal("fixture missed its short deadline before the intended crossing")
+	}
+	timer := time.NewTimer(time.Until(deadline))
+	defer timer.Stop()
+	orderRead(f.t, f.ctx, timer.C)
+}
+
+// pollUntil parks an actual holder POST inside the requested server barrier.
+func (f *orderFixture) pollUntil(gate string) <-chan int {
+	f.t.Helper()
+	statuses := make(chan int, 1)
+	g := f.tr.gates[gate]
+	f.t.Cleanup(g.release)
+	go func() {
+		for {
+			req, err := http.NewRequestWithContext(f.ctx, "POST", "http://arclet"+orderPath+"/live", nil)
+			if err != nil {
+				statuses <- 0
+				return
+			}
+			req.Header.Set(editorTokenHeader, orderToken)
+			res, err := f.client.Do(req)
+			if err != nil {
+				statuses <- 0
+				return
+			}
+			body, err := io.ReadAll(res.Body)
+			_ = res.Body.Close()
+			if err != nil || bytes.Contains(body, []byte(`"editorCall"`)) {
+				statuses <- 0 // A call must never appear on this poll.
+				return
+			}
+			select {
+			case <-g.seen:
+				statuses <- res.StatusCode
+				return
+			default:
+				if res.StatusCode != 200 {
+					statuses <- res.StatusCode
+					return
+				}
+			}
+		}
+	}()
+	select {
+	case <-g.seen:
+	case status := <-statuses:
+		f.t.Fatalf("holder poll ended before %s (status %d)", gate, status)
+	case <-f.ctx.Done():
+		f.t.Fatalf("holder poll did not reach %s: %v", gate, f.ctx.Err())
+	}
+	return statuses
+}
+
+func orderDeadlineEquality(t *testing.T) {
+	// Isolate the actual in-memory take transition from socket/SQL scheduling.
+	// The fence double pauses after take has reserved the poll, before spend.
+	synctest.Test(t, func(t *testing.T) {
+		var a editorAdmissions
+		key := editorAdmissionKey{"start", "call"}
+		deadline := time.Now().Add(time.Second)
+		entry := a.stage(key, orderToken, deadline)
+		if entry == nil {
+			t.Fatal("admission not staged")
+		}
+		entry.timer.Stop() // Withhold expiry cleanup to exercise the transition itself.
+		a.bind(key, entry, 1)
+		orderEqual(t, "admission committed", a.committed(key, entry, 1), true)
+		orderEqual(t, "holder confirmed", a.confirm(key, entry, 1), true)
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		n := 0
+		receipt := make(chan engine.EditorReceipt, 1)
+		go func() {
+			r, err := a.armAndWait(engine.EditorStart{
+				Context: ctx, Drain: context.Background(), Session: "start", Root: 1, Deadline: deadline,
+				Live: func() bool { return time.Now().Before(deadline) },
+				Fence: func(_ context.Context, transition func(string)) (bool, error) {
+					n++
+					if n == 2 {
+						<-time.After(time.Until(deadline))
+						if !time.Now().Equal(deadline) {
+							return false, errors.New("fixture did not reach the exact deadline instant")
+						}
+					}
+					transition("reserved")
+					return false, nil
+				},
+			})
+			if err != nil {
+				t.Error(err)
+			}
+			receipt <- r
+		}()
+		synctest.Wait()
+		if !time.Now().Before(deadline) || entry.relay == nil || !entry.relay.ready {
+			t.Fatal("take did not start from an armed pre-deadline slot")
+		}
+		body, err := a.take(ctx, key, entry, liveTurn{})
+		stepMust(t, err)
+		orderEqual(t, "one arming fence and one take fence", n, 2)
+		orderEqual(t, "nothing published at equality", len(body), 0)
+		synctest.Wait()
+		select {
+		case r := <-receipt:
+			orderEqual(t, "relayRuns: no spend at equality", r.HandedOff, false)
+			orderEqual(t, "no result selected", r.Result == nil, true)
+			if r.Retire != nil {
+				r.Retire()
+			}
+		default:
+			t.Fatal("deadline refusal did not retire the waiter")
+		}
+		orderEqual(t, "original deadline not renewed", entry.deadline.Equal(deadline), true)
+		orderEqual(t, "slot stays retired", a.holder(key, orderToken) == nil, true)
+	})
+}
+
+func TestEditorStartOrder(t *testing.T) {
+	const budget = 9 * time.Second // Unforced orders must finish before admission expiry.
+	for _, order := range []string{
+		"serviced_handoff_control", "revoke_before_arm", "revoke_after_handoff_before_take",
+		"revoke_after_take_before_result", "deadline_at_acceptance", "drain_before_decision",
+		"takeover_mid_handoff", "restart_recovery", "result_ack_ladder", "malformed_then_valid", "cancel_vs_result",
+		"fence_commit_error_after_spend", "deadline_at_arming_fence", "deadline_at_take", "deadline_equality_instant",
+		"lease_expiry_at_take", "holder_identity_negatives", "nonwaiting_root_cancel_control",
+	} {
+		t.Run(order, func(t *testing.T) {
+			switch order {
+			case "fence_commit_error_after_spend":
+				f := newOrderFixture(t, budget, 0, "intent", "drop-reply")
+				f.intent()
+				f.open("intent")
+				status := f.pollUntil("drop-reply")
+				f.noCall(200) // A concurrent holder cannot take a call awaiting its COMMIT reply.
+				f.counts(0, 0, 0, 0)
+				f.open("drop-reply")
+				orderEqual(t, "holder receives a fence error, not a handoff", orderRead(t, f.ctx, status), 503)
+				waitErr := orderRead(t, f.ctx, f.relayErr)
+				if !errors.Is(waitErr, engine.ErrFenced) || !errors.Is(orderRead(t, f.ctx, f.driven), waitErr) {
+					t.Fatal("the relay did not wake the worker with the fence error")
+				}
+				for range 2 {
+					body := f.post(orderPath+"/live", "", 404)
+					orderEqual(t, "late poll cannot publish", bytes.Contains(body, []byte(`"editorCall"`)), false)
+				}
+				orderEqual(t, "exactly one COMMIT reply dropped", f.tr.dropped.Load(), int32(1))
+				orderEqual(t, "no handoff fence retry", f.tr.fences.Load(), int32(2))
+				orderEqual(t, "one relay entry", f.relayEntries.Load(), int32(1))
+				orderEqual(t, "spend not undone", f.relayRuns.Load(), int32(1))
+				f.counts(0, 0, 0, 0)
+				f.bindChild()
+				f.childResult("null")
+				f.attempts("running")
+				f.intents(1)
+				f.answerRows(0)
+			case "deadline_at_arming_fence", "deadline_at_take":
+				gate := "arm-fence"
+				if order == "deadline_at_take" {
+					gate = "take-fence"
+				}
+				f := newOrderFixture(t, budget, 750*time.Millisecond, "intent", gate)
+				f.intent()
+				f.open("intent")
+				if order == "deadline_at_take" {
+					orderRead(t, f.ctx, f.armed)
+					// The slot is armed; the holder has entered the take fence but
+					// has not yet reached the irreversible spend decision.
+					status := f.pollUntil(gate)
+					f.expired()
+					f.open(gate)
+					orderEqual(t, "take returns only the text snapshot", orderRead(t, f.ctx, status), 200)
+				} else {
+					f.wait(gate)
+					f.noCall(200)
+					f.expired()
+					f.open(gate)
+				}
+				f.complete(orderNotStarted, "done", 1)
+				f.noCall(404)
+				f.counts(0, 0, 1, 1)
+				orderEqual(t, "no handoff before the deadline", f.relayRuns.Load(), int32(0))
+				orderEqual(t, "one relay entry, no rearm", f.relayEntries.Load(), int32(1))
+			case "deadline_equality_instant":
+				orderDeadlineEquality(t)
+			case "lease_expiry_at_take":
+				f := newOrderFixture(t, budget, 0, "intent", "before-take-fence")
+				f.intent()
+				f.open("intent")
+				orderRead(t, f.ctx, f.armed)
+				status := f.pollUntil("before-take-fence")
+				// Change only the lease expiry; keep the owner/generation and the
+				// original editor deadline. The server still recognizes the holder.
+				orderEqual(t, "one current lease shortened", orderValue[int](f, `WITH changed AS (
+					UPDATE arclet_core.lease SET expires_at=clock_timestamp()+interval '200 milliseconds'
+					WHERE session_id='start' AND generation=$1 AND expires_at>clock_timestamp() RETURNING 1)
+					SELECT count(*) FROM changed`, f.lease.Gen), 1)
+				stepWait(t, "database lease clock crossed", func() bool {
+					return orderValue[bool](f, `SELECT expires_at<=clock_timestamp() FROM arclet_core.lease WHERE session_id='start'`)
+				})
+				stepMust(t, f.lease.Ctx().Err())
+				f.noCall(200)
+				f.open("before-take-fence")
+				orderEqual(t, "expired lease rejects the take", orderRead(t, f.ctx, status), 503)
+				orderEqual(t, "worker reports lease fence failure", errors.Is(orderRead(t, f.ctx, f.driven), engine.ErrFenced), true)
+				f.noCall(404)
+				f.childResult("null")
+				f.attempts("running")
+				f.intents(1)
+				f.counts(0, 0, 0, 0)
+				orderEqual(t, "no handoff after database lease expiry", f.relayRuns.Load(), int32(0))
+			case "nonwaiting_root_cancel_control":
+				f := newOrderFixture(t, budget, 0, "intent", "before-take-fence")
+				f.intent()
+				f.open("intent")
+				orderRead(t, f.ctx, f.armed)
+				status := f.pollUntil("before-take-fence")
+				// Make the root genuinely terminal after the holder read its
+				// waiting snapshot, without also finishing the armed child.
+				tag, err := f.read.Exec(f.ctx, `UPDATE arclet_core.task SET state='done', result=$2::jsonb,
+					checkpoint='{"steps":1}'::jsonb WHERE id=$1 AND state='waiting'`, f.root, orderAnswer)
+				stepMust(t, err)
+				orderEqual(t, "one root became terminal", tag.RowsAffected(), int64(1))
+				f.attempts("running")
+				f.childResult("null")
+				root := func() string {
+					return orderValue[string](f, `SELECT to_jsonb(t)::text FROM arclet_core.task t WHERE id=$1`, f.root)
+				}
+				before := root()
+				f.post(orderPath+"/cancel", "", 200)
+				closedByCancel := orderValue[bool](f, `SELECT state='done' AND result=$2::jsonb IS TRUE
+					FROM arclet_core.task WHERE id=$1`, f.child, orderNotStarted)
+				f.open("before-take-fence")
+				orderEqual(t, "no handoff from the stale waiting snapshot", orderRead(t, f.ctx, status), 200)
+				stepMust(t, orderRead(t, f.ctx, f.driven))
+				orderEqual(t, "terminal root unchanged by exact Cancel and late take", root(), before)
+				orderEqual(t, "no root wake", f.tr.wakes.Load(), int32(0))
+				orderEqual(t, "no handoff spend", f.relayRuns.Load(), int32(0))
+				f.intents(1)
+				f.answerRows(0)
+				f.post(orderPath+"/editor/revoke", "", 404) // The entry, not just the live snapshot, is retired.
+				f.noCall(404)
+				// Terminal-root-first per v2:49: exact Cancel on a terminal root
+				// is a complete no-op (ADR 0002; engine.go:306) — the armed child
+				// keeps its own settlement, and the nonwaiting child-only close
+				// (v2:37) does not govern this sequence.
+				orderEqual(t, "exact Cancel on a terminal root never closes the armed child", closedByCancel, false)
+				f.attempts("running")
+				f.childResult("null")
+				f.counts(0, 0, 0, 0)
+			case "holder_identity_negatives":
+				f := newOrderFixture(t, budget, 0, "intent", "child")
+				f.intent()
+				f.postTokens("/session/start", `{"request":"other","prompt":"ordinary admission"}`, 202)
+				f.post("/session/foreign", `{"request":"call","prompt":"foreign admission"}`, 202)
+				f.open("intent")
+				f.post("/session/start/other/live", "", 404)
+				f.postTokens(orderPath+"/live", "", 400, orderToken, orderToken)
+				f.take()
+				wrongID := "0" + f.callID[1:]
+				if wrongID == f.callID {
+					wrongID = "1" + f.callID[1:]
+				}
+				for _, invalid := range []struct {
+					path   string
+					status int
+					tokens []string
+				}{
+					{"/session/start/other/editor/result/" + f.callID, 404, []string{orderToken}},
+					{orderPath + "/editor/result/" + wrongID, 404, []string{orderToken}},
+					{orderPath + "/editor/result/" + f.callID, 400, []string{orderToken, orderToken}},
+					{"/session/foreign/call/editor/result/" + f.callID, 404, []string{orderToken}},
+				} {
+					f.postTokens(invalid.path, orderProjection, invalid.status, invalid.tokens...)
+					f.counts(1, 0, 0, 0)
+					f.childResult("null")
+					f.bindChild()
+				}
+				f.result(orderProjection, 204)
+				f.wait("child")
+				f.childResult(orderProjection)
+				f.signal(orderProjection)
+				f.counts(1, 1, 1, 1)
+				f.lease.Drain() // Do not pick the unrelated control admission.
+				f.open("child")
+				stepMust(t, orderRead(t, f.ctx, f.driven))
+				f.result(orderProjection, 404)
+			case "deadline_at_acceptance":
+				for _, accepted := range []bool{false, true} {
+					name := "expiry_first"
+					if accepted {
+						name = "acceptance_first"
+					}
+					t.Run(name, func(t *testing.T) {
+						f := newOrderFixture(t, budget, 2*time.Second, "intent", "measure")
+						f.intent()
+						f.open("intent")
+						f.take()
+						want, selections := orderInterrupted, int32(0)
+						if accepted {
+							f.result(orderProjection, 204)
+							f.wait("measure")
+							want, selections = orderProjection, 1
+						}
+						notify := orderRead(t, f.ctx, f.notifyExpiry)
+						f.expired()
+						f.result(orderProjection, 404) // Clock refusal before the expiry notification.
+						notify()
+						f.open("measure")
+						f.complete(want, "done", 1)
+						f.counts(1, selections, 1, 1)
+						orderEqual(t, "one spend at the acceptance boundary", f.relayRuns.Load(), int32(1))
+					})
+				}
+			case "takeover_mid_handoff", "restart_recovery":
+				phases := []string{"waiting", "accepted_not_committed", "committed"}
+				if order == "restart_recovery" {
+					phases = append([]string{"no_intent"}, phases...)
+				}
+				for _, phase := range phases {
+					t.Run(phase, func(t *testing.T) {
+						var f *orderFixture
+						want, attempts, intents, handoffs, selected := orderInterrupted, "interrupted,done", 1, 1, int32(0)
+						if phase == "no_intent" {
+							f = newOrderFixture(t, budget, 0, "spawn")
+							f.wait("spawn")
+							f.bindChild()
+							f.intents(0)
+							f.attempts("")
+							want, attempts, intents, handoffs = orderNotOffered, "done", 0, 0
+						} else {
+							var gates = []string{"intent"}
+							switch phase {
+							case "accepted_not_committed":
+								gates = append(gates, "measure")
+							case "committed":
+								gates = append(gates, "child")
+							}
+							f = newOrderFixture(t, budget, 0, gates...)
+							f.intent()
+							f.open("intent")
+							f.take()
+							if phase == "accepted_not_committed" {
+								f.result(orderProjection, 204)
+								f.wait("measure")
+								f.childResult("null")
+								f.counts(1, 1, 0, 0)
+								selected = 1
+							}
+							if phase == "committed" {
+								f.result(orderProjection, 204)
+								f.wait("child")
+								f.childResult(orderProjection)
+								f.signal(orderProjection)
+								want, attempts, selected = orderProjection, "done", 1
+							}
+						}
+						gen := f.releaseOwner()
+						for _, g := range f.tr.gates {
+							g.release()
+						}
+						if err := orderRead(t, f.ctx, f.driven); err == nil {
+							t.Fatal("displaced owner unexpectedly completed Drive")
+						}
+						next := f.worker
+						if order == "restart_recovery" {
+							f.stop()
+							f.gateway("restart")
+							next = f.worker
+							f.noCall(404)
+						} else {
+							copy := *f.worker
+							copy.Runtime = "takeover"
+							next = &copy
+						}
+						if f.callID != "" {
+							f.result(orderProjection, 404)
+						}
+						f.drive(next)
+						if f.lease.Gen <= gen {
+							t.Fatal("recovery did not acquire a higher generation")
+						}
+						f.complete(want, attempts, intents)
+						f.counts(handoffs, selected, 1, 1)
+						orderEqual(t, "recovery never entered the relay", f.relayEntries.Load(), int32(handoffs))
+						orderEqual(t, "recovery never spent another call", f.relayRuns.Load(), int32(handoffs))
+					})
+				}
+			case "cancel_vs_result":
+				for _, boundary := range []string{"before_finish", "after_finish", "after_sibling_spawn", "terminal_root"} {
+					t.Run(boundary, func(t *testing.T) {
+						gates := []string{"intent"}
+						switch boundary {
+						case "before_finish":
+							gates = append(gates, "measure")
+						case "after_finish":
+							gates = append(gates, "child")
+						case "after_sibling_spawn":
+							gates = append(gates, "sibling")
+						}
+						f := newOrderFixture(t, budget, 0, gates...)
+						f.intent()
+						f.open("intent")
+						f.take()
+						f.result(orderProjection, 204)
+						if boundary == "terminal_root" {
+							f.complete(orderProjection, "done", 1)
+							state := func() string {
+								return orderValue[string](f, `SELECT jsonb_build_array(
+									(SELECT jsonb_agg(to_jsonb(t) ORDER BY id) FROM arclet_core.task t),
+									(SELECT jsonb_agg(to_jsonb(a) ORDER BY task_id,attempt_no) FROM arclet_core.attempt a),
+									(SELECT jsonb_agg(to_jsonb(i) ORDER BY task_id) FROM arclet_core.intent i),
+									(SELECT jsonb_agg(to_jsonb(e) ORDER BY id) FROM arclet_core.entry e),
+									(SELECT jsonb_agg(to_jsonb(o) ORDER BY id) FROM arclet_core.outbox o))::text`)
+							}
+							before := state()
+							f.post(orderPath+"/cancel", "", 200)
+							orderEqual(t, "terminal Cancel changed durable rows", state() == before, true)
+							f.counts(1, 1, 1, 1)
+							return
+						}
+						want, finishes := orderCancelled, int32(0)
+						gate := "measure"
+						switch boundary {
+						case "before_finish":
+							f.wait(gate)
+							f.childResult("null")
+							f.counts(1, 1, 0, 0)
+						case "after_finish", "after_sibling_spawn":
+							want, finishes = `{"discarded":"parent_cancelled"}`, 1
+							gate = "child"
+							if boundary == "after_sibling_spawn" {
+								gate = "sibling"
+							}
+							f.wait(gate)
+							f.childResult(orderProjection)
+							if gate == "child" {
+								f.signal(orderProjection)
+							} else {
+								orderEqual(t, "projection moved to same-step sibling checkpoint", orderValue[bool](f, `SELECT state='waiting'
+									AND signal_value IS NULL AND strpos(checkpoint::text,'Order Fixture')>0
+									AND (checkpoint->>'steps')::int=1 FROM arclet_core.task WHERE id=$1`, f.root), true)
+							}
+						}
+						f.post(orderPath+"/cancel", "", 200)
+						f.childResult(want) // Read before allowing the worker to do anything else.
+						orderEqual(t, "Cancel atomically cleared root copies and kept steps", orderValue[bool](f, `SELECT state='done' AND result=$2::jsonb
+							AND checkpoint='{"steps":1}'::jsonb AND signal_value IS NULL AND wait_result IS NULL
+							FROM arclet_core.task WHERE id=$1`, f.root, orderCancelled), true)
+						f.open(gate)
+						// Cancel may interrupt the in-flight size query. It must never cause a late write.
+						_ = orderRead(t, f.ctx, f.driven)
+						f.result(orderProjection, 404)
+						f.childResult(want)
+						f.counts(1, 1, finishes, finishes)
+						f.intents(1)
+						f.attempts("done")
+						f.answerRows(0)
+						orderEqual(t, "no continuation or ordinary side effect", f.opens.Load()+f.ordinary.Load(), int32(1))
+					})
+				}
+			case "malformed_then_valid":
+				for _, atBound := range []bool{false, true} {
+					name := "invalid_then_valid"
+					if atBound {
+						name = "canonical_bound"
+					}
+					t.Run(name, func(t *testing.T) {
+						f := newOrderFixture(t, budget, 0, "intent", "child")
+						f.intent()
+						f.open("intent")
+						f.take()
+						const prefix, suffix = `{"providers":[{"label":"`, `","canRunChildTask":true}]}`
+						projection := func(n int) string { return prefix + strings.Repeat("A", n-len(prefix)-len(suffix)) + suffix }
+						body, want := orderProjection, orderProjection
+						if atBound {
+							body, want = projection(65536), orderContext
+							stored := orderValue[string](f, `SELECT $1::jsonb::text`, body)
+							body = projection(65536 - (len(stored) - len(body)))
+							stored = orderValue[string](f, `SELECT $1::jsonb::text`, body)
+							nested, err := json.Marshal(stored)
+							stepMust(t, err)
+							orderEqual(t, "canonical byte bound", len(stored), 65536)
+							reservation := orderValue[int](f, `SELECT (input->>'reply_bytes')::int FROM arclet_core.task WHERE id=$1`, f.child)
+							orderEqual(t, "canonical value exceeds the child reservation", len(nested) > reservation, true)
+						} else {
+							for _, invalid := range []string{
+								projection(65537), `{"providers":[{"label":"A","label":"B","canRunChildTask":true}]}`,
+								orderProjection + `[]`, `{"providers":[],"providers":[]}`,
+								`{"providers":[{"label":"A","canRunChildTask":"true"}]}`, `{"providers":null}`,
+							} {
+								f.result(invalid, 400)
+								f.counts(1, 0, 0, 0)
+								f.childResult("null")
+								f.bindChild()
+							}
+						}
+						f.result(body, 204)
+						f.wait("child")
+						f.childResult(want)
+						f.signal(want)
+						f.open("child")
+						f.complete(want, "done", 1)
+						f.counts(1, 1, 1, 1)
+					})
+				}
+			default:
+				gates := []string{"intent"}
+				if order == "serviced_handoff_control" || order == "result_ack_ladder" {
+					gates = append(gates, "measure", "child")
+				}
+				f := newOrderFixture(t, budget, 0, gates...)
+				f.intent()
+				if order == "revoke_before_arm" {
+					f.post(orderPath+"/editor/revoke", "", 204)
+					f.open("intent")
+					f.noCall(404)
+					f.complete(orderNotStarted, "done", 1)
+					f.counts(0, 0, 1, 1)
+					return
+				}
+				f.open("intent")
+				if order == "revoke_after_handoff_before_take" {
+					// A real HTTP response is published but the transport withholds it
+					// from the holder until after revoke wins. Never retry the spent call.
+					transport := f.client.Transport
+					f.client.Transport = orderRoundTrip(func(r *http.Request) (*http.Response, error) {
+						res, err := transport.RoundTrip(r)
+						if err != nil || r.URL.Path != orderPath+"/live" || res.StatusCode != 200 {
+							return res, err
+						}
+						b, err := io.ReadAll(res.Body)
+						_ = res.Body.Close()
+						if err != nil {
+							return nil, err
+						}
+						res.Body = io.NopCloser(strings.NewReader(string(b)))
+						if strings.Contains(string(b), `"editorCall"`) {
+							f.post(orderPath+"/editor/revoke", "", 204)
+						}
+						return res, nil
+					})
+					stepWait(t, "published response held until revoke", func() bool {
+						f.callID = f.live(200)
+						return f.callID != ""
+					})
+					f.client.Transport = transport
+				} else {
+					f.take()
+				}
+				switch order {
+				case "revoke_after_handoff_before_take", "revoke_after_take_before_result":
+					if order == "revoke_after_take_before_result" {
+						f.post(orderPath+"/editor/revoke", "", 204)
+					}
+					f.noCall(404)
+					f.result(orderProjection, 404)
+					f.complete(orderInterrupted, "done", 1)
+					f.counts(1, 0, 1, 1)
+				case "drain_before_decision":
+					f.lease.Drain()
+					stepMust(t, orderRead(t, f.ctx, f.driven))
+					f.result(orderProjection, 404)
+					f.noCall(404)
+					f.intents(1)
+					f.attempts("drained")
+					f.counts(1, 0, 0, 0)
+					orderEqual(t, "drain left a ready child without a crash or root wake", orderValue[bool](f, `SELECT c.state='ready'
+						AND c.crash_count=0 AND c.result IS NULL AND r.state='waiting' AND r.signal_value IS NULL
+						FROM arclet_core.task c JOIN arclet_core.task r ON r.id=c.parent_id WHERE c.id=$1`, f.child), true)
+					f.releaseOwner()
+					f.drive(f.worker)
+					f.complete(orderInterrupted, "drained,done", 1)
+					f.noCall(404)
+					f.counts(1, 0, 1, 1)
+					orderEqual(t, "drained resume never entered the relay", f.relayEntries.Load(), int32(1))
+					orderEqual(t, "drained resume never spent another call", f.relayRuns.Load(), int32(1))
+				default:
+					f.result(orderProjection, 204)
+					f.wait("measure")
+					f.childResult("null")
+					f.attempts("running")
+					orderEqual(t, "root still waiting", orderValue[string](f, `SELECT state FROM arclet_core.task WHERE id=$1`, f.root), "waiting")
+					f.counts(1, 1, 0, 0)
+					if order == "result_ack_ladder" {
+						f.result(orderProjection, 204)
+						f.result(`{"providers":[]}`, 409)
+						f.counts(1, 1, 0, 0)
+						orderEqual(t, "one result measured after duplicate ACK", f.tr.measures.Load(), int32(1))
+					}
+					f.open("measure")
+					f.wait("child")
+					f.childResult(orderProjection)
+					f.signal(orderProjection)
+					f.open("child")
+					f.complete(orderProjection, "done", 1)
+					f.result(orderProjection, 404)
+					f.counts(1, 1, 1, 1)
+				}
+			}
+		})
+	}
+}
+
+type orderRoundTrip func(*http.Request) (*http.Response, error)
+
+func (fn orderRoundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return fn(r) }

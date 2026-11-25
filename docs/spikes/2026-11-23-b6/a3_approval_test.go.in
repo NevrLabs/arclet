@@ -1,0 +1,802 @@
+package engine
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net"
+	"os"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+const (
+	a3Name    = "approval/v1"
+	a3Request = "a3-exact-request"
+	a3Sender  = "local:fixture-operator"
+	a3Allow   = "allow_once"
+	a3Reject  = "reject_once"
+)
+
+// Fixture contract for the synthetic operation, not a tool registration. Fields
+// are ordered for the independent digest. The public review never includes Args.
+type a3Operation struct {
+	Tool    string `json:"tool"`
+	Version int    `json:"version"`
+	Scope   string `json:"scope"`
+	Target  string `json:"target"`
+	Args    struct {
+		Marker string `json:"marker"`
+	} `json:"args"`
+}
+
+func a3Resolved() a3Operation {
+	o := a3Operation{Tool: "a3-inert", Version: 1, Scope: "fixture-local", Target: "synthetic target"}
+	o.Args.Marker = "a3-private-resolved-operation-2bcce1"
+	return o
+}
+
+func a3Bind(o a3Operation) string {
+	return fmt.Sprintf("%x", sha256.Sum256(append([]byte("arclet:approval/v1\x00"), mustJSON(o)...)))
+}
+
+// GREEN seam shapes, fixed here for the implementation handoff. RED must compile
+// against the old Signal signature; the assertions below call real methods, with
+// no legacy fallback or test implementation. The sender is trusted adapter input,
+// not a decision field. Wire binding/P10 and the composed SR-09 test are later slices.
+type a3Ingress interface {
+	Signal(ctx context.Context, session, request, sender string, taskID int64, waitID int, name, bind string, value any) (SignalStatus, error)
+	PendingApproval(ctx context.Context, session, request string) (json.RawMessage, error) // nil when not pending
+}
+
+func a3API(t *testing.T, e *Engine) a3Ingress {
+	t.Helper()
+	api, ok := any(e).(a3Ingress)
+	if !ok {
+		t.Fatal("GREEN requires scoped Signal and PendingApproval engine seams")
+	}
+	return api
+}
+
+func a3Green(t *testing.T) bool {
+	t.Helper()
+	switch os.Getenv("ARCLET_A3_APPROVAL_MODE") {
+	case "", "red":
+		return false
+	case "green":
+		return true
+	default:
+		t.Fatal("ARCLET_A3_APPROVAL_MODE must be red or green")
+		return false
+	}
+}
+
+type a3Fixture struct {
+	dsn, session string
+	worker, read *Engine
+	lease        *Lease
+	root, target int64
+	start        *task
+}
+
+func a3Setup(t *testing.T, dsn, session string, child bool) *a3Fixture {
+	t.Helper()
+	ctx := t.Context()
+	if os.Getenv("ARCLET_TEST_DSN") == "" {
+		t.Fatal("setup: ARCLET_TEST_DSN must point to disposable PostgreSQL")
+	}
+	if dsn == "" {
+		dsn = newDB(t)
+	}
+	l := fastLimits()
+	l.LockTimeout = 5 * time.Second
+	e := newEngine(t, dsn, "a3-worker-"+session, l)
+	r := newEngine(t, dsn, "a3-observer-"+session, l)
+	must(t, e.CreateSession(ctx, session))
+	root, err := e.SubmitTurn(ctx, session, a3Request, "inert approval fixture", "")
+	must(t, err)
+	wantEq(t, "admitted root", q[int64](t, r, `SELECT t.id FROM arclet_core.submission s
+		JOIN arclet_core.task t ON t.id=s.task_id AND t.session_id=s.session_id
+		WHERE s.session_id=$1 AND s.request_id=$2 AND t.parent_id IS NULL AND t.kind=$3`, session, a3Request, TurnKind), root)
+	lease, err := e.Acquire(ctx, session)
+	must(t, err)
+	t.Cleanup(func() {
+		if lease.Ctx().Err() == nil {
+			check(t, lease.Release(context.Background()))
+		}
+	})
+	first := a3Pick(t, lease, root, 0, 1)
+	target := root
+	if child {
+		target, err = lease.finishWithChild(ctx, first, Spawn(turnState{Steps: 1}, "tool", toolInput{Tool: "a3-inert"}), nil)
+		must(t, err)
+		wantEq(t, "root waiting for child", taskState(t, r, root), "waiting")
+		first = a3Pick(t, lease, target, 0, 1)
+		if first.parent == nil || *first.parent != root {
+			t.Fatal("picked child does not belong to the admitted root")
+		}
+	}
+	return &a3Fixture{dsn, session, e, r, lease, root, target, first}
+}
+
+func a3Pick(t *testing.T, lease *Lease, id int64, phase, attempt int) *task {
+	t.Helper()
+	picked, err := lease.pick(t.Context())
+	must(t, err)
+	if picked == nil || picked.id != id || picked.phase != phase || picked.attempt != attempt {
+		t.Fatalf("pick did not return task %d phase %d attempt %d: %+v", id, phase, attempt, picked)
+	}
+	return picked
+}
+
+func (f *a3Fixture) sleep(t *testing.T, picked *task, name string, draft bool, ttl time.Duration) (time.Time, time.Time, error) {
+	t.Helper()
+	o := a3Resolved()
+	cp := map[string]any{"steps": 1, "msgs": nil, "pending": nil}
+	if draft {
+		// Only the internal draft crosses the finish boundary. The duration is a
+		// fixture input for short clock tests, not a caller-controlled deadline.
+		cp["approval_draft"] = map[string]any{"operation": o, "ttl_ms": ttl.Milliseconds()}
+	}
+	before := q[time.Time](t, f.read, `SELECT clock_timestamp()`)
+	until := before.Add(ttl) // baseline Sleep's absolute deadline
+	err := f.lease.finish(t.Context(), picked, Sleep(cp, name, until).Bound(a3Bind(o)), nil)
+	return until, q[time.Time](t, f.read, `SELECT clock_timestamp()`).Add(ttl), err
+}
+
+func (f *a3Fixture) descriptors(t *testing.T) int {
+	t.Helper()
+	return q[int](t, f.read, `SELECT count(*)::int FROM arclet_core.task
+		WHERE session_id=$1 AND id=$2 AND jsonb_typeof(checkpoint->'approval')='object'`, f.session, f.target)
+}
+
+func (f *a3Fixture) signals(t *testing.T) int {
+	t.Helper()
+	return q[int](t, f.read, `SELECT count(*)::int FROM arclet_core.signal WHERE task_id=$1`, f.target)
+}
+
+func (f *a3Fixture) noEffects(t *testing.T) {
+	t.Helper()
+	wantEq(t, "intent rows", q[int](t, f.read, `SELECT count(*)::int FROM arclet_core.intent`), 0)
+	wantEq(t, "answer rows", q[int](t, f.read, `SELECT count(*)::int FROM arclet_core.entry WHERE kind='answer'`), 0)
+	wantEq(t, "original inbox/outbox", q[int](t, f.read, `SELECT count(*)::int FROM arclet_core.entry e
+		JOIN arclet_core.outbox o ON o.entry_id=e.id WHERE e.task_id=$1 AND e.session_id=$2 AND e.kind='inbox'`, f.root, f.session), 1)
+}
+
+// Committed observer snapshot used before and after every refusal. Includes the
+// root, its direct child (if any), attempts, and all target receipts.
+func (f *a3Fixture) snapshot(t *testing.T) string {
+	t.Helper()
+	return q[string](t, f.read, `SELECT jsonb_build_array(
+		(SELECT jsonb_agg(to_jsonb(t) ORDER BY id) FROM arclet_core.task t WHERE id IN ($1,$2)),
+		(SELECT jsonb_agg(to_jsonb(a) ORDER BY task_id,attempt_no) FROM arclet_core.attempt a WHERE task_id IN ($1,$2)),
+		(SELECT jsonb_agg(to_jsonb(s) ORDER BY wait_id,name,bind) FROM arclet_core.signal s WHERE task_id=$2))::text`, f.root, f.target)
+}
+
+func (f *a3Fixture) park(t *testing.T, picked *task, ttl time.Duration) time.Time {
+	t.Helper()
+	lo, hi, err := f.sleep(t, picked, a3Name, true, ttl)
+	must(t, err)
+	wantEq(t, "exact admitted task state", taskState(t, f.read, picked.id), "sleeping")
+	wantEq(t, "original attempt closed", q[string](t, f.read, `SELECT state FROM arclet_core.attempt
+		WHERE task_id=$1 AND attempt_no=$2 AND runtime_id=$3 AND lease_generation=$4`, picked.id, picked.attempt, f.worker.Runtime, f.lease.Gen), "done")
+	wantEq(t, "sleep phase, reserved name, bind and empty wake", q[bool](t, f.read, `SELECT coalesce(
+		phase=$3 AND wait_signal=$4 AND wait_bind=$5 AND wait_result IS NULL AND signal_value IS NULL, false)
+		FROM arclet_core.task WHERE id=$1 AND session_id=$2`, picked.id, f.session, picked.phase+1, a3Name, a3Bind(a3Resolved())), true)
+	wantEq(t, "private resolved operation and valid step count", q[bool](t, f.read, `SELECT
+		coalesce(checkpoint->>'steps'='1' AND (checkpoint->'approval_draft'->'operation'=$2::jsonb
+		OR checkpoint->'approval_operation'=$2::jsonb), false) FROM arclet_core.task WHERE id=$1`, picked.id, mustJSON(a3Resolved())), true)
+	deadline := q[time.Time](t, f.read, `SELECT wake_at FROM arclet_core.task WHERE id=$1`, picked.id)
+	if deadline.Before(lo) || deadline.After(hi) {
+		t.Fatalf("persisted deadline %s outside [%s, %s]", deadline, lo, hi)
+	}
+	return deadline
+}
+
+type a3Descriptor struct {
+	Version  int               `json:"version"`
+	Session  string            `json:"session_id"`
+	Root     int64             `json:"root_id"`
+	Task     int64             `json:"task_id"`
+	Wait     int               `json:"wait_id"`
+	Name     string            `json:"name"`
+	Bind     string            `json:"bind"`
+	Deadline time.Time         `json:"deadline"`
+	Review   map[string]string `json:"review"`
+}
+
+func (f *a3Fixture) committedDescriptor(t *testing.T, wait int, deadline time.Time, raw string) {
+	t.Helper()
+	o := a3Resolved()
+	var got a3Descriptor
+	dec := json.NewDecoder(strings.NewReader(raw))
+	dec.DisallowUnknownFields()
+	must(t, dec.Decode(&got))
+	wantEq(t, "descriptor lineage, version and bind", got.Version == 1 && got.Session == f.session && got.Root == f.root && got.Task == f.target &&
+		got.Wait == wait && got.Name == a3Name && got.Bind == a3Bind(o), true)
+	wantEq(t, "descriptor deadline matches persisted wake_at", got.Deadline.Equal(deadline), true)
+	wantEq(t, "bounded review projection", len(got.Review) == 2 && got.Review["tool"] == o.Tool && got.Review["target"] == o.Target, true)
+	wantEq(t, "private marker not in descriptor", strings.Contains(raw, o.Args.Marker), false)
+}
+
+// A3-F1: only real admission, pick and fenced Sleep. No signal, dispatch, tool,
+// provider, or SQL-seeded publication. A setup error, timeout or SKIP isn't RED.
+func TestApprovalWaitPublished(t *testing.T) {
+	green := a3Green(t)
+	f := a3Setup(t, "", "a3-publication", false)
+	deadline := f.park(t, f.start, 5*time.Minute)
+	wantEq(t, "signal rows", f.signals(t), 0)
+	f.noEffects(t)
+	t.Log("setup: exact admitted task sleeping with closed origin attempt and no signal, intent, or answer")
+	// Expected RED: committed approval descriptors for sleeping task = 0, want 1
+	wantEq(t, "committed approval descriptors for sleeping task", f.descriptors(t), 1)
+	if !green {
+		return
+	}
+	f.committedDescriptor(t, 1, deadline, q[string](t, f.read, `SELECT (checkpoint->'approval')::text FROM arclet_core.task WHERE id=$1`, f.target))
+	t.Run("generic_sleep", func(t *testing.T) {
+		f := a3Setup(t, "", "a3-generic", false)
+		_, _, err := f.sleep(t, f.start, "ordinary", false, time.Minute)
+		must(t, err)
+		wantEq(t, "ordinary task sleeping", taskState(t, f.read, f.root), "sleeping")
+		wantEq(t, "generic descriptors", f.descriptors(t), 0)
+		wantEq(t, "generic signal rows", f.signals(t), 0)
+		f.noEffects(t)
+	})
+	t.Run("publication_commit_failure", func(t *testing.T) {
+		f := a3Setup(t, "", "a3-aborted", false)
+		a3BreakCommit(t, f.read, "task", "UPDATE", "NEW.phase > OLD.phase")
+		before := f.snapshot(t)
+		_, _, err := f.sleep(t, f.start, a3Name, true, time.Minute)
+		a3CommitFailure(t, err)
+		wantEq(t, "running task and attempt unchanged after rollback", f.snapshot(t), before)
+		wantEq(t, "rolled-back descriptors", f.descriptors(t), 0)
+		f.noEffects(t)
+	})
+}
+
+// Fail at COMMIT, after the real writes, on this test's disposable database.
+func a3BreakCommit(t *testing.T, e *Engine, table, event, predicate string) {
+	t.Helper()
+	_, err := e.Pool.Exec(t.Context(), `CREATE FUNCTION arclet_core.a3_abort() RETURNS trigger LANGUAGE plpgsql AS $$
+		BEGIN RAISE EXCEPTION 'a3 synthetic commit failure' USING ERRCODE='P0001'; END; $$`)
+	must(t, err)
+	_, err = e.Pool.Exec(t.Context(), `CREATE CONSTRAINT TRIGGER a3_abort AFTER `+event+` ON arclet_core.`+table+`
+		DEFERRABLE INITIALLY DEFERRED FOR EACH ROW WHEN (`+predicate+`) EXECUTE FUNCTION arclet_core.a3_abort()`)
+	must(t, err)
+}
+
+func a3CommitFailure(t *testing.T, err error) {
+	t.Helper()
+	var dbErr *pgconn.PgError
+	if !errors.As(err, &dbErr) || dbErr.Code != "P0001" || dbErr.Message != "a3 synthetic commit failure" {
+		t.Fatalf("expected deferred commit failure, got %v", err)
+	}
+}
+
+func (f *a3Fixture) decision(ctx context.Context, api a3Ingress, wait int, bind, option, sender string) (SignalStatus, error) {
+	return api.Signal(ctx, f.session, a3Request, sender, f.target, wait, a3Name, bind, option)
+}
+
+func (f *a3Fixture) expect(t *testing.T, api a3Ingress, wait int, bind, option, sender string, want SignalStatus) {
+	t.Helper()
+	got, err := f.decision(t.Context(), api, wait, bind, option, sender)
+	must(t, err)
+	wantEq(t, "approval disposition", got, want)
+}
+
+func (f *a3Fixture) wake(t *testing.T, wait int, option string) string {
+	t.Helper()
+	return q[string](t, f.read, `SELECT t.signal_value::text FROM arclet_core.task t
+		JOIN arclet_core.signal s ON s.task_id=t.id AND s.wait_id=t.phase AND s.name=t.wait_signal AND s.bind=t.wait_bind
+		WHERE t.id=$1 AND t.session_id=$2 AND t.phase=$3 AND t.state='ready' AND t.wait_result='signal'
+		AND t.signal_value=s.value AND s.value=to_jsonb($4::text) AND s.sender=$5`, f.target, f.session, wait, option, a3Sender)
+}
+
+// A3-F2, engine boundary only. Positive control supplies a server-side actor,
+// not a wire identity. A live foreign receipt must not change NotFound to Duplicate.
+func TestApprovalForeignSessionRejected(t *testing.T) {
+	if !a3Green(t) {
+		return
+	}
+	a := a3Setup(t, "", "a3-a", false)
+	b := a3Setup(t, a.dsn, "a3-b", false) // same request in both sessions
+	a.park(t, a.start, time.Minute)
+	b.park(t, b.start, time.Minute)
+	api := a3API(t, a.worker)
+	bind := a3Bind(a3Resolved())
+	probe := func(t *testing.T, target int64) SignalStatus {
+		t.Helper()
+		st, err := api.Signal(t.Context(), a.session, a3Request, a3Sender, target, 1, a3Name, bind, a3Allow)
+		must(t, err)
+		return st
+	}
+	beforeA, beforeB := a.snapshot(t), b.snapshot(t)
+	missing := probe(t, -1)
+	wantEq(t, "missing target", missing, NotFound)
+	wantEq(t, "valid foreign wait indistinguishable from missing", probe(t, b.target), missing)
+	wantEq(t, "foreign task untouched", b.snapshot(t), beforeB)
+	wantEq(t, "foreign signal rows", b.signals(t), 0)
+	b.expect(t, api, 1, bind, a3Allow, a3Sender, Delivered)
+	b.wake(t, 1, a3Allow)
+	beforeB = b.snapshot(t)
+	wantEq(t, "foreign receipt indistinguishable from missing", probe(t, b.target), missing)
+	wantEq(t, "foreign receipt immutable", b.snapshot(t), beforeB)
+	wantEq(t, "authenticated session's own task untouched", a.snapshot(t), beforeA)
+	a.noEffects(t)
+	b.noEffects(t)
+}
+
+// GREEN-only executable engine orders. R2 and the composed authorization seam
+// are deliberately not exercised here. The default RED runner selects F1 only.
+func TestApprovalWaitOrders(t *testing.T) {
+	if !a3Green(t) {
+		return
+	}
+	t.Run("stale_wait", func(t *testing.T) {
+		f := a3Setup(t, "", "a3-stale", false)
+		api, bind := a3API(t, f.worker), a3Bind(a3Resolved())
+		f.park(t, f.start, time.Minute)
+		f.expect(t, api, 1, bind, a3Allow, a3Sender, Delivered)
+		f.park(t, a3Pick(t, f.lease, f.target, 1, 2), time.Minute)
+		before := f.snapshot(t)
+		f.expect(t, api, 1, bind, a3Allow, a3Sender, Closed)
+		f.expect(t, api, 3, bind, a3Allow, a3Sender, Closed)
+		wantEq(t, "stale and future waits did not mutate N+1", f.snapshot(t), before)
+		f.expect(t, api, 2, bind, a3Reject, a3Sender, Delivered)
+		f.wake(t, 2, a3Reject)
+		wantEq(t, "one receipt per current wait", f.signals(t), 2)
+		f.noEffects(t)
+	})
+	for _, mode := range []string{"pending", "decided", "expired_unanswered"} {
+		t.Run("restart_"+mode, func(t *testing.T) { a3Restart(t, mode) })
+	}
+	for _, mode := range []string{"post_lock_cutoff", "timeout_first", "decision_first"} {
+		t.Run(mode, func(t *testing.T) { a3Timeout(t, mode) })
+	}
+	for _, mode := range []string{"cancel_first", "approval_first", "terminal_first"} {
+		for _, child := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/child=%t", mode, child), func(t *testing.T) { a3Cancel(t, mode, child) })
+		}
+	}
+	t.Run("wrong_bind_and_reserved_name", a3BindOrders)
+	for _, winner := range []string{a3Allow, a3Reject} {
+		for _, rival := range []string{a3Allow, a3Reject} {
+			t.Run("double_settle/"+winner+"/"+rival, func(t *testing.T) { a3Double(t, winner, rival) })
+		}
+	}
+	for _, mode := range []string{"confirmed_rollback", "lost_commit_ack"} {
+		t.Run(mode, func(t *testing.T) { a3CommitOrder(t, mode) })
+	}
+}
+
+func a3Pending(t *testing.T, f *a3Fixture, api a3Ingress) string {
+	t.Helper()
+	raw, err := api.PendingApproval(t.Context(), f.session, a3Request)
+	must(t, err)
+	return string(raw)
+}
+
+func a3Due(t *testing.T, f *a3Fixture) {
+	t.Helper()
+	waitFor(t, "PostgreSQL clock to reach committed wake_at", 5*time.Second, func() bool {
+		return q[bool](t, f.read, `SELECT clock_timestamp() >= wake_at FROM arclet_core.task WHERE id=$1`, f.target)
+	})
+}
+
+func a3Restart(t *testing.T, mode string) {
+	f := a3Setup(t, "", "a3-restart", false)
+	ttl := time.Minute
+	if mode != "pending" {
+		ttl = 2 * time.Second
+	}
+	deadline := f.park(t, f.start, ttl)
+	api, bind := a3API(t, f.worker), a3Bind(a3Resolved())
+	pending := a3Pending(t, f, api)
+	f.committedDescriptor(t, 1, deadline, pending)
+	var wake string
+	if mode == "decided" {
+		f.expect(t, api, 1, bind, a3Allow, a3Sender, Delivered)
+		wake = f.wake(t, 1, a3Allow) // R4: pin the committed wake, not the pending offer.
+		wantEq(t, "decided wait is not offered even before deadline", a3Pending(t, f, api), "")
+	}
+	before := f.snapshot(t)
+	oldGen := f.lease.Gen
+	// Simulate loss of the old worker (engine-only, not a gateway/process test).
+	expire(t, f.read, f.session)
+	f.lease.cancel(errors.New("simulated worker loss"))
+	f.worker.Pool.Close()
+	fresh := newEngine(t, f.dsn, "a3-restarted-worker", fastLimits())
+	lease, err := fresh.Acquire(t.Context(), f.session)
+	must(t, err)
+	defer lease.Release(t.Context())
+	wantEq(t, "takeover advances lease generation", lease.Gen > oldGen, true)
+	wantEq(t, "no replay, deadline reset, or other mutation on takeover", f.snapshot(t), before)
+	api = a3API(t, fresh)
+	switch mode {
+	case "pending":
+		f.committedDescriptor(t, 1, deadline, a3Pending(t, f, api))
+		f.expect(t, api, 1, bind, a3Allow, a3Sender, Delivered)
+		wake = f.wake(t, 1, a3Allow)
+	case "decided":
+		wantEq(t, "committed decision not re-offered", a3Pending(t, f, api), "")
+		a3Due(t, f)
+		wantEq(t, "post-deadline wake remains the committed value", f.wake(t, 1, a3Allow), wake)
+	case "expired_unanswered":
+		a3Due(t, f)
+		wantEq(t, "expired wait not re-offered", a3Pending(t, f, api), "")
+		f.expect(t, api, 1, bind, a3Allow, a3Sender, Closed)
+		wantEq(t, "no receipt for expired wait", f.signals(t), 0)
+		a3Refusal(t, f, lease, "timeout", "approval_expired", 1, 2)
+		return
+	}
+	wantEq(t, "no pending offer after decision", a3Pending(t, f, api), "")
+	picked := a3Pick(t, lease, f.target, 1, 2)
+	if picked.waitResult == nil || *picked.waitResult != "signal" {
+		t.Fatal("restart did not pick the committed signal wake")
+	}
+	wantEq(t, "picked wake equals committed SQL wake", string(picked.sigval), wake)
+	// Inert continuation: record the actual picked wake without running a tool.
+	must(t, lease.finish(t.Context(), picked, Done(json.RawMessage(picked.sigval)), nil))
+	wantJSON(t, f.read, f.target, wake)
+	wantEq(t, "one resumed settlement on the original task", attempts(t, f.read, f.target), "done,done")
+	wantEq(t, "one committed decision", f.signals(t), 1)
+	a3NoPick(t, lease)
+	f.noEffects(t)
+}
+
+func a3NoPick(t *testing.T, l *Lease) {
+	t.Helper()
+	picked, err := l.pick(t.Context())
+	must(t, err)
+	if picked != nil {
+		t.Fatalf("unexpected additional pick: %d", picked.id)
+	}
+}
+
+func a3Refusal(t *testing.T, f *a3Fixture, l *Lease, by, reason string, phase, attempt int) {
+	t.Helper()
+	picked := a3Pick(t, l, f.target, phase, attempt)
+	a3FinishRefusal(t, f, l, picked, by, reason)
+}
+
+func a3FinishRefusal(t *testing.T, f *a3Fixture, l *Lease, picked *task, by, reason string) {
+	t.Helper()
+	if picked.waitResult == nil || *picked.waitResult != by || (by == "timeout" && len(picked.sigval) != 0) {
+		t.Fatalf("unexpected refusal wake: %+v", picked)
+	}
+	a3Resume(t, l, picked)
+	wantJSON(t, f.read, f.target, fmt.Sprintf(`{"error":%q}`, reason))
+	wantEq(t, "one resumed settlement", attempts(t, f.read, f.target), "done,done")
+	a3NoPick(t, l)
+	f.noEffects(t)
+}
+
+// Invoke the product continuation, never synthesize a refusal in the test.
+func a3Resume(t *testing.T, l *Lease, picked *task) {
+	t.Helper()
+	resumer, ok := any(l).(interface {
+		resumeApproval(context.Context, *task) error
+	})
+	if !ok {
+		t.Fatal("GREEN requires the engine resumeApproval seam")
+	}
+	must(t, resumer.resumeApproval(t.Context(), picked))
+}
+
+type a3DecisionResult struct {
+	status SignalStatus
+	err    error
+}
+
+func (f *a3Fixture) asyncDecision(t *testing.T, api a3Ingress, option, sender string) <-chan a3DecisionResult {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+	done := make(chan a3DecisionResult, 1)
+	go func() {
+		defer close(done)
+		st, err := f.decision(ctx, api, 1, a3Bind(a3Resolved()), option, sender)
+		done <- a3DecisionResult{st, err}
+	}()
+	t.Cleanup(func() {
+		cancel()
+		<-done
+	})
+	return done
+}
+
+func a3Result(t *testing.T, ch <-chan a3DecisionResult, status SignalStatus) {
+	t.Helper()
+	r := <-ch
+	must(t, r.err)
+	wantEq(t, "committed decision disposition", r.status, status)
+}
+
+func a3Timeout(t *testing.T, mode string) {
+	f := a3Setup(t, "", "a3-timeout", false)
+	f.park(t, f.start, 2*time.Second)
+	api, bind := a3API(t, f.worker), a3Bind(a3Resolved())
+	if mode == "decision_first" {
+		f.expect(t, api, 1, bind, a3Allow, a3Sender, Delivered)
+		wake := f.wake(t, 1, a3Allow)
+		a3Due(t, f)
+		f.expect(t, api, 1, bind, a3Allow, a3Sender, Duplicate)
+		picked := a3Pick(t, f.lease, f.target, 1, 2)
+		if picked.waitResult == nil || *picked.waitResult != "signal" {
+			t.Fatal("timeout overwrote an already committed decision")
+		}
+		wantEq(t, "picker retains original committed wake", string(picked.sigval), wake)
+		wantEq(t, "decision-first receipt count", f.signals(t), 1)
+		f.noEffects(t)
+		return
+	}
+	if mode == "post_lock_cutoff" {
+		release := sqlBlocker(t, f.read, `SELECT id FROM arclet_core.task WHERE id=$1 FOR NO KEY UPDATE`, f.target)
+		defer release()
+		before := f.snapshot(t)
+		answer := f.asyncDecision(t, api, a3Allow, a3Sender)
+		a3WaitLock(t, f, "arclet_core.task")
+		wantEq(t, "answer waiting before cutoff", q[bool](t, f.read, `SELECT clock_timestamp() < wake_at FROM arclet_core.task WHERE id=$1`, f.target), true)
+		a3Due(t, f)
+		release() // lock-only wait, no row rewrite to force predicate evaluation.
+		a3Result(t, answer, Closed)
+		wantEq(t, "post-lock cutoff refusal left sleeper and receipts untouched", f.snapshot(t), before)
+		a3Refusal(t, f, f.lease, "timeout", "approval_expired", 1, 2)
+	} else {
+		a3Due(t, f)
+		picked := a3Pick(t, f.lease, f.target, 1, 2)
+		before := f.snapshot(t)
+		f.expect(t, api, 1, bind, a3Allow, a3Sender, Closed)
+		wantEq(t, "timeout-first refusal left the running continuation untouched", f.snapshot(t), before)
+		a3FinishRefusal(t, f, f.lease, picked, "timeout", "approval_expired")
+	}
+	wantEq(t, "no timeout receipt", f.signals(t), 0)
+}
+
+func a3WaitLock(t *testing.T, f *a3Fixture, relation string) {
+	t.Helper()
+	waitFor(t, "lock waiter on "+relation, time.Second, func() bool { return pgWaitingN(t, f.read, relation) == 1 })
+}
+
+func a3Cancel(t *testing.T, mode string, child bool) {
+	f := a3Setup(t, "", "a3-cancel", child)
+	f.park(t, f.start, time.Minute)
+	a := newEngine(t, f.dsn, "a3-answer", f.worker.Lim)
+	cancelAPI := newEngine(t, f.dsn, "a3-stop", f.worker.Lim)
+	api, bind := a3API(t, a), a3Bind(a3Resolved())
+	sibling, err := f.worker.SubmitTurn(t.Context(), f.session, "a3-unrelated", "unrelated work", "")
+	must(t, err)
+	siblingBefore := q[string](t, f.read, `SELECT to_jsonb(t)::text FROM arclet_core.task t WHERE id=$1`, sibling)
+	if mode == "cancel_first" {
+		release := sqlBlocker(t, f.read, `SELECT id FROM arclet_core.task WHERE id=$1 FOR NO KEY UPDATE`, f.root)
+		defer release()
+		stopped := make(chan error, 1)
+		go func() {
+			defer close(stopped)
+			stopped <- cancelAPI.Cancel(t.Context(), f.session, a3Request)
+		}()
+		t.Cleanup(func() { <-stopped })
+		a3WaitLock(t, f, "arclet_core.submission") // real Cancel holds the lease and is blocked on root.
+		answer := f.asyncDecision(t, api, a3Allow, a3Sender)
+		// R1: ingress uses Cancel's lease FOR NO KEY UPDATE, not worker
+		// Commit's FOR SHARE, and waits here rather than at root/child.
+		a3WaitLock(t, f, "arclet_core.lease")
+		wantEq(t, "answer is waiting at lease FOR NO KEY UPDATE", q[int](t, f.read, `SELECT count(*)::int FROM pg_stat_activity
+			WHERE datname=current_database() AND wait_event_type='Lock' AND pid<>pg_backend_pid()
+			AND query LIKE '%arclet_core.lease%' AND upper(query) LIKE '%FOR NO KEY UPDATE%'`), 1)
+		release()
+		must(t, <-stopped)
+		a3Result(t, answer, Closed)
+		wantEq(t, "cancel-first receipts", f.signals(t), 0)
+	} else {
+		f.expect(t, api, 1, bind, a3Allow, a3Sender, Delivered)
+		wake := f.wake(t, 1, a3Allow)
+		if mode == "terminal_first" {
+			picked := a3Pick(t, f.lease, f.target, 1, 2)
+			must(t, f.lease.finish(t.Context(), picked, Done(json.RawMessage(wake)), nil))
+			if child {
+				must(t, f.lease.finish(t.Context(), a3Pick(t, f.lease, f.root, 1, 2), Done(json.RawMessage(wake)), nil))
+			}
+			before := f.snapshot(t)
+			must(t, cancelAPI.Cancel(t.Context(), f.session, a3Request))
+			wantEq(t, "terminal-first settlement left intact", f.snapshot(t), before)
+		} else {
+			// Picker held out until after real Stop commits.
+			must(t, cancelAPI.Cancel(t.Context(), f.session, a3Request))
+		}
+		wantEq(t, "approved receipt retained at most as audit", f.signals(t) <= 1, true)
+	}
+	if mode != "terminal_first" {
+		for _, id := range []int64{f.root, f.target} {
+			wantEq(t, "cancelled task terminal state", taskState(t, f.read, id), "done")
+			wantJSON(t, f.read, id, `{"cancelled":true}`)
+			wantEq(t, "Stop clears active approval data", q[bool](t, f.read, `SELECT signal_value IS NULL AND wait_result IS NULL
+				AND NOT (checkpoint ?| ARRAY['approval','approval_draft','approval_operation']) FROM arclet_core.task WHERE id=$1`, id), true)
+			wantEq(t, "Stop preserves original closed attempt", attempts(t, f.read, id), "done")
+		}
+	}
+	before := f.snapshot(t)
+	f.expect(t, api, 1, bind, a3Allow, a3Sender, Closed)
+	wantEq(t, "late decision cannot reopen stopped or terminal task", f.snapshot(t), before)
+	wantEq(t, "no stopped or terminal offer", a3Pending(t, f, api), "")
+	wantEq(t, "unrelated task unmodified", q[string](t, f.read, `SELECT to_jsonb(t)::text FROM arclet_core.task t WHERE id=$1`, sibling), siblingBefore)
+	// Consume the unrelated ready task; a subsequent pick must not reopen the approval.
+	must(t, f.lease.finish(t.Context(), a3Pick(t, f.lease, sibling, 0, 1), Done(nil), nil))
+	a3NoPick(t, f.lease)
+	f.noEffects(t)
+}
+
+func a3BindOrders(t *testing.T) {
+	f := a3Setup(t, "", "a3-bind", false)
+	api, bind := a3API(t, f.worker), a3Bind(a3Resolved())
+	before := f.snapshot(t)
+	f.expect(t, api, 1, bind, a3Allow, a3Sender, Closed)
+	wantEq(t, "prepublication answer not stored", f.snapshot(t), before)
+	// A legacy matching row is adversarial input on GREEN only, not publication
+	// or a valid decision. Reserved finish must never consume this row.
+	_, err := f.read.Pool.Exec(t.Context(), `INSERT INTO arclet_core.signal(task_id,wait_id,name,bind,value,sender)
+		VALUES ($1,1,$2,$3,to_jsonb($4::text),'legacy-fixture')`, f.target, a3Name, bind, a3Allow)
+	must(t, err)
+	f.park(t, f.start, time.Minute)
+	// Remove the seeded legacy row before testing ordinary live-wait decisions.
+	_, err = f.read.Pool.Exec(t.Context(), `DELETE FROM arclet_core.signal WHERE task_id=$1 AND sender='legacy-fixture'`, f.target)
+	must(t, err)
+	before = f.snapshot(t)
+	changed := a3Resolved()
+	changed.Args.Marker += "-changed"
+	otherScope := a3Resolved()
+	otherScope.Scope = "other-authority"
+	for _, b := range []string{"", "not-a-digest", a3Bind(changed), a3Bind(otherScope)} {
+		f.expect(t, api, 1, b, a3Allow, a3Sender, Rejected)
+		wantEq(t, "wrong bind neither writes nor wakes", f.snapshot(t), before)
+	}
+	f.expect(t, api, 1, bind, "allow_always", a3Sender, Rejected)
+	wantEq(t, "unsupported decision does not wake", f.snapshot(t), before)
+	f.expect(t, api, 1, bind, a3Allow, a3Sender, Delivered)
+	f.wake(t, 1, a3Allow)
+	f.noEffects(t)
+
+	t.Run("resolved_operation_changed_before_resume", func(t *testing.T) {
+		f := a3Setup(t, "", "a3-drift", false)
+		f.park(t, f.start, time.Minute)
+		api := a3API(t, f.worker)
+		f.expect(t, api, 1, bind, a3Allow, a3Sender, Delivered)
+		wake := f.wake(t, 1, a3Allow)
+		// Perturb only the private resolved operation, not the published hash,
+		// receipt, or wake. The actual continuation must recheck the bind.
+		_, err := f.read.Pool.Exec(t.Context(), `UPDATE arclet_core.task SET checkpoint=CASE
+			WHEN checkpoint ? 'approval_operation' THEN jsonb_set(checkpoint,'{approval_operation}',$2::jsonb)
+			ELSE jsonb_set(checkpoint,'{approval_draft,operation}',$2::jsonb) END WHERE id=$1`, f.target, mustJSON(changed))
+		must(t, err)
+		wantEq(t, "wake unmodified by operation drift", f.wake(t, 1, a3Allow), wake)
+		a3Resume(t, f.lease, a3Pick(t, f.lease, f.target, 1, 2))
+		wantJSON(t, f.read, f.target, `{"error":"approval_operation_changed"}`)
+		wantEq(t, "drift refusal settled once", attempts(t, f.read, f.target), "done,done")
+		wantEq(t, "no new receipt on operation drift", f.signals(t), 1)
+		a3NoPick(t, f.lease)
+		f.noEffects(t)
+	})
+	t.Run("reserved_name_squatting_fails_closed", func(t *testing.T) {
+		f := a3Setup(t, "", "a3-squatter", false)
+		api := a3API(t, f.worker)
+		_, _, err := f.sleep(t, f.start, a3Name, false, time.Minute)
+		must(t, err)
+		wantEq(t, "generic sleeper under reserved name", taskState(t, f.read, f.target), "sleeping")
+		wantEq(t, "squatter has no committed descriptor", f.descriptors(t), 0)
+		wantEq(t, "squatter not offered", a3Pending(t, f, api), "")
+		before := f.snapshot(t)
+		st, err := f.decision(t.Context(), api, 1, bind, a3Allow, a3Sender)
+		must(t, err)
+		if st != Rejected && st != Closed {
+			t.Fatalf("R3 reserved-name violation: got %s, want Rejected or Closed", st)
+		}
+		wantEq(t, "reserved-name squatting causes zero writes or wake", f.snapshot(t), before)
+		wantEq(t, "squatter has no receipts", f.signals(t), 0)
+		f.noEffects(t)
+	})
+	t.Run("generic_early_signals", func(t *testing.T) {
+		f := a3Setup(t, "", "a3-generic-early", false)
+		api := a3API(t, f.worker)
+		const name = "ordinary"
+		for _, b := range []string{a3Bind(changed), bind} {
+			st, err := api.Signal(t.Context(), f.session, a3Request, a3Sender, f.target, 1, name, b, "ordinary-value")
+			must(t, err)
+			wantEq(t, "generic early signal stored", st, Stored)
+		}
+		wantEq(t, "both generic early rows", f.signals(t), 2)
+		_, _, err := f.sleep(t, f.start, name, false, time.Minute)
+		must(t, err)
+		wantEq(t, "generic wrong bind row deleted", f.signals(t), 1)
+		wantEq(t, "matching generic value woke task", q[bool](t, f.read, `SELECT coalesce(t.state='ready'
+			AND t.wait_result='signal' AND t.signal_value='"ordinary-value"'::jsonb, false)
+			FROM arclet_core.task t JOIN arclet_core.signal s ON s.task_id=t.id
+			WHERE t.id=$1 AND s.name=$2 AND s.bind=$3 AND s.wait_id=1`, f.target, name, bind), true)
+		wantEq(t, "no approval descriptors", f.descriptors(t), 0)
+		f.noEffects(t)
+	})
+}
+
+func a3Double(t *testing.T, winner, rival string) {
+	f := a3Setup(t, "", "a3-double", false)
+	f.park(t, f.start, time.Minute)
+	first := newEngine(t, f.dsn, "a3-first-answer", f.worker.Lim)
+	second := a3API(t, f.worker)
+	locked, resume := make(chan struct{}), make(chan struct{})
+	first.afterSignalLock = func() { close(locked); <-resume }
+	release := sync.OnceFunc(func() { close(resume) })
+	defer release()
+	win := f.asyncDecision(t, a3API(t, first), winner, a3Sender)
+	select {
+	case <-locked:
+	case <-time.After(2 * time.Second):
+		t.Fatal("first approval did not lock the target")
+	}
+	lose := f.asyncDecision(t, second, rival, "local:other-operator")
+	a3WaitLock(t, f, "arclet_core.lease")
+	wantEq(t, "no visible receipt while winner holds lock", f.signals(t), 0)
+	release()
+	a3Result(t, win, Delivered)
+	if winner == rival {
+		a3Result(t, lose, Duplicate)
+	} else {
+		a3Result(t, lose, Closed)
+	}
+	f.wake(t, 1, winner) // exact value and first sender, never overwritten by the loser
+	wantEq(t, "one winning receipt", f.signals(t), 1)
+	wantEq(t, "one closed issuing attempt, picker still held out", attempts(t, f.read, f.target), "done")
+	f.noEffects(t)
+	if winner == a3Reject {
+		a3Refusal(t, f, f.lease, "signal", "approval_denied", 1, 2)
+		f.expect(t, second, 1, a3Bind(a3Resolved()), winner, a3Sender, Closed)
+	}
+}
+
+func a3CommitOrder(t *testing.T, mode string) {
+	f := a3Setup(t, "", "a3-commit", false)
+	f.park(t, f.start, time.Minute)
+	var dropped atomic.Int32
+	e := f.worker
+	if mode == "confirmed_rollback" {
+		a3BreakCommit(t, f.read, "signal", "INSERT", "NEW.name = 'approval/v1'")
+	} else {
+		// Dedicated transport for exactly one synchronous answer; no dispatch or
+		// lease renewal can consume the COMMIT fault. Reuse the engine fixture.
+		cfg := e.Pool.Config()
+		dial := cfg.ConnConfig.DialFunc
+		cfg.ConnConfig.DialFunc = func(ctx context.Context, network, addr string) (net.Conn, error) {
+			c, err := dial(ctx, network, addr)
+			if err != nil {
+				return nil, err
+			}
+			return &dropCommitReply{Conn: c, dropped: &dropped}, nil
+		}
+		pool, err := pgxpool.NewWithConfig(t.Context(), cfg)
+		must(t, err)
+		t.Cleanup(pool.Close)
+		e = &Engine{Pool: pool, Lim: e.Lim, Runtime: "a3-ack-fault"}
+	}
+	before := f.snapshot(t)
+	st, err := f.decision(t.Context(), a3API(t, e), 1, a3Bind(a3Resolved()), a3Allow, a3Sender)
+	if err == nil || st == Delivered || st == Rejected || st == Closed {
+		t.Fatalf("commit fault must be unconfirmed, got %s, %v", st, err)
+	}
+	if mode == "confirmed_rollback" {
+		a3CommitFailure(t, err)
+		wantEq(t, "decision and wake rolled back together", f.snapshot(t), before)
+		wantEq(t, "no rollback receipt", f.signals(t), 0)
+	} else {
+		wantEq(t, "one discarded COMMIT reply", dropped.Load(), int32(1))
+		f.wake(t, 1, a3Allow)
+		wantEq(t, "one committed receipt despite lost reply", f.signals(t), 1)
+		wantEq(t, "lost reply does not rearm offer", a3Pending(t, f, a3API(t, f.read)), "")
+	}
+	f.noEffects(t)
+}

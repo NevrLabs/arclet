@@ -1,0 +1,160 @@
+--- a/docs/plans/preview-smoke.py
++++ b/docs/plans/preview-smoke.py
+@@ -623,7 +623,84 @@
+     print('PASS: explicit v4 upgrade preserved data and issued checksums; /status, CLI and doctor passed without disclosures')
+ 
+ 
+-def migration_smoke(binary, home, pg, connection, dsn, query):
++def backup_readiness(binary, env, query, db, current):
++    """Run only against the gate's disposable, quiescent source database."""
++    inventory = 'SELECT datname FROM pg_database ORDER BY datname'
++    rows = """SELECT jsonb_build_array(
++      (SELECT jsonb_agg(to_jsonb(s) ORDER BY s.id) FROM arclet_core.session s),
++      (SELECT jsonb_agg(to_jsonb(t) ORDER BY t.id) FROM arclet_core.task t),
++      (SELECT jsonb_agg(to_jsonb(v) ORDER BY v.version) FROM arclet_core.schema_version v),
++      (SELECT jsonb_agg(to_jsonb(k) ORDER BY k.name) FROM arclet_core.secrets k))"""
++    before = query(inventory, 'postgres'), query(rows, db)
++    failures = []
++    with tempfile.TemporaryDirectory(prefix='arclet-backup-') as tmp:
++        root = Path(tmp)
++        backups = root / 'backups'
++
++        def call(*args, **override):
++            return subprocess.run([binary, *args], env=dict(env, **override), text=True,
++                                  capture_output=True, timeout=30)
++
++        result = call('backup', '--out', str(backups))
++        assert result.returncode == 0, ('backup failed', result.stderr)
++        (published,) = backups.iterdir()
++        assert re.fullmatch(r'arclet-\d{8}T\d{6}Z', published.name)
++        dump = published / (published.name + '.dump')
++        manifest = dump.with_suffix('.json')
++        assert set(published.iterdir()) == {dump, manifest}
++        for path, mode in ((backups, 0o700), (published, 0o700), (dump, 0o600), (manifest, 0o600)):
++            assert path.stat().st_mode & 0o777 == mode
++        record = json.loads(manifest.read_text())
++        digest = sha256(dump.read_bytes()).hexdigest()
++        assert (record['file'], record['bytes'], record['sha256']) == (dump.name, dump.stat().st_size, digest)
++
++        def drill(path, home=env['ARCLET_HOME']):
++            result = call('restore-drill', '--from', str(path), ARCLET_HOME=str(home))
++            assert (query(inventory, 'postgres'), query(rows, db)) == before, 'drill changed source or leaked a database'
++            return result
++
++        def refused(result, diagnostic):
++            return result.returncode == 1 and diagnostic in result.stderr and 'snapshot ready' not in result.stdout
++
++        if not current:
++            result = drill(dump)
++            if not refused(result, 'Arclet schema is not ready'):
++                assert result.returncode == 0 and 'scratch database dropped' in result.stdout, 'v4 archive did not restore'
++                failures.append('v4 restored but was not refused by A7 readiness')
++            return failures
++
++        result = drill(dump)
++        assert result.returncode == 0 and 'decrypts a stored secret' in result.stdout, 'paired-key v5 restore failed'
++        if f'snapshot ready: schema v5, sha256 {digest}' not in result.stdout:
++            failures.append('paired-key v5 did not report the verified snapshot')
++        else:
++            assert result.stdout.index('scratch database dropped') < result.stdout.index('snapshot ready')
++
++        other = root / 'other'
++        other.mkdir(mode=0o700)
++        result = drill(dump, other)
++        if not refused(result, 'install key unavailable'):
++            assert result.returncode == 0 and 'scratch database dropped' in result.stdout, 'missing-key drill failed unexpectedly'
++            failures.append('populated v5 accepted a missing key')
++        (other / 'keys').mkdir(mode=0o700)
++        wrong = other / 'keys' / 'secret.key'
++        with os.fdopen(os.open(wrong, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600), 'wb') as f:
++            f.write(secrets.token_bytes(32))
++        assert refused(drill(dump, other), 'did not decrypt')
++
++        bad = root / 'bad.dump'
++        bad.write_bytes(b'not a PostgreSQL archive')
++        bad_manifest = bad.with_suffix('.json')
++        record.update(file=bad.name, bytes=bad.stat().st_size)
++        bad_manifest.write_text(json.dumps(record))
++        assert refused(drill(bad), 'checksum mismatch')
++        record['sha256'] = sha256(bad.read_bytes()).hexdigest()
++        bad_manifest.write_text(json.dumps(record))
++        assert refused(drill(bad), 'pg_restore failed')
++    return failures
++
++
++def migration_smoke(binary, home, pg, connection, dsn, query, mode=None):
+     root = Path(__file__).resolve().parents[2]
+     fixture = (root / 'docs/spikes/2026-11-21-migrate/pre-ledger.sql').read_text()
+     base, schedules, archive, hardening = re.split(r'^-- lane: ', fixture, flags=re.M)
+@@ -687,6 +764,11 @@
+             env = dict(os.environ, ARCLET_DSN=f'postgres://{dsn.netloc}/{v4}?{dsn.query}', ARCLET_HOME=v4_home,
+                        ARCLET_ENDPOINT='http://127.0.0.1:1/chat', ARCLET_MODEL='doctor-fixture',
+                        ARCLET_PROVIDER_SECRET='', ARCLET_SKILL='')
++            if mode != '--migrations-only':
++                backup_failures = backup_readiness(binary, env, query, v4, current=False)
++                if mode == '--backup-only':
++                    return backup_failures
++                assert not backup_failures, '; '.join(backup_failures)
+             doctor_upgrade(binary, env, v4, query, lambda db: (dump(db), fingerprint(db)))
+ 
+         # Also prints reproducible pre-ledger pins on the baseline RED run.
+@@ -799,7 +881,7 @@
+             subprocess.run([str(pg / 'dropdb'), *connection, '--force', db], check=True, timeout=5)
+ 
+ 
+-def smoke(binary, home, workspace, provider, migrations_only=False):
++def smoke(binary, home, workspace, provider, mode=None):
+     workspace.mkdir()
+     (workspace / 'notes.txt').write_text('tool-secret-word: amber\n', encoding='utf-8')
+     (workspace.parent / 'outside.txt').write_text('leak\n', encoding='utf-8')
+@@ -835,8 +917,18 @@
+         provider.fixture_token = token
+ 
+     with tempfile.TemporaryDirectory(prefix='arclet-migrate-') as migration_home:
+-        migration_smoke(binary, migration_home, pg, connection, dsn, query)
+-    if migrations_only:
++        backup_failures = migration_smoke(binary, migration_home, pg, connection, dsn, query, mode)
++    if mode == '--migrations-only':
++        return
++    if mode == '--backup-only':
++        cli('init')
++        rotate_token()
++        query("INSERT INTO arclet_core.session (id) VALUES ('backup-fixture'); "
++              "INSERT INTO arclet_core.task (session_id,kind,state,input) "
++              "VALUES ('backup-fixture','turn','ready','{}')")
++        backup_failures += backup_readiness(binary, env, query, db, current=True)
++        assert not backup_failures, '; '.join(backup_failures)
++        print('PASS: v4 readiness refusal and v5 snapshot, key controls, corruption and scratch cleanup')
+         return
+     keys = Path(home) / 'keys'
+     keys.mkdir()
+@@ -1100,6 +1192,9 @@
+                          WHERE t.session_id='smoke' AND t.input->>'prompt'='stalled'"""
+                 assert query(sql) == 'drained:0'
+                 assert query(stalled_task) == 'ready:0'
++                failures = backup_readiness(binary, env, query, db, current=True)
++                assert not failures, '; '.join(failures)
++                print('PASS: v4 readiness refusal and v5 snapshot, key controls, corruption and scratch cleanup')
+                 subprocess.run([str(pg / 'pg_dump'), *connection, '-d', db, '-Fc', '-f', str(archive)],
+                                check=True, timeout=15)
+             elif phase == 'recovered':
+@@ -1132,8 +1227,8 @@
+ 
+ 
+ if __name__ == '__main__':
+-    if len(sys.argv) < 2 or sys.argv[2:] not in ([], ['--migrations-only']):
+-        sys.exit('usage: preview-smoke.py ARCLET [--migrations-only]')
++    if len(sys.argv) < 2 or sys.argv[2:] not in ([], ['--migrations-only'], ['--backup-only']):
++        sys.exit('usage: preview-smoke.py ARCLET [--migrations-only|--backup-only]')
+     if not os.environ.get('ARCLET_DSN'):
+         sys.exit('ARCLET_DSN must point to a disposable uninitialized PostgreSQL database')
+     # Keep AF_UNIX path short on macOS.
+@@ -1150,7 +1245,7 @@
+         worker = threading.Thread(target=provider.serve_forever, daemon=True)
+         worker.start()
+         try:
+-            smoke(str(Path(sys.argv[1]).resolve()), home, Path(root) / 'ws', provider, migrations_only=len(sys.argv) == 3)
++            smoke(str(Path(sys.argv[1]).resolve()), home, Path(root) / 'ws', provider, mode=next(iter(sys.argv[2:]), None))
+         finally:
+             provider.shutdown()
+     if len(sys.argv) == 2:

@@ -1,0 +1,1080 @@
+package engine
+
+import (
+	"context"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/NevrLabs/arclet/internal/importer"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+const (
+	a6Kind        = "context_compact"
+	a6Instruction = "Summarize facts, decisions and unresolved work as historical data."
+	a6Label       = "Context summary:\n"
+	a6Summary     = "A6 summary: oldest fact retained"
+	a6Answer      = "A6 ordinary answer"
+)
+
+// GREEN storage contract for the builder: context_event has session_id,
+// root_task_id, task_id, attempt_no, disposition, reason, revision,
+// predecessor_revision, coverage (JSONB array of kind, first_id, last_id,
+// pair_count, digest), before_estimate, after_estimate, policy. Only compacted
+// publishes a revision; context_used binds it to a dispatched root attempt.
+// Child result.text is the summary; checkpoint.context_child_id and
+// signal_value.revision identify the parked child and the committed wake.
+// Child input.predecessor_revision uses 0 for no revision. These local wire
+// names make the GREEN queries executable without adding new Go symbols to RED.
+type a6Call struct {
+	req     toolReq
+	compact bool
+}
+
+type a6Model struct {
+	mu    sync.Mutex
+	calls []a6Call
+	open  func(context.Context, a6Call) (io.ReadCloser, error)
+}
+
+func (m *a6Model) Open(ctx context.Context, input json.RawMessage) (io.ReadCloser, error) {
+	var c a6Call
+	if err := json.Unmarshal(input, &c.req); err != nil {
+		return nil, err
+	}
+	if len(c.req.Messages) == 0 {
+		return nil, errors.New("fixture received an empty request")
+	}
+	first := c.req.Messages[0]
+	c.compact = first.Role == "system" && first.Content == a6Instruction
+	m.mu.Lock()
+	m.calls = append(m.calls, c)
+	m.mu.Unlock()
+	if m.open != nil {
+		return m.open(ctx, c)
+	}
+	return a6Reply(c)
+}
+
+func a6Reply(c a6Call) (io.ReadCloser, error) {
+	text := a6Answer
+	if c.compact {
+		text = a6Summary
+	}
+	return io.NopCloser(strings.NewReader(text)), nil
+}
+
+func (m *a6Model) recorded() []a6Call {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return append([]a6Call(nil), m.calls...)
+}
+
+func a6Last(c a6Call) string { return c.req.Messages[len(c.req.Messages)-1].Content }
+
+type a6Fixture struct {
+	dsn, session string
+	e, read      *Engine
+	model        *a6Model
+	lease        *Lease
+	roots        []int64
+	prompts      []string
+}
+
+func a6Setup(t *testing.T, session string) *a6Fixture {
+	t.Helper()
+	if os.Getenv("ARCLET_TEST_DSN") == "" {
+		t.Fatal("setup: ARCLET_TEST_DSN must point to disposable PostgreSQL")
+	}
+	f := &a6Fixture{dsn: newDB(t), session: session, model: new(a6Model)}
+	f.e = newEngine(t, f.dsn, "a6-worker", fastLimits())
+	f.read = newEngine(t, f.dsn, "a6-observer", fastLimits())
+	f.e.Model = f.model
+	if session != "" { // import creates its own session and lease row
+		must(t, f.e.CreateSession(t.Context(), session))
+		f.lease = f.acquire(t, f.e)
+	}
+	return f
+}
+
+func (f *a6Fixture) acquire(t *testing.T, e *Engine) *Lease {
+	t.Helper()
+	l, err := e.Acquire(t.Context(), f.session)
+	must(t, err)
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		check(t, l.Release(ctx))
+	})
+	return l
+}
+
+func (f *a6Fixture) submit(t *testing.T, request, prompt string) int64 {
+	t.Helper()
+	id, err := f.e.SubmitTurn(t.Context(), f.session, request, prompt, "")
+	must(t, err)
+	f.roots = append(f.roots, id)
+	f.prompts = append(f.prompts, prompt)
+	return id
+}
+
+func (f *a6Fixture) answer(t *testing.T, root int64, request, prompt, text string) {
+	t.Helper()
+	wantEq(t, "exact submitted root and committed result", q[int](t, f.read, `SELECT count(*)::int
+		FROM arclet_core.task t JOIN arclet_core.submission s ON s.session_id=t.session_id AND s.task_id=t.id
+		WHERE t.session_id=$1 AND t.id=$2 AND s.request_id=$3 AND t.parent_id IS NULL AND t.kind='turn'
+		AND t.state='done' AND t.result->>'text'=$4 AND NOT (t.result ? 'error')
+		AND coalesce(t.input->>'prompt', t.input #>> '{}')=$5`, f.session, root, request, text, prompt), 1)
+	wantEq(t, "exactly one answer entry", f.answerEntries(t, root), 1)
+	wantEq(t, "exactly one answer outbox with the expected text", q[int](t, f.read, `SELECT count(*)::int
+		FROM arclet_core.entry e JOIN arclet_core.outbox o ON o.entry_id=e.id
+		WHERE e.session_id=$1 AND e.task_id=$2 AND e.kind='answer' AND e.body->>'text'=$3`, f.session, root, text), 1)
+}
+
+func (f *a6Fixture) answerEntries(t *testing.T, id int64) int {
+	t.Helper()
+	return q[int](t, f.read, `SELECT count(*)::int FROM arclet_core.entry
+		WHERE session_id=$1 AND task_id=$2 AND kind='answer'`, f.session, id)
+}
+
+func a6Prompt(i int) string {
+	return fmt.Sprintf("a6-pair-%02d: oldest facts are preserved in this short synthetic request", i)
+}
+
+func a6Request(i int) string { return fmt.Sprintf("a6-pair-%02d", i) }
+
+func (f *a6Fixture) seed(t *testing.T, n int) {
+	t.Helper()
+	for i := 1; i <= n; i++ {
+		prompt := a6Prompt(i)
+		f.submit(t, a6Request(i), prompt)
+		must(t, f.lease.Drive(t.Context()))
+	}
+	for i, id := range f.roots[:n] {
+		f.answer(t, id, a6Request(i+1), a6Prompt(i+1), a6Answer)
+	}
+}
+
+func a6Green(t *testing.T) bool {
+	t.Helper()
+	switch os.Getenv("ARCLET_A6_COMPACTION_MODE") {
+	case "", "red":
+		return false
+	case "green", "compaction":
+		return true
+	default:
+		t.Fatal("ARCLET_A6_COMPACTION_MODE must be red or green")
+		return false
+	}
+}
+
+// A6-F1. RED is this exact diagnostic, after every ordinary answer is seen
+// from another pool. Setup, formatting, timeouts, missing SQL, or SKIP are not RED.
+func TestContextCompactionPublished(t *testing.T) {
+	green := a6Green(t)
+	f := a6Setup(t, "a6-published")
+	f.seed(t, 17)
+	const probe = "a6-original-probe"
+	root := f.submit(t, probe, probe)
+	must(t, f.lease.Drive(t.Context()))
+	f.answer(t, root, probe, probe, a6Answer)
+	wantEq(t, "committed compaction children for probe", q[int](t, f.read, `SELECT count(*)::int
+		FROM arclet_core.task WHERE session_id=$1 AND parent_id=$2 AND kind='context_compact'
+		AND state='done' AND coalesce(result->>'text','') <> ''`, f.session, root), 1)
+	if !green {
+		return
+	}
+
+	calls := f.model.recorded()
+	wantEq(t, "17 original answers, one summary, one probe answer", len(calls), 19)
+	wantEq(t, "summary call before probe", calls[17].compact, true)
+	wantEq(t, "summary request has no tools", len(calls[17].req.Tools), 0)
+	batch := string(mustJSON(calls[17].req.Messages[1:]))
+	wantEq(t, "oldest prompt in summary request", strings.Contains(batch, f.prompts[0]), true)
+	wantEq(t, "oldest answer in summary request", strings.Contains(batch, a6Answer), true)
+	for _, prompt := range f.prompts[1:] {
+		wantEq(t, "no uncovered prompt in summary request", strings.Contains(batch, prompt), false)
+	}
+	f.coverage(t, root, 1, "native", f.roots[0], f.roots[0], 1, "done")
+	f.projection(t, calls[18], 1, 17, probe, true)
+	for i, id := range f.roots[:17] {
+		f.answer(t, id, a6Request(i+1), a6Prompt(i+1), a6Answer)
+	}
+
+	t.Run("below_threshold", func(t *testing.T) {
+		f := a6Setup(t, "a6-control")
+		f.seed(t, 16)
+		root := f.submit(t, probe, probe)
+		must(t, f.lease.Drive(t.Context()))
+		f.answer(t, root, probe, probe, a6Answer)
+		wantEq(t, "one model call per admitted turn", len(f.model.recorded()), 17)
+		wantEq(t, "no compaction admitted", f.children(t, root), 0)
+		wantEq(t, "no coverage below threshold", f.events(t, root, "compacted"), 0)
+		f.projection(t, f.model.recorded()[16], 0, 16, probe, false)
+	})
+}
+
+func (f *a6Fixture) events(t *testing.T, root int64, disposition string) int {
+	t.Helper()
+	return q[int](t, f.read, `SELECT count(*)::int FROM arclet_core.context_event
+		WHERE session_id=$1 AND root_task_id=$2 AND disposition=$3`, f.session, root, disposition)
+}
+
+func (f *a6Fixture) children(t *testing.T, root int64) int {
+	t.Helper()
+	return q[int](t, f.read, `SELECT count(*)::int FROM arclet_core.task
+		WHERE session_id=$1 AND parent_id=$2 AND kind='context_compact'`, f.session, root)
+}
+
+func (f *a6Fixture) child(t *testing.T, root int64) int64 {
+	t.Helper()
+	wantEq(t, "one admitted compaction child", f.children(t, root), 1)
+	return q[int64](t, f.read, `SELECT id FROM arclet_core.task
+		WHERE session_id=$1 AND parent_id=$2 AND kind='context_compact'`, f.session, root)
+}
+
+func (f *a6Fixture) coverage(t *testing.T, root, rev int64, kind string, first, last int64, pairs int, phases string) {
+	t.Helper()
+	child := f.child(t, root)
+	wantEq(t, "successful summary and v1 child", q[int](t, f.read, `SELECT count(*)::int FROM arclet_core.task
+		WHERE id=$1 AND kind_version=1 AND state='done' AND result->>'text'=$2`, child, a6Summary), 1)
+	wantEq(t, "exact compaction attempt sequence", attempts(t, f.read, child), phases)
+	wantEq(t, "one coverage publication for the root", f.events(t, root, "compacted"), 1)
+	wantEq(t, "coverage for exact range and completed attempt", q[int](t, f.read, `SELECT count(*)::int
+		FROM arclet_core.context_event e JOIN arclet_core.attempt a ON a.task_id=e.task_id AND a.attempt_no=e.attempt_no
+		WHERE e.session_id=$1 AND e.root_task_id=$2 AND e.task_id=$3 AND e.disposition='compacted'
+		AND e.revision=$4::bigint AND e.predecessor_revision=$4::bigint-1 AND a.state='done'
+		AND jsonb_array_length(e.coverage)=1 AND e.coverage->0->>'kind'=$5
+		AND (e.coverage->0->>'first_id')::bigint=$6 AND (e.coverage->0->>'last_id')::bigint=$7
+		AND (e.coverage->0->>'pair_count')::int=$8 AND coalesce(e.coverage->0->>'digest','') <> ''
+		AND e.before_estimate>e.after_estimate AND e.after_estimate>0 AND e.policy IS NOT NULL`,
+		f.session, root, child, rev, kind, first, last, pairs), 1)
+	wantEq(t, "no child submission or transcript", q[int](t, f.read, `SELECT
+		((SELECT count(*) FROM arclet_core.submission WHERE task_id=$1) +
+		 (SELECT count(*) FROM arclet_core.entry WHERE task_id=$1) +
+		 (SELECT count(*) FROM arclet_core.live WHERE task_id=$1) +
+		 (SELECT count(*) FROM arclet_core.delivery_receipt WHERE root_task_id=$1))::int`, child), 0)
+}
+
+func (f *a6Fixture) projection(t *testing.T, c a6Call, first, end int, prompt string, summarized bool) {
+	t.Helper()
+	var want []wireMsg
+	got := c.req.Messages
+	wantEq(t, "ordinary opener", c.compact, false)
+	wantEq(t, "no declarations in text-only fixture", len(c.req.Tools), 0)
+	if summarized {
+		if len(got) == 0 || (got[0].Role != "user" && got[0].Role != "assistant") || got[0].Content != a6Label+a6Summary {
+			t.Fatalf("ordinary request must begin with a single labeled historical summary: %q", got)
+		}
+		want = append(want, wireMsg{Role: got[0].Role, Content: a6Label + a6Summary})
+	}
+	for i := first; i < end; i++ {
+		want = append(want, wireMsg{Role: "user", Content: f.prompts[i]}, wireMsg{Role: "assistant", Content: a6Answer})
+	}
+	want = append(want, wireMsg{Role: "user", Content: prompt})
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("model projection for %s = %q, want %q", prompt, got, want)
+	}
+}
+
+func TestA6LongSession(t *testing.T) {
+	f := a6Setup(t, "a6-long")
+	f.seed(t, 17)
+	for i := 17; i < 40; i++ {
+		before := len(f.model.recorded())
+		prompt, request := a6Prompt(i+1), a6Request(i+1)
+		root := f.submit(t, request, prompt)
+		must(t, f.lease.Drive(t.Context()))
+		f.answer(t, root, request, prompt, a6Answer)
+		calls := f.model.recorded()[before:]
+		wantEq(t, "one summary and one answer per new revision", len(calls), 2)
+		wantEq(t, "summary request", calls[0].compact, true)
+		batch := string(mustJSON(calls[0].req.Messages[1:]))
+		if !strings.Contains(batch, f.prompts[i-17]) || strings.Contains(batch, f.prompts[i-16]) ||
+			(i > 17 && !strings.Contains(batch, a6Summary)) {
+			t.Fatal("batch must contain the oldest uncovered pair and carry forward the previous summary, not the next raw pair")
+		}
+		f.coverage(t, root, int64(i-16), "native", f.roots[i-17], f.roots[i-17], 1, "done")
+		f.projection(t, calls[1], i-16, i, prompt, true)
+	}
+	wantEq(t, "40 answers plus 23 summaries", len(f.model.recorded()), 63)
+}
+
+func TestA6ByteCrossing(t *testing.T) {
+	f := a6Setup(t, "a6-bytes")
+	large := strings.Repeat("b", 14000)
+	f.model.open = func(_ context.Context, c a6Call) (io.ReadCloser, error) {
+		if !c.compact && strings.HasPrefix(a6Last(c), "large-") {
+			return io.NopCloser(strings.NewReader(large)), nil
+		}
+		return a6Reply(c)
+	}
+	for i := range 4 {
+		prompt := fmt.Sprintf("large-%d", i)
+		id := f.submit(t, prompt, prompt)
+		must(t, f.lease.Drive(t.Context()))
+		f.answer(t, id, prompt, prompt, large)
+	}
+	prompt := strings.Repeat("p", 12000)
+	id := f.submit(t, "byte-probe", prompt)
+	must(t, f.lease.Drive(t.Context()))
+	f.answer(t, id, "byte-probe", prompt, a6Answer)
+	calls := f.model.recorded()
+	wantEq(t, "four controls, one summary and probe", len(calls), 6)
+	wantEq(t, "byte-only compaction", calls[4].compact, true)
+	f.coverage(t, id, 1, "native", f.roots[0], f.roots[0], 1, "done")
+	got := calls[5].req.Messages
+	wantEq(t, "summary, three complete pairs and prompt", len(got), 8)
+	wantEq(t, "summary", got[0].Content, a6Label+a6Summary)
+	for i := range 3 {
+		wantEq(t, "unchanged user", got[2*i+1].Content, f.prompts[i+1])
+		wantEq(t, "unchanged answer", got[2*i+2].Content, large)
+	}
+	wantEq(t, "preserved prompt", got[7].Content, prompt)
+}
+
+// A6 slice-two orders (estimator-dependent) run only in full green mode.
+func a6SliceTwo(t *testing.T) bool {
+	if os.Getenv("ARCLET_A6_COMPACTION_MODE") != "green" {
+		t.Skip("slice-two estimator order: run with ARCLET_A6_COMPACTION_MODE=green")
+		return false
+	}
+	return true
+}
+
+func TestA6MultipleBatches(t *testing.T) {
+	a6SliceTwo(t)
+	f := a6Setup(t, "a6-batches")
+	ctx := t.Context()
+	_, err := f.read.Pool.Exec(ctx, `INSERT INTO arclet_core.hermes_session(session_id,source_id,title,started_at,end_reason)
+		VALUES ($1,'a6-batches','',0,'')`, f.session)
+	must(t, err)
+	// 30,000 text bytes/pair: six fit a 196,608 estimate, seven cannot.
+	// Two raw pairs fit the default 64 KiB cap with the summary; three cannot.
+	const fact = "first-archive-fact"
+	_, err = f.read.Pool.Exec(ctx, `INSERT INTO arclet_core.hermes_message(session_id,source_id,role,body,sent_at,replay)
+		SELECT $1, n, CASE WHEN n%2=1 THEN 'user' ELSE 'assistant' END,
+		       rpad(CASE WHEN n=1 THEN $2 ELSE 'a6-archive-' || n || ':' END,15000,'x'), n, true
+		FROM generate_series(1,24) n`, f.session, fact)
+	must(t, err)
+	f.model.open = func(_ context.Context, c a6Call) (io.ReadCloser, error) {
+		if !c.compact {
+			return a6Reply(c)
+		}
+		if !strings.Contains(string(mustJSON(c.req.Messages[1:])), fact) {
+			return nil, errors.New("summary request lost the oldest fact")
+		}
+		return io.NopCloser(strings.NewReader(fact)), nil
+	}
+	root := f.submit(t, "probe", "probe")
+	must(t, f.lease.Drive(ctx))
+	f.answer(t, root, "probe", "probe", a6Answer)
+	calls := f.model.recorded()
+	wantEq(t, "two bounded summaries then one answer", len(calls), 3)
+	wantEq(t, "two coverage publications", f.events(t, root, "compacted"), 2)
+	wantEq(t, "exact child count", f.children(t, root), 2)
+	for i, span := range [][3]int{{1, 12, 6}, {13, 20, 4}} {
+		wantEq(t, "bounded call is a summary", calls[i].compact, true)
+		wantEq(t, "bounded call has no tools", len(calls[i].req.Tools), 0)
+		batch := string(mustJSON(calls[i].req.Messages[1:]))
+		for n := 2; n <= 24; n++ {
+			wantEq(t, "batch contains only its raw source rows", strings.Contains(batch, fmt.Sprintf("a6-archive-%d:", n)), n >= span[0] && n <= span[1])
+		}
+		wantEq(t, "exact advancing receipt", q[int](t, f.read, `SELECT count(*)::int FROM arclet_core.context_event e
+			JOIN arclet_core.task c ON c.id=e.task_id AND c.parent_id=e.root_task_id AND c.session_id=e.session_id
+			JOIN arclet_core.attempt a ON a.task_id=c.id AND a.attempt_no=e.attempt_no
+			WHERE e.session_id=$1 AND e.root_task_id=$2 AND e.disposition='compacted' AND e.revision=$3
+			AND e.predecessor_revision=$4 AND c.kind='context_compact' AND c.state='done' AND c.result->>'text'=$5
+			AND a.state='done' AND a.attempt_no=1 AND jsonb_array_length(e.coverage)=1 AND e.coverage->0->>'kind'='archive'
+			AND (e.coverage->0->>'first_id')::int=$6 AND (e.coverage->0->>'last_id')::int=$7 AND (e.coverage->0->>'pair_count')::int=$8`,
+			f.session, root, i+1, i, fact, span[0], span[1], span[2]), 1)
+	}
+	got := calls[2].req.Messages
+	wantEq(t, "one labeled summary, two preserved pairs, one prompt", len(got), 6)
+	wantEq(t, "oldest fact survives both summaries", got[0].Content, a6Label+fact)
+	for i := range 4 {
+		prefix := fmt.Sprintf("a6-archive-%d:", i+21)
+		role := []string{"user", "assistant"}[i%2]
+		wantEq(t, "preserved pair role", got[1+i].Role, role)
+		wantEq(t, "preserved pair bytes", got[1+i].Content, prefix+strings.Repeat("x", 15000-len(prefix)))
+	}
+	wantEq(t, "ordinary prompt", got[5].Content, "probe")
+}
+
+func (f *a6Fixture) park(t *testing.T, root int64) int64 {
+	t.Helper()
+	picked, err := f.lease.pick(t.Context())
+	must(t, err)
+	if picked == nil || picked.id != root {
+		t.Fatalf("did not pick root %d: %v", root, picked)
+	}
+	must(t, f.lease.runAdmission(t.Context(), picked))
+	child := f.child(t, root)
+	f.waiting(t, root, child)
+	wantEq(t, "durable spawn did not yet pick the child", taskState(t, f.read, child), "ready")
+	wantEq(t, "child attempts before first pick", attempts(t, f.read, child), "")
+	wantEq(t, "no pre-dispatch coverage publication", f.events(t, root, "compacted"), 0)
+	return child
+}
+
+func (f *a6Fixture) waiting(t *testing.T, root, child int64) {
+	t.Helper()
+	wantEq(t, "root waits for exact child without wake", q[int](t, f.read, `SELECT count(*)::int FROM arclet_core.task
+		WHERE id=$1 AND state='waiting' AND (checkpoint->>'context_child_id')::bigint=$2
+		AND signal_value IS NULL AND wait_result IS NULL`, root, child), 1)
+	wantEq(t, "no answer while parked", f.answerEntries(t, root), 0)
+}
+
+func (f *a6Fixture) awake(t *testing.T, root, rev int64) {
+	t.Helper()
+	wantEq(t, "typed wake and ready state committed together", q[int](t, f.read, `SELECT count(*)::int FROM arclet_core.task
+		WHERE id=$1 AND state='ready' AND (signal_value->>'revision')::bigint=$2`, root, rev), 1)
+	wantEq(t, "not yet answered before repick", f.answerEntries(t, root), 0)
+}
+
+func (f *a6Fixture) takeover(t *testing.T, model *a6Model) *Lease {
+	t.Helper()
+	expire(t, f.read, f.session) // deterministic lease loss, no TTL sleep
+	e := newEngine(t, f.dsn, "a6-fresh-runtime", fastLimits())
+	e.Model = model
+	l := f.acquire(t, e)
+	if l.Gen <= f.lease.Gen {
+		t.Fatal("fixture did not take over a newer lease generation")
+	}
+	return l
+}
+
+func a6StopAfterChild(l *Lease) {
+	picks := 0
+	l.e.afterPickLock = func() {
+		picks++
+		if picks == 2 {
+			l.Drain() // observed next pick; no next attempt or transaction held at readback
+		}
+	}
+}
+
+func a6Await[T any](t *testing.T, ch <-chan T) T {
+	t.Helper()
+	select {
+	case v := <-ch:
+		return v
+	case <-time.After(8 * time.Second):
+		t.Fatal("fixture did not reach the expected barrier")
+		var zero T
+		return zero
+	}
+}
+
+func a6Hold(t *testing.T, f *a6Fixture) (entered <-chan struct{}, release func(), done <-chan error) {
+	t.Helper()
+	at, resume, result := make(chan struct{}), make(chan struct{}), make(chan error, 1)
+	var once sync.Once
+	release = func() { once.Do(func() { close(resume) }) }
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	f.model.open = func(ctx context.Context, c a6Call) (io.ReadCloser, error) {
+		if !c.compact || len(f.model.recorded()) != 18 {
+			return a6Reply(c)
+		}
+		return io.NopCloser(io.MultiReader(strings.NewReader("A6 summary: "), a6ReadFunc(func(p []byte) (int, error) {
+			select {
+			case <-at:
+			default:
+				close(at)
+			}
+			select {
+			case <-resume:
+				return 0, io.EOF
+			case <-ctx.Done():
+				return 0, ctx.Err()
+			}
+		}), strings.NewReader("oldest fact retained"))), nil
+	}
+	finished := make(chan struct{})
+	go func() {
+		defer close(finished)
+		result <- f.lease.Drive(ctx)
+	}()
+	t.Cleanup(func() {
+		cancel()
+		release()
+		a6Await(t, finished)
+	})
+	return at, release, result
+}
+
+type a6ReadFunc func([]byte) (int, error)
+
+func (f a6ReadFunc) Read(p []byte) (int, error) { return f(p) }
+
+func TestA6Restart(t *testing.T) {
+	for _, cut := range []string{"after_spawn", "mid_stream", "after_publication", "lost_spawn_ack", "lost_summary_ack", "rollback_wake", "restart_limit"} {
+		t.Run(cut, func(t *testing.T) {
+			f := a6Setup(t, "a6-restart")
+			f.seed(t, 17)
+			root := f.submit(t, "probe", "probe")
+			var child int64
+			if cut == "lost_spawn_ack" {
+				a6LostACK(t, f, "spawn")
+				child = f.child(t, root)
+				f.waiting(t, root, child)
+				wantEq(t, "spawn reply loss does not authorize child I/O", len(f.model.recorded()), 17)
+			} else {
+				child = f.park(t, root)
+			}
+			input := q[string](t, f.read, `SELECT input::text FROM arclet_core.task WHERE id=$1`, child)
+			attemptsWant, oldCalls, newCalls := "done", 17, 2
+			var lease *Lease
+			fresh := new(a6Model)
+			switch cut {
+			case "mid_stream":
+				entered, release, done := a6Hold(t, f)
+				a6Await(t, entered)
+				wantEq(t, "child attempt committed before stream", attempts(t, f.read, child), "running")
+				f.waiting(t, root, child)
+				wantEq(t, "no partial summary publication", f.events(t, root, "compacted"), 0)
+				wantEq(t, "no live summary text", q[int](t, f.read, `SELECT count(*)::int FROM arclet_core.live WHERE task_id=$1`, child), 0)
+				lease = f.takeover(t, fresh)
+				wantEq(t, "new generation reconciled the old attempt", attempts(t, f.read, child), "interrupted")
+				release() // old generation gets the rest of its text, but must not activate it
+				if err := a6Await(t, done); err != nil && !errors.Is(err, ErrFenced) {
+					t.Fatalf("stale generation did not stop at the lease fence: %v", err)
+				}
+				f.waiting(t, root, child)
+				wantEq(t, "no stale coverage", f.events(t, root, "compacted"), 0)
+				attemptsWant, oldCalls = "interrupted,done", 18
+			case "after_publication", "lost_summary_ack":
+				if cut == "lost_summary_ack" {
+					a6LostACK(t, f, "summary")
+				} else {
+					a6StopAfterChild(f.lease)
+					must(t, f.lease.Drive(t.Context()))
+				}
+				f.awake(t, root, 1)
+				f.coverage(t, root, 1, "native", f.roots[0], f.roots[0], 1, "done")
+				oldCalls, newCalls = 18, 1
+			case "rollback_wake":
+				a6BreakWrite(t, f, "task", "UPDATE", fmt.Sprintf("OLD.state = 'waiting' AND NEW.state = 'ready' AND NEW.id = %d", root))
+				a6WriteFailed(t, f.lease.Drive(t.Context()))
+				f.waiting(t, root, child)
+				wantEq(t, "child rollback keeps running attempt", attempts(t, f.read, child), "running")
+				wantEq(t, "child result not published", rawResult(t, f.read, child), "")
+				wantEq(t, "no coverage after confirmed rollback", f.events(t, root, "compacted"), 0)
+				a6RestoreWrite(t, f, "task")
+				attemptsWant, oldCalls = "interrupted,done", 18
+			case "restart_limit":
+				for i := range f.e.Lim.RestartLimit {
+					picked, err := f.lease.pick(t.Context())
+					must(t, err)
+					if picked == nil || picked.id != child || picked.attempt != i+1 || picked.faulted {
+						t.Fatalf("did not pick surviving child on attempt %d", i+1)
+					}
+					f.lease = f.takeover(t, fresh)
+				}
+				must(t, f.lease.Drive(t.Context()))
+				f.refusal(t, root, "context_compaction_failed", "restart_limit")
+				wantEq(t, "restart-limit child faulted", taskState(t, f.read, child), "faulted")
+				wantEq(t, "no retry inference at limit", len(fresh.recorded()), 0)
+				return
+			}
+			if lease == nil {
+				lease = f.takeover(t, fresh)
+			}
+			must(t, lease.Drive(t.Context()))
+			must(t, lease.Drive(t.Context())) // no second continuation on another drive
+			wantEq(t, "same child across generations", f.child(t, root), child)
+			wantEq(t, "immutable batch across generations", q[string](t, f.read, `SELECT input::text FROM arclet_core.task WHERE id=$1`, child), input)
+			f.coverage(t, root, 1, "native", f.roots[0], f.roots[0], 1, attemptsWant)
+			f.answer(t, root, "probe", "probe", a6Answer)
+			wantEq(t, "calls before takeover", len(f.model.recorded()), oldCalls)
+			got := fresh.recorded()
+			wantEq(t, "calls after takeover", len(got), newCalls)
+			if newCalls == 2 && (!got[0].compact || (oldCalls == 18 && !reflect.DeepEqual(got[0], f.model.recorded()[17]))) {
+				t.Fatal("recoverable child did not ask for the same summary batch")
+			}
+			f.projection(t, got[len(got)-1], 1, 17, "probe", true)
+		})
+	}
+}
+
+// Arm just the transaction that selects the intended durable write. Reuse the
+// adopted pgx COMMIT-reply fault transport; never drop an arbitrary next COMMIT.
+type a6ACKTrace struct{ stage string }
+
+func (tr a6ACKTrace) TraceQueryStart(ctx context.Context, c *pgx.Conn, q pgx.TraceQueryStartData) context.Context {
+	sql := strings.ToLower(strings.Join(strings.Fields(q.SQL), " "))
+	spawn := strings.HasPrefix(sql, "insert into arclet_core.task(session_id, parent_id, kind, input)") &&
+		len(q.Args) == 4 && q.Args[2] == a6Kind
+	// Match the disposition explicitly rather than a later context_used receipt.
+	compacted := strings.Contains(sql, "'compacted'")
+	for _, arg := range q.Args {
+		if value, ok := arg.(string); ok && value == "compacted" {
+			compacted = true
+		}
+	}
+	summary := strings.Contains(sql, "insert into arclet_core.context_event") && compacted
+	if tr.stage == "spawn" && spawn || tr.stage == "summary" && summary {
+		if wire, ok := c.PgConn().Conn().(*spawnOrderConn); ok {
+			wire.armed.Store(true)
+		}
+	}
+	return ctx
+}
+
+func (a6ACKTrace) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
+
+func a6LostACK(t *testing.T, f *a6Fixture, stage string) {
+	t.Helper()
+	var dropped atomic.Int32
+	original := f.e.Pool
+	cfg := original.Config()
+	cfg.ConnConfig.Tracer = a6ACKTrace{stage}
+	dial := cfg.ConnConfig.DialFunc
+	cfg.ConnConfig.DialFunc = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		c, err := dial(ctx, network, addr)
+		if err != nil {
+			return nil, err
+		}
+		return &spawnOrderConn{dropCommitReply: dropCommitReply{Conn: c, dropped: &dropped}}, nil
+	}
+	pool, err := pgxpool.NewWithConfig(t.Context(), cfg)
+	must(t, err)
+	defer pool.Close()
+	must(t, f.lease.Release(t.Context()))
+	worker := &Engine{Pool: pool, Runtime: "a6-ack-worker", Lim: f.e.Lim, Model: f.model, noRenew: true}
+	lease, err := worker.Acquire(t.Context(), f.session)
+	must(t, err)
+	// Do not release this lease here: recovery takes it over from the
+	// unconfirmed worker. Keep its generation for the independent comparison.
+	f.lease = lease
+	if err := lease.Drive(t.Context()); err == nil {
+		t.Fatal("lost COMMIT reply was reported as confirmed")
+	}
+	wantEq(t, "one real COMMIT reply discarded", dropped.Load(), int32(1))
+}
+
+func a6BreakWrite(t *testing.T, f *a6Fixture, table, op, condition string) {
+	t.Helper()
+	_, err := f.read.Pool.Exec(t.Context(), `CREATE FUNCTION arclet_core.a6_reject_write() RETURNS trigger
+		LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION USING ERRCODE='P0001', MESSAGE='a6 forced rollback'; END; $$`)
+	must(t, err)
+	_, err = f.read.Pool.Exec(t.Context(), fmt.Sprintf(`CREATE CONSTRAINT TRIGGER a6_reject_write AFTER %s ON arclet_core.%s
+		DEFERRABLE INITIALLY DEFERRED FOR EACH ROW WHEN (%s) EXECUTE FUNCTION arclet_core.a6_reject_write()`, op, table, condition))
+	must(t, err)
+}
+
+func a6RestoreWrite(t *testing.T, f *a6Fixture, table string) {
+	t.Helper()
+	_, err := f.read.Pool.Exec(t.Context(), `DROP TRIGGER a6_reject_write ON arclet_core.`+table)
+	must(t, err)
+}
+
+func a6WriteFailed(t *testing.T, err error) {
+	t.Helper()
+	var pg *pgconn.PgError
+	if !errors.As(err, &pg) || pg.Code != "P0001" || pg.Message != "a6 forced rollback" {
+		t.Fatalf("want the injected COMMIT rollback, got %v", err)
+	}
+}
+
+func (f *a6Fixture) refusal(t *testing.T, root int64, disposition, reason string) {
+	t.Helper()
+	wantEq(t, "typed terminal result", q[string](t, f.read, `SELECT coalesce(result->>'error','') FROM arclet_core.task
+		WHERE id=$1 AND state IN ('done','faulted')`, root), disposition)
+	wantEq(t, "one typed disposition", f.events(t, root, disposition), 1)
+	wantEq(t, "exact disposition reason recorded", q[int](t, f.read, `SELECT count(*)::int FROM arclet_core.context_event
+		WHERE session_id=$1 AND root_task_id=$2 AND disposition=$3 AND reason=$4`, f.session, root, disposition, reason), 1)
+	wantEq(t, "no answer/outbox", f.answerEntries(t, root), 0)
+	wantEq(t, "no B6 delivery", q[int](t, f.read, `SELECT count(*)::int FROM arclet_core.delivery_receipt WHERE root_task_id=$1`, root), 0)
+	wantEq(t, "no successful revision for refused root", f.events(t, root, "compacted"), 0)
+}
+
+func TestA6ObservableContext(t *testing.T) {
+	t.Run("before_dispatch", func(t *testing.T) {
+		f := a6Setup(t, "a6-audit")
+		f.seed(t, 17)
+		root := f.submit(t, "probe", "probe")
+		f.model.open = func(ctx context.Context, c a6Call) (io.ReadCloser, error) {
+			if !c.compact {
+				var committed int
+				err := f.read.Pool.QueryRow(ctx, `SELECT count(*)::int FROM arclet_core.context_event u
+					JOIN arclet_core.context_event x ON x.session_id=u.session_id AND x.revision=u.revision AND x.disposition='compacted'
+					JOIN arclet_core.attempt a ON a.task_id=u.task_id AND a.attempt_no=u.attempt_no AND a.state='running'
+					WHERE u.session_id=$1 AND u.root_task_id=$2 AND u.task_id=$2 AND u.disposition='context_used' AND u.revision=1`,
+					f.session, root).Scan(&committed)
+				if err != nil || committed != 1 {
+					t.Errorf("model opened without confirmed coverage and exact dispatch receipt: %d, %v", committed, err)
+				}
+			}
+			return a6Reply(c)
+		}
+		must(t, f.lease.Drive(t.Context()))
+		f.coverage(t, root, 1, "native", f.roots[0], f.roots[0], 1, "done")
+		f.answer(t, root, "probe", "probe", a6Answer)
+		wantEq(t, "one projected request after receipt", f.events(t, root, "context_used"), 1)
+	})
+	t.Run("audit_unconfirmed", func(t *testing.T) {
+		f := a6Setup(t, "a6-audit-fail")
+		f.seed(t, 17)
+		root := f.submit(t, "probe", "probe")
+		a6BreakWrite(t, f, "context_event", "INSERT", "NEW.disposition = 'context_used'")
+		a6WriteFailed(t, f.lease.Drive(t.Context()))
+		f.coverage(t, root, 1, "native", f.roots[0], f.roots[0], 1, "done")
+		wantEq(t, "history was summarized but the answer was never requested", len(f.model.recorded()), 18)
+		wantEq(t, "no reply after unconfirmed audit", f.answerEntries(t, root), 0)
+		wantEq(t, "no dispatch receipt after rollback", f.events(t, root, "context_used"), 0)
+	})
+	t.Run("mandatory_overflow", func(t *testing.T) {
+		f := a6Setup(t, "a6-budget")
+		root := f.submit(t, "probe", strings.Repeat("<", 11000)) // 66,000 escaped bytes, not a large prompt in storage
+		must(t, f.lease.Drive(t.Context()))
+		f.refusal(t, root, "context_budget_exceeded", "mandatory")
+		wantEq(t, "no destructive retry", len(f.model.recorded()), 0)
+	})
+	t.Run("declaration_overflow", func(t *testing.T) {
+		a6SliceTwo(t)
+		f := a6Setup(t, "a6-declarations")
+		tool := schemaTool("safe", func(context.Context, json.RawMessage, string) (any, error) {
+			return nil, errors.New("fixture tool must not run")
+		})
+		tool.Description = strings.Repeat("<", 33000) // 198,000 escaped bytes before framing
+		f.e.Tools["large"] = tool
+		root := f.submit(t, "probe", "probe")
+		must(t, f.lease.Drive(t.Context()))
+		f.refusal(t, root, "context_budget_exceeded", "declarations")
+		wantEq(t, "no dispatch with silently dropped declarations", len(f.model.recorded()), 0)
+	})
+	t.Run("provider_refusal", func(t *testing.T) {
+		f := a6Setup(t, "a6-provider-refusal")
+		f.seed(t, 17)
+		root := f.submit(t, "probe", "probe")
+		const refusal = "synthetic provider context refusal"
+		f.model.open = func(_ context.Context, c a6Call) (io.ReadCloser, error) {
+			if c.compact {
+				return a6Reply(c)
+			}
+			return nil, errors.New(refusal)
+		}
+		must(t, f.lease.Drive(t.Context()))
+		f.coverage(t, root, 1, "native", f.roots[0], f.roots[0], 1, "done")
+		wantEq(t, "no smaller resend after provider refusal", len(f.model.recorded()), 19)
+		f.projection(t, f.model.recorded()[18], 1, 17, "probe", true)
+		wantEq(t, "original task records refusal", q[string](t, f.read, `SELECT result->>'error' FROM arclet_core.task WHERE id=$1`, root), refusal)
+		wantEq(t, "refused answer not published", f.answerEntries(t, root), 0)
+	})
+	for _, reason := range []string{"summary_empty", "summary_oversized", "summary_incomplete", "summary_tool_calls"} {
+		t.Run(reason, func(t *testing.T) {
+			f := a6Setup(t, "a6-bad-summary")
+			f.seed(t, 17)
+			root := f.submit(t, "probe", "probe")
+			f.model.open = func(_ context.Context, c a6Call) (io.ReadCloser, error) {
+				if !c.compact {
+					return a6Reply(c)
+				}
+				switch reason {
+				case "summary_empty":
+					return io.NopCloser(strings.NewReader("")), nil
+				case "summary_oversized":
+					return io.NopCloser(strings.NewReader(strings.Repeat("界", 900))), nil
+				case "summary_incomplete":
+					return io.NopCloser(io.MultiReader(strings.NewReader(a6Summary), a6ReadFunc(func([]byte) (int, error) {
+						return 0, io.ErrUnexpectedEOF
+					}))), nil
+				default:
+					return callStream{Reader: strings.NewReader(a6Summary), calls: json.RawMessage("[" + callJSON("forbidden", "no", "{}") + "]")}, nil
+				}
+			}
+			must(t, f.lease.Drive(t.Context()))
+			f.refusal(t, root, "context_compaction_failed", reason)
+			wantEq(t, "only one failed summary call, no fallback answer", len(f.model.recorded()), 18)
+		})
+	}
+	t.Run("tool_result_omitted", func(t *testing.T) {
+		f := a6Setup(t, "a6-omit-tool")
+		const marker = "A6 rejected tool material"
+		f.e.Tools["oversize"] = schemaTool("safe", func(context.Context, json.RawMessage, string) (any, error) {
+			return marker + strings.Repeat("界\n\"", 13000), nil
+		})
+		root := f.submit(t, "probe", "probe")
+		f.model.open = func(ctx context.Context, c a6Call) (io.ReadCloser, error) {
+			msgs := c.req.Messages
+			if len(msgs) == 1 {
+				return callStream{Reader: strings.NewReader(""), calls: json.RawMessage("[" + callJSON("paired", "oversize", "{}") + "]")}, nil
+			}
+			last := msgs[len(msgs)-1]
+			if last.Role != "tool" || last.ToolCallID != "paired" || canonical(last.Content) != `{"error":"tool result exceeds context budget"}` {
+				t.Errorf("provider did not receive the fixed error paired to its original call: %+v", last)
+			}
+			var durable int
+			err := f.read.Pool.QueryRow(ctx, `SELECT count(*)::int FROM arclet_core.context_event e
+				JOIN arclet_core.task c ON c.id=e.task_id AND c.parent_id=e.root_task_id
+				WHERE e.session_id=$1 AND e.root_task_id=$2 AND e.disposition='tool_result_omitted'
+				AND c.kind='tool' AND c.result->>'error'='tool result exceeds context budget'`, f.session, root).Scan(&durable)
+			if err != nil || durable != 1 {
+				t.Errorf("tool omission not committed before use: %d, %v", durable, err)
+			}
+			return a6Reply(c)
+		}
+		must(t, f.lease.Drive(t.Context()))
+		f.answer(t, root, "probe", "probe", a6Answer)
+		wantEq(t, "exactly one omission", f.events(t, root, "tool_result_omitted"), 1)
+		wantEq(t, "two model calls", len(f.model.recorded()), 2)
+		wantEq(t, "rejected bytes never copied into result, signal or checkpoint", q[int](t, f.read, `SELECT count(*)::int FROM arclet_core.task
+			WHERE (id=$1 OR parent_id=$1) AND concat(result, signal_value, checkpoint) LIKE '%' || $2 || '%'`, root, marker), 0)
+	})
+}
+
+// R2: one serial Drive per lease/session, an unpickable parked root, and
+// coalesce(parent_id,id) putting its child before later roots imply at most one
+// outstanding compaction. The injected impossible row tests the independent
+// spawn check, not that structural ordering. Start mismatch must not re-plan.
+func TestA6CompactionOrders(t *testing.T) {
+	for _, order := range []string{"cancel_first", "publish_first", "drain_then_recover"} {
+		t.Run(order, func(t *testing.T) {
+			f := a6Setup(t, "a6-stop")
+			f.seed(t, 17)
+			root := f.submit(t, "probe", "probe")
+			var child int64
+			var revisions int
+			if order == "publish_first" {
+				child = f.park(t, root)
+				a6StopAfterChild(f.lease)
+				must(t, f.lease.Drive(t.Context()))
+				f.awake(t, root, 1)
+				f.coverage(t, root, 1, "native", f.roots[0], f.roots[0], 1, "done")
+				revisions = 1
+				must(t, f.read.Cancel(t.Context(), f.session, "probe"))
+			} else {
+				entered, release, done := a6Hold(t, f)
+				a6Await(t, entered)
+				child = f.child(t, root)
+				f.waiting(t, root, child)
+				if order == "cancel_first" {
+					must(t, f.read.Cancel(t.Context(), f.session, "probe"))
+					wantJSON(t, f.read, child, `{"cancelled":true}`)
+					wantEq(t, "Stop closed the child attempt before late finish", attempts(t, f.read, child), "done")
+					release()
+				} else {
+					f.lease.Drain()
+				}
+				must(t, a6Await(t, done))
+				release()
+			}
+			wantEq(t, "no ordinary answer request", len(f.model.recorded()), 18)
+			wantEq(t, "only acknowledged summary publication remains active", f.events(t, root, "compacted"), revisions)
+			wantEq(t, "no answer while stopped or drained", f.answerEntries(t, root), 0)
+			fresh := new(a6Model)
+			lease := f.takeover(t, fresh)
+			if order == "drain_then_recover" {
+				f.waiting(t, root, child)
+				wantEq(t, "drained child made ready", taskState(t, f.read, child), "ready")
+				wantEq(t, "drain is not a crash", attempts(t, f.read, child), "drained")
+				must(t, lease.Drive(t.Context()))
+				f.coverage(t, root, 1, "native", f.roots[0], f.roots[0], 1, "drained,done")
+				f.answer(t, root, "probe", "probe", a6Answer)
+				wantEq(t, "one restarted summary and one answer", len(fresh.recorded()), 2)
+				return
+			}
+			must(t, lease.Drive(t.Context()))
+			wantEq(t, "no model reopen after Stop", len(fresh.recorded()), 0)
+			wantEq(t, "Stop clears the compaction wake", q[int](t, f.read, `SELECT count(*)::int FROM arclet_core.task
+				WHERE id=$1 AND state='done' AND result @> '{"cancelled":true}'
+				AND signal_value IS NULL AND wait_result IS NULL AND NOT (checkpoint ? 'context_child_id')`, root), 1)
+			wantEq(t, "Stop preserved only already committed revisions", f.events(t, root, "compacted"), revisions)
+			wantEq(t, "no late answer", f.answerEntries(t, root), 0)
+			wantEq(t, "no delivery after Stop", q[int](t, f.read, `SELECT count(*)::int FROM arclet_core.delivery_receipt WHERE root_task_id=$1`, root), 0)
+		})
+	}
+	t.Run("concurrent_admission", func(t *testing.T) {
+		f := a6Setup(t, "a6-concurrent")
+		f.seed(t, 17)
+		root := f.submit(t, "probe", "probe")
+		entered, release, done := a6Hold(t, f)
+		a6Await(t, entered)
+		child := f.child(t, root)
+		f.waiting(t, root, child)
+		wantEq(t, "child picked before provider read", attempts(t, f.read, child), "running")
+		ctx, cancel := context.WithTimeout(t.Context(), 4*time.Second)
+		defer cancel()
+		// Each admission/duplicate commits while the provider is still held.
+		later, inserted, err := f.read.SubmitTurnOnce(ctx, f.session, "later", "later", "")
+		must(t, err)
+		wantEq(t, "later admitted", inserted, true)
+		last, inserted, err := f.read.SubmitTurnOnce(ctx, f.session, "last", "last", "")
+		must(t, err)
+		wantEq(t, "last admitted", inserted, true)
+		dup, inserted, err := f.read.SubmitTurnOnce(ctx, f.session, "later", "later", "")
+		must(t, err)
+		wantEq(t, "duplicate root identity", dup, later)
+		wantEq(t, "duplicate did not re-admit", inserted, false)
+		wantEq(t, "later row visible ready", taskState(t, f.e, later), "ready")
+		wantEq(t, "last row visible ready", taskState(t, f.e, last), "ready")
+		wantEq(t, "one outstanding compaction across session", q[int](t, f.read, `SELECT count(*)::int FROM arclet_core.task
+			WHERE session_id=$1 AND kind='context_compact' AND state NOT IN ('done','faulted','cancelled')`, f.session), 1)
+		wantEq(t, "no later call overtook child", len(f.model.recorded()), 18)
+		release()
+		must(t, a6Await(t, done))
+		for i, item := range []struct {
+			id      int64
+			request string
+		}{{root, "probe"}, {later, "later"}, {last, "last"}} {
+			f.coverage(t, item.id, int64(i+1), "native", f.roots[i], f.roots[i], 1, "done")
+			f.answer(t, item.id, item.request, item.request, a6Answer)
+			calls := f.model.recorded()
+			wantEq(t, "17 ordinary plus 3 child/root pairs", len(calls), 23)
+			wantEq(t, "summary opens first", calls[17+2*i].compact, true)
+			wantEq(t, "original root order", a6Last(calls[18+2*i]), item.request)
+		}
+	})
+	t.Run("spawn_defense_in_depth", func(t *testing.T) {
+		f := a6Setup(t, "a6-conflict")
+		f.seed(t, 17)
+		root := f.submit(t, "probe", "probe")
+		// Deliberately impossible in ordinary Drive: an unfinished child of a
+		// finished root, itself unpickable. A duplicate-under-this-root check
+		// or relying on the picker alone does not detect it.
+		var existing int64
+		must(t, f.read.Pool.QueryRow(t.Context(), `INSERT INTO arclet_core.task(session_id,parent_id,kind,state)
+			VALUES ($1,$2,'context_compact','waiting') RETURNING id`, f.session, f.roots[0]).Scan(&existing))
+		must(t, f.lease.Drive(t.Context()))
+		f.refusal(t, root, "context_compaction_failed", "compaction_outstanding")
+		wantEq(t, "no second child admitted", f.children(t, root), 0)
+		wantEq(t, "unrelated child untouched", taskState(t, f.read, existing), "waiting")
+		wantEq(t, "no call after refusal", len(f.model.recorded()), 17)
+	})
+	for _, mismatch := range []string{"predecessor_mismatch", "coverage_mismatch"} {
+		t.Run(mismatch, func(t *testing.T) {
+			f := a6Setup(t, "a6-corrupt")
+			f.seed(t, 17)
+			root := f.submit(t, "probe", "probe")
+			child := f.park(t, root)
+			if mismatch == "predecessor_mismatch" {
+				tag, err := f.read.Pool.Exec(t.Context(), `UPDATE arclet_core.task
+					SET input=jsonb_set(input,'{predecessor_revision}','99',false)
+					WHERE id=$1 AND (input->>'predecessor_revision')::bigint=0`, child)
+				must(t, err)
+				wantEq(t, "corrupted the real child binding", tag.RowsAffected(), int64(1))
+			} else {
+				_, err := f.read.Pool.Exec(t.Context(), `UPDATE arclet_core.task
+					SET result=jsonb_build_object('text','corrupted oldest source') WHERE id=$1`, f.roots[0])
+				must(t, err)
+			}
+			must(t, f.lease.Drive(t.Context()))
+			f.refusal(t, root, "context_compaction_failed", mismatch)
+			wantEq(t, "no replanned child", f.child(t, root), child)
+			wantEq(t, "no summary or ordinary call on corrupt context", len(f.model.recorded()), 17)
+		})
+	}
+}
+
+func TestA6ImportedMaterial(t *testing.T) {
+	f := a6Setup(t, "")
+	ctx := t.Context()
+	const source = "a6-synthetic-source"
+	f.session = fmt.Sprintf("hermes-%x", sha256.Sum256([]byte(source)))[:63]
+	path := filepath.Join(t.TempDir(), "source.db")
+	db, err := sql.Open("sqlite", path)
+	must(t, err)
+	defer db.Close()
+	ddl, err := os.ReadFile("../../docs/spikes/2026-11-20-import/hermes-schema.sql")
+	must(t, err)
+	_, err = db.ExecContext(ctx, string(ddl))
+	must(t, err)
+	_, err = db.ExecContext(ctx, `INSERT INTO sessions(id,source,started_at) VALUES ($1,'fixture',1)`, source)
+	must(t, err)
+	add := func(id int, role, text string) {
+		t.Helper()
+		_, err := db.ExecContext(ctx, `INSERT INTO messages(id,session_id,role,content,timestamp) VALUES ($1,$2,$3,$4,$5)`,
+			id, source, role, text, 200-id) // reverse timestamps; order is by source ID
+		must(t, err)
+	}
+	for i := range 34 { // 68 eligible paired rows, past the legacy 64-row lookback
+		add(4*i+1, "user", fmt.Sprintf("archive-user-%02d", i))
+		add(4*i+4, "assistant", fmt.Sprintf("archive-answer-%02d", i))
+	}
+	add(137, "assistant", "archive-orphan")
+	add(138, "tool", "archive-tool-only")
+	add(139, "system", "archive-system-only")
+	apply := func(wantSessions, wantMessages int64) {
+		t.Helper()
+		snap, err := importer.ReadHermes(ctx, path)
+		must(t, err)
+		sessions, msgs, err := snap.Apply(ctx, f.e.Pool)
+		must(t, err)
+		wantEq(t, "imported sessions", sessions, wantSessions)
+		wantEq(t, "imported messages", msgs, wantMessages)
+	}
+	apply(1, 71)
+	wantEq(t, "import admitted no tasks", q[int](t, f.read, `SELECT count(*)::int FROM arclet_core.task`), 0)
+	wantEq(t, "import opened no provider stream", len(f.model.recorded()), 0)
+	archive := func() string {
+		t.Helper()
+		return q[string](t, f.read, `SELECT jsonb_agg(to_jsonb(m) ORDER BY source_id)::text FROM arclet_core.hermes_message m
+			WHERE session_id=$1`, f.session)
+	}
+	original := archive()
+	f.lease = f.acquire(t, f.e)
+	root := f.submit(t, "continue", "continue")
+	must(t, f.lease.Drive(ctx))
+	f.answer(t, root, "continue", "continue", a6Answer)
+	wantEq(t, "native/archive numeric ID overlap", root, int64(1))
+	f.coverage(t, root, 1, "archive", 1, 72, 18, "done")
+	wantEq(t, "orphan observed in one event", f.events(t, root, "archive_unpaired"), 1)
+	wantEq(t, "imported originals unchanged", archive(), original)
+	calls := f.model.recorded()
+	wantEq(t, "one summary then continuation", len(calls), 2)
+	wantEq(t, "summary request recognized", calls[0].compact, true)
+	batch := string(mustJSON(calls[0].req.Messages[1:]))
+	for i := range 34 {
+		for _, role := range []string{"user", "answer"} {
+			wantEq(t, "only covered source bodies sent to summary", strings.Contains(batch, fmt.Sprintf("archive-%s-%02d", role, i)), i < 18)
+		}
+	}
+	got := calls[1].req.Messages
+	wantEq(t, "summary, sixteen raw archive pairs and new prompt", len(got), 34)
+	wantEq(t, "oldest fact in labeled summary", got[0].Content, a6Label+a6Summary)
+	for i := range 16 {
+		wantEq(t, "archive user intact", got[2*i+1].Content, fmt.Sprintf("archive-user-%02d", i+18))
+		wantEq(t, "archive answer intact", got[2*i+2].Content, fmt.Sprintf("archive-answer-%02d", i+18))
+	}
+	for _, marker := range []string{"archive-orphan", "archive-tool-only", "archive-system-only"} {
+		wantEq(t, "non-pair content not dispatched", strings.Contains(string(mustJSON(calls[0].req))+string(mustJSON(calls[1].req)), marker), false)
+	}
+	// The late ID lies inside the first covered range, but was never eligible.
+	add(2, "user", "archive-late-history-only")
+	apply(0, 1)
+	apply(0, 0)
+	wantEq(t, "late import ineligible after admission", q[bool](t, f.read, `SELECT replay FROM arclet_core.hermes_message
+		WHERE session_id=$1 AND source_id=2`, f.session), false)
+	late := archive()
+	next := f.submit(t, "continue-again", "continue-again")
+	fresh := new(a6Model)
+	lease := f.takeover(t, fresh)
+	must(t, lease.Drive(ctx))
+	f.answer(t, next, "continue-again", "continue-again", a6Answer)
+	dup, inserted, err := f.read.SubmitTurnOnce(ctx, f.session, "continue-again", "continue-again", "")
+	must(t, err)
+	wantEq(t, "exact retry kept original admission", dup, next)
+	wantEq(t, "retry not a fresh insert", inserted, false)
+	must(t, lease.Drive(ctx))
+	wantEq(t, "archive stable across reimport, retry and takeover", archive(), late)
+	wantEq(t, "only one additional summary and answer across retry", len(fresh.recorded()), 2)
+	for _, c := range fresh.recorded() {
+		wantEq(t, "late archive content excluded from provider", strings.Contains(string(mustJSON(c.req)), "archive-late-history-only"), false)
+	}
+}

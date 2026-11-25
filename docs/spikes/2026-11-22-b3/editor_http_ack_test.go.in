@@ -1,0 +1,144 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	acp "github.com/coder/acp-go-sdk"
+)
+
+func TestACPEditorLostHTTPAck(t *testing.T) {
+	for _, mode := range []string{"recover_id", "stop"} {
+		t.Run(mode, func(t *testing.T) {
+			e, gateway := editorHTTPFixture(t, func(ctx context.Context, _ json.RawMessage) (io.ReadCloser, error) {
+				<-ctx.Done()
+				return nil, ctx.Err()
+			})
+			ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+			defer cancel()
+			var admissions, cancels atomic.Int32
+			seen := make(chan string, 1)
+			type ack struct {
+				turn
+				EditorAccepted bool `json:"editorAccepted"`
+			}
+			var base, request string // Set before prompt; request is published via seen.
+			release := make(chan struct{})
+			client := &http.Client{Transport: tuiRoundTripper(func(r *http.Request) (*http.Response, error) {
+				switch {
+				case r.Method == http.MethodPost && r.URL.Path == base && admissions.Add(1) == 1:
+					if token, valid := readEditorToken(r.Header); !valid || token == "" {
+						t.Error("original submission was not paired")
+					}
+					var submitted turn
+					body, err := r.GetBody()
+					if err != nil {
+						return nil, err
+					}
+					err = json.NewDecoder(body).Decode(&submitted)
+					body.Close()
+					if err != nil {
+						return nil, err
+					}
+					request = submitted.Request
+					res, err := gateway.Do(r)
+					if err != nil {
+						return nil, err
+					}
+					var accepted ack
+					err = json.NewDecoder(res.Body).Decode(&accepted)
+					res.Body.Close()
+					if err != nil || res.StatusCode != http.StatusAccepted || !accepted.EditorAccepted ||
+						accepted.Request != request || accepted.State != "accepted" {
+						t.Error("did not observe the real insert-winner acknowledgment")
+					}
+					seen <- request
+					select {
+					case <-release:
+						return nil, io.ErrUnexpectedEOF
+					case <-r.Context().Done():
+						return nil, r.Context().Err()
+					}
+				case mode == "stop" && r.Method == http.MethodPost && r.URL.Path == base+"/"+request+"/cancel":
+					cancels.Add(1)
+					if _, valid := readEditorToken(r.Header); !valid || len(r.Header.Values(editorTokenHeader)) != 0 {
+						t.Error("Cancel carried editor pairing data")
+					}
+					return gateway.Do(r)
+				default:
+					t.Error("unexpected ACP gateway traffic after acknowledgment loss")
+					return nil, io.ErrUnexpectedEOF
+				}
+			})}
+			p, _ := startACP(t, ctx, client)
+			p.write(map[string]any{"jsonrpc": "2.0", "id": 3, "method": "session/new", "params": map[string]any{
+				"cwd": "/", "mcpServers": json.RawMessage(`[{"type":"acp","name":"t3-code","serverId":"t3-code"}]`),
+			}})
+			var open struct{ Result struct{ SessionID string } }
+			stepMust(t, json.Unmarshal(p.until(3)[0], &open))
+			session := open.Result.SessionID
+			if !validID(session) {
+				t.Fatal("offered session did not open")
+			}
+			base = "/session/" + session
+			p.prompt(4, session)
+			var id string
+			select {
+			case id = <-seen:
+			case <-ctx.Done():
+				t.Fatal("positive gateway acknowledgment did not reach the drop boundary")
+			}
+			var root int64
+			stepMust(t, e.Pool.QueryRow(ctx, `SELECT task_id FROM arclet_core.submission WHERE session_id=$1 AND request_id=$2`, session, id).Scan(&root))
+			if mode == "stop" {
+				p.write(map[string]any{"jsonrpc": "2.0", "method": "session/cancel", "params": map[string]string{"sessionId": session}})
+				p.write(map[string]any{"jsonrpc": "2.0", "id": 5, "method": "session/cancel", "params": map[string]string{"sessionId": session}})
+				p.until(5) // Reader barrier: Stop is recorded before admission returns.
+				if cancels.Load() != 0 {
+					t.Fatal("Cancel crossed the admission-response barrier")
+				}
+			}
+			close(release)
+			frames := p.until(4)
+			var reply struct {
+				Result struct {
+					StopReason string
+					Meta       map[string]acpTurnRef `json:"_meta"`
+				}
+				Error struct {
+					Message string
+					Data    acpTurnRef
+				}
+			}
+			stepMust(t, json.Unmarshal(frames[0], &reply))
+			ref := acpTurnRef{Session: acp.SessionId(session), Request: id}
+			if len(frames) != 1 || admissions.Load() != 1 {
+				t.Fatal("acknowledgment loss emitted unexpected frames or repeated admission")
+			}
+			if mode == "stop" {
+				if cancels.Load() != 1 || reply.Result.StopReason != "cancelled" || reply.Result.Meta[acpTurnMetaKey] != ref {
+					t.Fatal("Stop did not acknowledge cancellation of the exact committed admission")
+				}
+			} else if cancels.Load() != 0 || reply.Error.Data != ref || !strings.Contains(reply.Error.Message, "do not resend") {
+				t.Fatal("lost acknowledgment did not preserve the exact recovery ID")
+			}
+			var count, answers int
+			var durableID int64
+			var cancelled bool
+			stepMust(t, e.Pool.QueryRow(ctx, `SELECT count(*) FROM arclet_core.submission WHERE session_id=$1`, session).Scan(&count))
+			stepMust(t, e.Pool.QueryRow(ctx, `SELECT t.id,coalesce(t.state='done' AND t.result @> '{"cancelled":true}',false)
+				FROM arclet_core.task t JOIN arclet_core.submission s ON s.task_id=t.id
+				WHERE s.session_id=$1 AND s.request_id=$2`, session, id).Scan(&durableID, &cancelled))
+			stepMust(t, e.Pool.QueryRow(ctx, `SELECT count(*) FROM arclet_core.entry WHERE task_id=$1 AND kind='answer'`, root).Scan(&answers))
+			if count != 1 || durableID != root || answers != 0 || cancelled != (mode == "stop") {
+				t.Fatalf("durable outcome: submissions=%d same root=%t answers=%d cancelled=%t", count, durableID == root, answers, cancelled)
+			}
+		})
+	}
+}

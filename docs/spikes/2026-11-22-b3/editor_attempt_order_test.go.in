@@ -1,0 +1,52 @@
+package engine
+
+import "testing"
+
+func TestEditorAttemptOrder(t *testing.T) {
+	ctx := t.Context()
+	dsn := newDB(t)
+	first := newEngine(t, dsn, "first", fastLimits())
+	second := newEngine(t, dsn, "second", fastLimits())
+	must(t, first.CreateSession(ctx, "s"))
+	id, err := first.SubmitTurn(ctx, "s", "r", "first prompt", "")
+	must(t, err)
+	lease, err := first.Acquire(ctx, "s")
+	must(t, err)
+	pick := func(l *Lease, id int64, phase, attempt int) *task {
+		t.Helper()
+		p, err := l.pick(ctx)
+		must(t, err)
+		if p == nil {
+			t.Fatal("expected a ready task")
+		}
+		wantEq(t, "picked task", p.id, id)
+		wantEq(t, "phase", p.phase, phase)
+		wantEq(t, "attempt", p.attempt, attempt)
+		wantEq(t, "committed running attempt matches lease", q[bool](t, second, `SELECT EXISTS (
+			SELECT 1 FROM arclet_core.attempt WHERE task_id=$1 AND attempt_no=$2
+			AND lease_generation=$3 AND runtime_id=$4 AND state='running')`, id, attempt, l.Gen, l.e.Runtime), true)
+		return p
+	}
+	root := pick(lease, id, 0, 1)
+	must(t, lease.finish(ctx, root, Next(nil), nil))
+	root = pick(lease, id, 1, 2)
+	childID, err := lease.finishWithChild(ctx, root, Spawn(nil, "work", nil), nil)
+	must(t, err)
+	child := pick(lease, childID, 0, 1)
+	must(t, lease.finish(ctx, child, Done(nil), nil))
+	root = pick(lease, id, 2, 3)
+
+	must(t, lease.interruptSelf(ctx, root))
+	pick(lease, id, 2, 4)
+	wantEq(t, "same-generation retry closed prior attempt", attempts(t, second, id), "done,done,interrupted,running")
+
+	expire(t, first, "s")
+	takeover, err := second.Acquire(ctx, "s")
+	must(t, err)
+	if takeover.Gen <= lease.Gen {
+		t.Fatal("takeover did not advance the lease generation")
+	}
+	root = pick(takeover, id, 2, 5)
+	must(t, takeover.finish(ctx, root, Done(nil), nil))
+	wantEq(t, "takeover closed only the stale running attempt", attempts(t, second, id), "done,done,interrupted,interrupted,done")
+}

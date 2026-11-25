@@ -129,7 +129,7 @@ The mechanisms below follow pi-durable's design (`earendil-works/pi`, `packages/
 
 - Each runtime registers itself (`arclet_core.runtime`: id, install, host, release digest, heartbeat) through P4 rule 1 admission.
 - A session is owned by at most one runtime through a **lease** row `(session_id, runtime_id, generation, expires_at)`. `generation` only increases.
-- **Time:** lease decisions use `clock_timestamp()` evaluated **after** the lease row is locked — never `now()` (which PostgreSQL fixes at transaction start) and never a runtime's clock.
+- **Time:** lease decisions use `clock_timestamp()` evaluated **after** the lease row is locked — never `now()` (which PostgreSQL fixes at transaction start) and never a runtime's clock. This takes **two statements**: lock the row, then evaluate the check. A single locking `SELECT … clock_timestamp() … FOR SHARE/UPDATE` does not guarantee a post-lock timestamp: PostgreSQL computes the select list before waiting for the row lock and does not re-evaluate it after a lock-only wait (found by spike S1, `docs/spikes/2026-11-19-s1-engine/`).
 - **Acquire / take over:** `SELECT … FOR UPDATE` the lease row; then, allowed if it is free, released, or `expires_at < clock_timestamp()`; set the new owner, `generation = generation + 1`, `expires_at = clock_timestamp() + ttl`; reconcile attempts (P2); commit.
 - **Renew:** `SELECT … FOR UPDATE`; then continue only if `runtime_id = me AND generation = g AND expires_at > clock_timestamp()`; set `expires_at = clock_timestamp() + ttl`. Otherwise ownership is lost.
 - **Release:** `UPDATE … SET runtime_id = NULL, generation = generation + 1 WHERE session_id = $s AND runtime_id = $me AND generation = $g`. A delayed release from an old owner matches nothing.

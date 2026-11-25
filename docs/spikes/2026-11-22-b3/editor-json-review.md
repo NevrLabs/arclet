@@ -1,0 +1,80 @@
+# B3 ACP JSON validation — independent source and receipt review
+
+**Request:** `arclet-b3-editor-json-review-20261122-v1` · **Reviewer:** independent review sub-agent (GLM Flash, different family from builder) · **Date:** 2026-11-22 · **Mode:** static source-and-receipt review only. No builds, gates, test reruns, exploit development or reproduction, live probes, network, `~/.hermes` access, secrets, delegation, git/PR mutations, deployment, or publication. Sole write: this file. All binding and reconstruction ran in memory.
+
+## Verdict
+
+**GO — exact-source, scoped to the frozen duplicate-field custody delta only.** The working-tree bytes below implement the checkpoint's JSON-validation contract (`delivery-checkpoint.md:101`) and are bound to the three receipts; all five normalized manifests, all four cross-receipt deltas, and every briefed census number verify mechanically. No blocking findings. Capability advertisement, engine consumer, and editor dispatch remain unwired and are **not** cleared by this review; the next dependent slice is the exact-root first-attempt consumer.
+
+## Basis and read method
+
+| Basis | Pin and read method |
+|---|---|
+| Candidate | `/home/rpw/work/arclet-integration2`, `integration/w2` at `15e22fc4d9609915c95c70a3de32c794dc99c471` plus the frozen unstaged payload — the working tree **is** the review subject. Verified `git rev-parse HEAD` and `git status --porcelain` at start and handback; the four scoped files match the GREEN/FULL pins exactly. |
+| Scope | `cmd/arclet/{acp.go, main.go, editor_ingress.go, acp_editor_test.go}` + `editor-json-{red,green,full}.log`. Read as working-tree bytes, SHA-256-pinned; line citations are working-tree lines. |
+| Governing context | `AGENTS.md` (docs-first, measured numbers, independent review); `docs/plans/delivery-checkpoint.md:93,97,101` (custody slice, adopted custody review, JSON-validation slice); receipt-normalization convention per `delivery-checkpoint.md:53`. |
+| Prior boundary | [ACP custody review](acp-editor-review.md) (adopted GO, SHA-256 `62e674f8…`): its freeze table pins the JSON-RED production bytes (`acp.go` `fb52fa17…`, `main.go` `718cf3ff…`) and its finding 1 names the duplicate-key gap this slice closes; [holder review](editor-holder-review.md) F1 is the inverse-reconstruction precedent. |
+
+## Receipt binding — all verified mechanically
+
+Log SHA-256 recomputed from disk (all match the checkpoint); pin lines parsed with `^[0-9a-f]{64}  <path>$` into path→digest maps (73 pins each, no duplicates, no hash-adjacency assumptions):
+
+| Receipt | Workspace | Log SHA-256 | Pins | Normalized manifest | Result |
+|---|---|---|---|---|---|
+| RED `editor-json-red.log` | `DYyN9s` | `df6aafa8524a73d3d1ea51b610d011eae2ebddbcb3a148773189d7c52068de01` | 73 | `1e11e4f74d971f208196e59cd3c824b756a19c85620fc15378c69d191c08397f` | exact match |
+| GREEN `editor-json-green.log` | `y9rD7H` | `a7a4edda7453f6dcfa795ae6201b285f1a417ee8bf6e812295b30a168a0e8510` | 73 | `6730176a2eacb593548b9cc33c550746fd6e440d5c9e2fcdb71ee60005564131` | exact match |
+| FULL `editor-json-full.log` | `hDuQWm` | `f9c650aabffd9e47c9ba231a5d15f405e784e5044bfd0c0168fab859a856d557` | 73 | `466bda3d07d842ac5a119e015d202bf1a75650d51200d09b67f6679ed7bad72a` | exact match |
+| prior ACP GREEN `acp-editor-green.log` | `UcfD4G` | `08684dfdc747d41ecbaaa3475dfe10dbf161dff3382347fb7a56e9b404e97f1a` | 73 | `5e69d8d983a55b860dd1ad022b42f5961c0a991ed4c2c960f548aa719de619a2` | exact match |
+| prior ACP FULL `acp-editor-full.log` | `mfvIRa` | `149e25ec5cabe7e9450487d3a40b96aaf8936ff672af503635cd50e875cea31d` | 73 | `254632584bd781f9271dfa71797fa54398dba09733131a99bce123c59255dad0` | exact match |
+
+Normalization per the checkpoint convention: remote staged wrapper `/Users/rpw/work/arclet-gate.<workspace>/gate.sh` remapped **by digest** to `docs/spikes/2026-11-19-local-preview/run-fixture.sh` — the staged pin equals `2314942ba07b4e62d56c7196f714a0127ace1100ea41f5bf8298da46813514cc`, the direct SHA-256 of that file, in all five receipts; one pin remapped per receipt (only that digest matched); repo-relative `scripts/gate.sh` (`d55dbb0a…`) is a distinct shared input, correctly untouched. Paths sorted by path, emitted as `hash␠␠path␊`, aggregate SHA-256 recomputed and matched. `scripts/macbook-gate.py` is not a receipt pin; its tree hash `99caa20175fe3cbd1f7fa25d46c42f86112edf6b3959463a9b573c292e26b7a5` equals the checkpoint's separate pre-dispatch launcher hash.
+
+**Tree rebind:** all four scoped files, the focused runner (`run-acp-editor.sh` `0bba2c12…`, GREEN pin), the shared gate, and the smoke-SQL input bind to the working tree. GREEN rebinds 73/73; FULL rebinds 72/73 with the only absence the focused runner (a focused-only input by design).
+
+**Delta accounting, path by path:**
+
+- **Prior ACP GREEN → RED:** exactly `cmd/arclet/acp_editor_test.go` changed; zero other pin differences. RED ran on unchanged production bytes as briefed.
+- **RED → GREEN:** path sets identical; exactly three hashes change — `cmd/arclet/acp.go` (`fb52fa17…`→`26c8f6d4…`), `cmd/arclet/main.go` (`718cf3ff…`→`7b934154…`), `cmd/arclet/editor_ingress.go` (`a7d39d20…`→`2837b554…`). No test, runner, or dependency moved.
+- **GREEN → FULL:** exactly one-for-one swap — focused runner `run-acp-editor.sh` out, smoke-SQL `docs/spikes/2026-11-21-doctor/populated-v4.sql` (`f7238b32…`, equal to the tree file) in; all 72 shared hashes identical. Production pins unchanged GREEN→FULL.
+- **Prior ACP FULL → FULL:** exactly `{acp.go, acp_editor_test.go, editor_ingress.go, main.go}` changed; nothing else.
+
+## Outcome recount (receipt text only; nothing rerun)
+
+- **RED** `exit=1`, behavioral: 13 top-level + 32 subtest passes, 0 skips; `=== RUN` identity 50 = 14 + 36. The single failing test is `TestACPEditorCustody`, failing at exactly the four new subtests — `duplicate_offer_field`, `duplicate_load_field`, `duplicate_ack_field`, `duplicate_poll_field` — each at contract assertions ([acp_editor_test.go:117](../../../cmd/arclet/acp_editor_test.go#L117) pairing-token, [:170](../../../cmd/arclet/acp_editor_test.go#L170) events, [:174](../../../cmd/arclet/acp_editor_test.go#L174) recovery-ID retention, [:186](../../../cmd/arclet/acp_editor_test.go#L186) text continuation); no setup fatal precedes them. Ineligible controls and the 13 existing selector tests passed.
+- **GREEN** `exit=0`: 14 tests, 36 subtests, no skips — the same four subtests now pass by name.
+- **FULL** `exit=0`: 134 test passes, 290 subtest passes, 4 skips (column-zero, pre-existing), 27 column-zero `PASS:` smoke checks, `No vulnerabilities found.`
+- **Delta vs prior ACP FULL** (134/286/4/27): exactly **+4 subtests**, tests/skips/smokes unchanged — precisely the four duplicate-field cases.
+- **Delta vs prior ACP GREEN** (14/32): exactly +4 subtests.
+
+**Preimage binding:** RED production pins are hash-identical to the adopted custody review's frozen bytes (`acp-editor-review.md` freeze: `acp.go` `fb52fa17…`, `main.go` `718cf3ff…`), so RED demonstrably exercised the pre-validation decoder that review adopted. Exact in-memory inverse: `editor_ingress.go` **reproduced byte-exact** (removing the validator function and the `bytes`/`encoding/json`/`unicode` imports hits the RED pin `a7d39d20…` — the whole RED→GREEN delta of that file is the additive validator, nothing else). `acp.go` (1 variant), `main.go` (3 variants), and the fixture (2 variants) did **not** reproduce within the variant budget; those three RED preimages remain chain-bound, exactly like the custody review's own disclosure and holder review F1 one layer down: (a) RED pin equality with the adopted custody freeze, (b) pin-level deltas confining every byte change to the named files, (c) GREEN bytes rebind to the tree. No phantom hunt; disclosed, not silently accepted.
+
+## Contract conformance (static trace, all verified at working-tree lines)
+
+1. **`uniqueEditorFields` outer objects** — [editor_ingress.go:15-50](../../../cmd/arclet/editor_ingress.go#L15): outer object only; values skipped as `json.RawMessage` without traversal ([editor_ingress.go:43-46](../../../cmd/arclet/editor_ingress.go#L43)); applied at the four authority-bearing outer objects — offer params ([acp.go:282](../../../cmd/arclet/acp.go#L282)), every `mcpServers` element ([acp.go:288](../../../cmd/arclet/acp.go#L288)), tokened admission ACK and tokened holder reply (both via [main.go:988](../../../cmd/arclet/main.go#L988)). Non-object, truncated, or type-broken inputs fail closed ([editor_ingress.go:19-21,26,48-49](../../../cmd/arclet/editor_ingress.go#L19)); trailing data after the object is caught downstream by the reply EOF check ([main.go:988](../../../cmd/arclet/main.go#L988)) and by the callers' full `Unmarshal` for params.
+2. **Decoded-key/case-fold equivalence to encoding/json** — PASS by derivation. `Token()` returns unquoted keys (escapes resolved, invalid UTF-8 replaced) exactly as `Unmarshal` normalizes before field matching. The fold ([editor_ingress.go:30-38](../../../cmd/arclet/editor_ingress.go#L30)) iterates `unicode.SimpleFold` to the first wrap (`next <= r`); since `SimpleFold` yields the next-greater-or-smallest cycle member, every cycle maps to its minimum rune — so folded-form equality is exactly per-rune same-fold-cycle equality, which is `encoding/json`'s field-name equivalence (pinned `go 1.26.0` / `toolchain go1.26.11`, v1 decoder). Therefore the validator rejects precisely those key pairs a struct decode would both match to one field (silent last-wins), and nothing else — verified equivalence, not approximation. Fold-equal-but-distinct keys in the map-decoded server objects are over-rejected (stricter than map semantics requires): fail-closed, no bypass.
+3. **Input bounds** — inbound ACP frames ≤ 128 KiB ([acp.go:27,115-131](../../../cmd/arclet/acp.go#L115)); admission request body ≤ 128 KiB ([main.go:490](../../../cmd/arclet/main.go#L490)); responses bounded to one value, EOF-checked, 8 MiB with `N == 0` refusal ([main.go:982,987-988](../../../cmd/arclet/main.go#L982)); the validator is linear in input size and never recurses into values.
+4. **Text-only HTTP behavior unaffected** — `exchange` (status 0) keeps plain `dec.Decode(out)` ([main.go:954-956,984-986](../../../cmd/arclet/main.go#L954)): every CLI route, ACP GET poll, history paging, cancel, and the offerless-session admission (status 0 iff no token, [acp.go:548-551](../../../cmd/arclet/acp.go#L548)). Server-side: tokenless POST `/session` skips staging entirely and encodes the identical response with `editorAccepted` omitted on grant=false ([main.go:502-519,533-540](../../../cmd/arclet/main.go#L502)); `GET /live` keeps a nil admissions pointer ([main.go:570-572](../../../cmd/arclet/main.go#L570)).
+5. **Offer exactness** — exactly one `{"type":"acp","name":"t3-code","serverId":"t3-code"}` entry with exactly three fields ([acp.go:296-299](../../../cmd/arclet/acp.go#L296)); a second `acp` entry, a foreign name/ID, extra or duplicate (any flavor) fields, or a malformed element all refuse the offer; ambiguous open parameters keep the session text-only rather than erroring ([acp.go:324-325,357](../../../cmd/arclet/acp.go#L324)) per contract; other transports are skipped with no config retained (the `fields` map is call-local).
+6. **Stop/admission ambiguity** — an ambiguous tokened ACK is rejected before decode, so `admitErr ≠ nil` and the prompt returns "Turn admission unknown; do not resend" carrying the original recovery ID in message and error data ([acp.go:556-558,761-766](../../../cmd/arclet/acp.go#L556)) with no resubmission (single POST, no loop). With a pending Stop the same admission settles via `cancelTurn` on the same request ID; Stop disables the poll (`stopEditor`, [acp.go:629-631](../../../cmd/arclet/acp.go#L629)) without cancelling the admission POST (the POST runs on the request context, `posted` closes only after it returns, [acp.go:553,632-641](../../../cmd/arclet/acp.go#L553)).
+7. **Same-ID fallback** — an ambiguous holder reply drops the token permanently, rechecks Stop first, and resumes plain GET on the same request ID and an untouched cursor ([acp.go:668-676](../../../cmd/arclet/acp.go#L668); the cursor advances only in `update()` after a successful poll, [acp.go:681](../../../cmd/arclet/acp.go#L681); endpoint carries `attempt`/`offset`, [main.go:811-813](../../../cmd/arclet/main.go#L811)). Gateway-side confirm is read-compatible and the GET is non-consuming, so the fallback loses no custody state.
+
+**Fixture-to-oracle binding:** the four new cases cover all four ambiguity flavors — escape-decoded exact duplicate (`na\u006de`, offer field), case-fold duplicate (`MCPServers`, load params), exact duplicate in the ACK (`editorAccepted`/`EditorAccepted`), exact duplicate in a poll reply (`attempt` twice) — and RED failed each at the intended assertion with the production pins equal to the adopted custody bytes, so the RED genuinely exercised the pre-validation decoder.
+
+## Findings
+
+None blocking.
+
+- **N1 (Minor, evidence limitation):** three of four RED preimages (`acp.go`, `main.go`, `acp_editor_test.go`) are chain-bound, not byte-reconstructed; `editor_ingress.go` reproduced byte-exact. Anchors: RED pin equality with the adopted custody review's freeze, exact pin-level deltas, GREEN/tree rebind. Consistent with the custody review's own disclosure and holder review F1. No action; re-derive only if a future slice must reconstruct those bytes.
+- **N2 (informational, scope):** prompt-request params are not fold-validated. There is a single consumer decode (plus the server-owned arrival rewrite, [acp.go:176-177](../../../cmd/arclet/acp.go#L176)), so no validator/consumer split-brain exists; this matches the declared "authority-bearing outer objects" scope. The future live-authority slice should keep this boundary explicit if it ever adds a second decode of prompt params.
+- **N3 (informational, hygiene):** `uniqueEditorFields` is stricter than the map decode requires for server objects (rejects fold-equal-but-distinct keys a map would keep distinct). Fail-closed over-rejection; no action.
+
+## Evidence limits
+
+- Static only: receipts were parsed, never rerun; no build, test, or probe was executed.
+- The focused receipts compile-not-run the rest of the repo; the FULL receipt covers those packages on byte-identical production pins (GREEN→FULL production delta is empty; only runner/SQL swap). The 4 FULL skips are pre-existing (same count in prior FULL).
+- All earlier B3 receipts (custody, holder, ingress, args, sibling, recovery, unresolved, …) pin pre-JSON production bytes and are historical for `acp.go`/`main.go`/`editor_ingress.go`; their engine-side coverage is unaffected (FULL re-ran it on current bytes).
+- Unrun and **not cleared here:** engine consumer, tool declaration/claim/dispatch, capability advertisement (still load+list only, [acp.go:259-266](../../../cmd/arclet/acp.go#L259)), `/editor/revoke` (route absent), G2/G3, O1–O8 beyond the traced custody cases, real editor/hosted workflows, native amd64, SR-03, any production or release clearance.
+
+## Final pin freeze
+
+The verdict binds to, and only to: worktree `15e22fc4d9609915c95c70a3de32c794dc99c471` + unstaged `cmd/arclet/acp.go` `26c8f6d4cb97a0fc…`, `cmd/arclet/main.go` `7b9341549d94be9d…`, `cmd/arclet/editor_ingress.go` `2837b55427b9c179…`, `cmd/arclet/acp_editor_test.go` `0b07cbc203597462a…`; receipts RED `DYyN9s`/`df6aafa8…`/manifest `1e11e4f7…`, GREEN `y9rD7H`/`a7a4edda…`/`6730176a…`, FULL `hDuQWm`/`f9c650aa…`/`466bda3d…`, prior GREEN `UcfD4G`/`08684dfd…`/`5e69d8d9…`, prior FULL `mfvIRa`/`149e25ec…`/`25463258…` (full log digests and manifests as tabled above); runner remap digest `2314942ba07b4e62d56c7196f714a0127ace1100ea41f5bf8298da46813514cc` = `docs/spikes/2026-11-19-local-preview/run-fixture.sh`; focused runner `run-acp-editor.sh` `0bba2c12…`; smoke SQL `populated-v4.sql` `f7238b32…`; launcher `scripts/macbook-gate.py` `99caa201…`. Any byte change to these inputs voids this verdict and requires a fresh review.

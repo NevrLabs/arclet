@@ -1,0 +1,147 @@
+package engine
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+// RED for the intent-only contract: an eligible reserved child picked at its
+// first attempt records exactly one immutable unsafe intent for itself and
+// settles as editor tool not started, while ordinary siblings and direct
+// nonchildren keep their existing outcomes. On unchanged production the
+// intent is absent, so the assertion after the child run is the first
+// failure.
+func TestEditorIntentOnly(t *testing.T) {
+	t.Run("first_child", func(t *testing.T) {
+		ctx := t.Context()
+		dsn := newDB(t)
+		e := newEngine(t, dsn, "worker", fastLimits())
+		read := newEngine(t, dsn, "observer", fastLimits())
+		must(t, e.CreateSession(ctx, "s"))
+		root, err := e.SubmitTurn(ctx, "s", "r", "intent fixture", "")
+		must(t, err)
+		lease, err := e.Acquire(ctx, "s")
+		must(t, err)
+		defer lease.Release(ctx)
+
+		deadline := time.Now().Add(30 * time.Second)
+		var declaredFor atomic.Int64
+		e.EditorReady = func(_ context.Context, session string, id int64) time.Time {
+			if session == "s" && id == root {
+				return deadline
+			}
+			return time.Time{}
+		}
+		e.EditorDeclarationCurrent = func(session string, id int64, original time.Time) bool {
+			declaredFor.Store(id)
+			return session == "s" && id == root && original.Equal(deadline) && time.Now().Before(deadline)
+		}
+		e.Tools["echo"] = schemaTool("safe", func(context.Context, json.RawMessage, string) (any, error) {
+			return "ordinary", nil
+		})
+		// Canary at version 3: a stored version-1 intent must be hardcoded,
+		// never registry-derived, and the reserved entry must never run.
+		e.Tools[editorToolName] = Tool{Version: 3, Replay: "safe", Schema: json.RawMessage(`{"type":"object"}`), Description: "d", Run: func(context.Context, json.RawMessage, string) (any, error) {
+			t.Error("reserved registry entry executed")
+			return nil, nil
+		}}
+		batch := []string{callJSON("shared", "echo", "{}"), callJSON("editor-a", editorToolName, "{}")}
+		model := &toolModel{}
+		model.step = func(_ []wireMsg) (string, string) {
+			if model.requests() == 1 {
+				return "", "[" + strings.Join(batch, ",") + "]"
+			}
+			return "finished", ""
+		}
+		e.Model = model
+
+		run := func(id int64, phase, attempt int) {
+			t.Helper()
+			picked, err := lease.pick(ctx)
+			must(t, err)
+			if picked == nil || picked.id != id || picked.phase != phase || picked.attempt != attempt {
+				t.Fatalf("did not pick task %d at phase %d attempt %d", id, phase, attempt)
+			}
+			must(t, lease.runAdmission(ctx, picked))
+		}
+		run(root, 0, 1)
+		wantEq(t, "first model request", model.requests(), 1)
+		declared := make(map[string]int)
+		for _, tool := range model.reqs[0].Tools {
+			declared[tool.Function.Name]++
+		}
+		wantEq(t, "declared reserved tool", declared[editorToolName], 1)
+		wantEq(t, "declared ordinary tool", declared["echo"], 1)
+		run(root, 1, 2)
+		ordinary := q[int64](t, read, `SELECT id FROM arclet_core.task WHERE parent_id=$1 AND input->>'tool'='echo'`, root)
+		run(ordinary, 0, 1)
+		wantJSON(t, read, ordinary, `"ordinary"`)
+		run(root, 2, 3)
+		wantEq(t, "declaration addressed the root", declaredFor.Load(), root)
+		stored := q[int64](t, read, `SELECT id FROM arclet_core.task
+			WHERE parent_id=$1 AND session_id='s' AND kind='tool' AND input->>'tool'=$2`, root, editorToolName)
+		wantEq(t, "lease receipt identifies the committed child", lease.editorChild, stored)
+		wantEq(t, "parent waits before child pick", taskState(t, read, root), "waiting")
+		wantEq(t, "inert direct child input", q[bool](t, read, `SELECT EXISTS (
+			SELECT 1 FROM arclet_core.task WHERE parent_id=$1 AND session_id='s' AND kind='tool'
+			AND state='ready' AND input->>'tool'=$2 AND input->'args'='{}'::jsonb
+			AND (input->>'reply_bytes')::int > 0)`, root, editorToolName), true)
+		wantEq(t, "no intent before the child pick", q[int](t, read,
+			`SELECT count(*)::int FROM arclet_core.intent WHERE task_id=$1`, stored), 0)
+		run(stored, 0, 1)
+
+		// Contract RED on unchanged production: the exact first child has no
+		// intent yet. This assertion is the intended first failure.
+		wantEq(t, "intent for the exact child", q[int](t, read,
+			`SELECT count(*)::int FROM arclet_core.intent WHERE task_id=$1`, stored), 1)
+		wantJSON(t, read, stored, `{"error":"editor tool not started"}`)
+		fields := q[string](t, read, `SELECT tool || '/' || tool_version || '/' || replay || '/' || args::text || '/' || op_key
+			FROM arclet_core.intent WHERE task_id=$1`, stored)
+		wantEq(t, "fixed intent fields", fields, editorToolName+"/1/unsafe/{}/s:"+fmt.Sprint(stored))
+		wantEq(t, "no second editor child", q[int](t, read,
+			`SELECT count(*)::int FROM arclet_core.task WHERE parent_id=$1 AND input->>'tool'=$2`, root, editorToolName), 1)
+		run(root, 3, 4)
+		wantJSON(t, read, root, `{"text":"finished"}`)
+	})
+
+	t.Run("direct_nonchild", func(t *testing.T) {
+		ctx := t.Context()
+		dsn := newDB(t)
+		e := newEngine(t, dsn, "worker", fastLimits())
+		read := newEngine(t, dsn, "observer", fastLimits())
+		must(t, e.CreateSession(ctx, "s"))
+		lease, err := e.Acquire(ctx, "s")
+		must(t, err)
+		defer lease.Release(ctx)
+		deadline := time.Now().Add(30 * time.Second)
+		e.EditorReady = func(_ context.Context, session string, _ int64) time.Time {
+			if session == "s" {
+				return deadline
+			}
+			return time.Time{}
+		}
+		e.EditorDeclarationCurrent = func(session string, id int64, original time.Time) bool {
+			return session == "s" && id != 0 && original.Equal(deadline) && time.Now().Before(deadline)
+		}
+		e.Tools[editorToolName] = Tool{Version: 3, Replay: "safe", Schema: json.RawMessage(`{"type":"object"}`), Description: "d", Run: func(context.Context, json.RawMessage, string) (any, error) {
+			t.Error("reserved registry entry executed")
+			return nil, nil
+		}}
+		direct := q[int64](t, e, `INSERT INTO arclet_core.task(session_id, kind, state, input)
+			VALUES ('s','tool','ready',$1) RETURNING id`, mustJSON(map[string]any{"tool": editorToolName, "args": json.RawMessage(`{}`)}))
+		picked, err := lease.pick(ctx)
+		must(t, err)
+		if picked == nil || picked.id != direct || picked.phase != 0 || picked.attempt != 1 {
+			t.Fatalf("did not pick the direct tool task %d at phase 0 attempt 1", direct)
+		}
+		must(t, lease.runAdmission(ctx, picked))
+		wantJSON(t, read, direct, `{"error":"unknown tool orchestrator_capabilities"}`)
+		wantEq(t, "no intent for the direct nonchild", q[int](t, read,
+			`SELECT count(*)::int FROM arclet_core.intent WHERE task_id=$1`, direct), 0)
+	})
+}

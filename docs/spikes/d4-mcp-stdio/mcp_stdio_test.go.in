@@ -1,0 +1,1926 @@
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"os/exec"
+	"os/signal"
+	"path/filepath"
+	"reflect"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/NevrLabs/arclet/internal/engine"
+	"github.com/jackc/pgx/v5"
+	"golang.org/x/sys/unix"
+)
+
+const (
+	d4Version     = "2025-06-18"
+	d4Lookup      = "mcp__catalog__lookup"
+	d4Marker      = "d4-peer-read-marker"
+	d4File        = "d4-workspace-file-marker\n"
+	d4Stderr      = "d4-private-stderr-marker"
+	d4PeerError   = "d4-private-peer-error-marker"
+	d4Rejected    = "d4-rejected-payload-marker"
+	d4Args        = `{"query":"fixture","exact":true}`
+	d4Schema      = `{"type":"object","properties":{"query":{"type":"string"},"exact":{"type":"boolean"}},"required":["query"],"additionalProperties":false}`
+	d4SmallSchema = `{"type":"object","properties":{},"additionalProperties":false}`
+	d4NotOffered  = `{"error":"tool not offered"}`
+)
+
+const d4Interrupted = `{"note":"may have partially run","interrupted":true}`
+
+const (
+	d4ResultLimit = 16 * 1024
+	d4FrameLimit  = 64 * 1024
+)
+
+type d4Object map[string]any
+
+type d4Tool struct {
+	Name        string          `json:"name"`
+	Description string          `json:"description,omitempty"`
+	Schema      json.RawMessage `json:"inputSchema"`
+	Annotations map[string]bool `json:"annotations,omitempty"`
+}
+
+func d4ToolNamed(name string) d4Tool {
+	return d4Tool{Name: name, Schema: json.RawMessage(d4Schema), Annotations: map[string]bool{"readOnlyHint": true}}
+}
+
+type d4Script struct {
+	Tools    []d4Tool
+	Startup  string
+	Frame    int
+	Calls    []string
+	IdleList bool
+}
+
+func d4Normal(calls ...string) d4Script {
+	return d4Script{Tools: []d4Tool{d4ToolNamed("lookup")}, Calls: calls}
+}
+
+type d4RPC struct {
+	JSONRPC string          `json:"jsonrpc"`
+	ID      json.RawMessage `json:"id,omitempty"`
+	Method  string          `json:"method"`
+	Params  json.RawMessage `json:"params,omitempty"`
+	Result  json.RawMessage `json:"result"`
+}
+
+type d4Event struct {
+	Kind           string
+	PID, Group     int
+	Env, Argv      []string
+	Cwd            string
+	RPC            d4RPC
+	Call, NumBytes int
+}
+
+// Re-exec before testing.Main: no test banner on the peer's protocol stdout.
+func init() {
+	if len(os.Args) == 2 && os.Args[1] == "d4-gateway" && os.Getenv("D4_FIXTURE_GATEWAY") == "1" {
+		os.Exit(d4ServeProcess())
+	}
+	switch os.Getenv("D4_FIXTURE_ROLE") {
+	case "peer":
+		if err := d4Peer(); err != nil {
+			os.Exit(29)
+		}
+		os.Exit(0)
+	case "descendant":
+		signal.Ignore(syscall.SIGTERM)
+		if os.WriteFile(os.Args[1], []byte(strconv.Itoa(os.Getpid())), 0600) != nil {
+			os.Exit(29)
+		}
+		time.Sleep(90 * time.Second) // independent backstop if the fixture itself dies
+		os.Exit(0)
+	}
+}
+
+func d4ServeProcess() int {
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM)
+	defer stop()
+	ctx, cancel := context.WithTimeout(ctx, 80*time.Second)
+	defer cancel()
+	if os.Getenv("D4_FIXTURE_SHORT_LEASE") == "1" {
+		// Only this disposable gateway uses the already-supported Limits field.
+		engine.DefaultLimits.LeaseTTL = 4 * time.Second
+	}
+	err := run(ctx, []string{"serve"}, os.Stdin, os.Stdout)
+	if err == nil {
+		return 0
+	}
+	if err.Error() == "cannot acquire gateway lock; another gateway may already be running" {
+		return 24
+	}
+	// Logs are inspected in the fixture, not forwarded to the test receipt.
+	fmt.Fprintln(os.Stderr, err)
+	return 23
+}
+
+func d4JSON(v any) []byte {
+	b, err := json.Marshal(v)
+	if err != nil {
+		panic(err) // only fixture literals and already-decoded JSON
+	}
+	return b
+}
+
+func d4Result(size int) json.RawMessage {
+	const prefix = `{"content":[{"type":"text","text":"`
+	const suffix = `"}]}`
+	text := d4Marker
+	if size != 0 {
+		text = d4Rejected + strings.Repeat("z", size-len(prefix)-len(suffix)-len(d4Rejected))
+	}
+	return json.RawMessage(prefix + text + suffix)
+}
+
+func d4Peer() error {
+	if len(os.Args) != 6 || os.Args[1] != "-test.run=^$" || os.Args[2] != "--" {
+		return errors.New("bad fixture argv")
+	}
+	dir := os.Args[3]
+	watchdog := time.AfterFunc(90*time.Second, func() { os.Exit(29) })
+	defer watchdog.Stop()
+	var file *os.File
+	var generation int
+	for generation = 1; generation <= 8; generation++ {
+		f, err := os.OpenFile(filepath.Join(dir, fmt.Sprintf("trace-%d", generation)), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+		if errors.Is(err, os.ErrExist) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		file = f
+		break
+	}
+	if file == nil {
+		return errors.New("too many fixture generations")
+	}
+	defer file.Close()
+	trace := json.NewEncoder(file)
+	cwd, err := os.Getwd()
+	if err != nil {
+		return err
+	}
+	pid := os.Getpid()
+	group, err := unix.Getpgid(pid)
+	if err != nil {
+		return err
+	}
+	var env []string
+	for _, item := range os.Environ() {
+		key, _, _ := strings.Cut(item, "=")
+		switch item {
+		case "D4_FIXTURE_ROLE=peer", "D4_FIXTURE_SYNTH=synthetic-value":
+			env = append(env, item)
+		default:
+			// Record cardinality without retaining any unexpected values.
+			env = append(env, key+"=<unexpected>")
+		}
+	}
+	if err := trace.Encode(d4Event{Kind: "start", PID: pid, Group: group, Env: env, Argv: os.Args[1:], Cwd: cwd}); err != nil {
+		return err
+	}
+	blob, err := os.ReadFile(filepath.Join(dir, fmt.Sprintf("script-%d", generation)))
+	if err != nil {
+		return err
+	}
+	var script d4Script
+	if err := json.Unmarshal(blob, &script); err != nil {
+		return err
+	}
+	write := func(frame []byte) error {
+		_, err := os.Stdout.Write(append(frame, '\n'))
+		return err
+	}
+	reply := func(id json.RawMessage, result any, size int) error {
+		frame := d4JSON(d4Object{"jsonrpc": "2.0", "id": id, "result": result})
+		if size != 0 {
+			frame = append(frame, bytes.Repeat([]byte{' '}, size-len(frame))...)
+			if err := trace.Encode(d4Event{Kind: "frame", NumBytes: len(frame)}); err != nil {
+				return err
+			}
+		}
+		return write(frame)
+	}
+	if script.Startup == "garbage" {
+		if err := trace.Encode(d4Event{Kind: "garbage"}); err != nil {
+			return err
+		}
+		if err := write([]byte("not JSON-RPC on stdout")); err != nil {
+			return err
+		}
+	}
+	input := bufio.NewScanner(os.Stdin)
+	input.Buffer(make([]byte, 4096), d4FrameLimit+1)
+	calls := 0
+	phase := 0
+	for input.Scan() {
+		var rpc d4RPC
+		if err := json.Unmarshal(input.Bytes(), &rpc); err != nil {
+			return err
+		}
+		if err := trace.Encode(d4Event{Kind: rpc.Method, RPC: rpc}); err != nil {
+			return err
+		}
+		switch rpc.Method {
+		case "initialize":
+			if phase != 0 {
+				return errors.New("extra initialize")
+			}
+			phase++
+			version := d4Version
+			if script.Startup == "version" {
+				version = "2024-11-05"
+			}
+			caps := d4Object{"tools": d4Object{"listChanged": true}}
+			if script.Startup == "no-tools-capability" {
+				caps = d4Object{}
+			}
+			err = reply(rpc.ID, d4Object{"protocolVersion": version, "capabilities": caps, "serverInfo": d4Object{"name": "fixture-catalog", "version": "1"}}, 0)
+		case "notifications/initialized":
+			if phase != 1 {
+				return errors.New("unexpected initialized")
+			}
+			phase++
+		case "tools/list":
+			if phase != 2 {
+				return errors.New("extra tools/list")
+			}
+			phase++
+			result := d4Object{"tools": script.Tools}
+			if script.Startup == "pagination" {
+				result["nextCursor"] = "fixture-more"
+			}
+			err = reply(rpc.ID, result, script.Frame)
+			if err == nil && script.IdleList {
+				err = write([]byte(`{"jsonrpc":"2.0","method":"notifications/tools/list_changed"}`))
+			}
+		case "tools/call":
+			if phase != 3 {
+				return errors.New("call before list")
+			}
+			calls++
+			mode := "ok"
+			if calls <= len(script.Calls) {
+				mode = script.Calls[calls-1]
+			}
+			if mode == "descendant" {
+				exe, err := os.Executable()
+				if err != nil {
+					return err
+				}
+				child := exec.Command(exe, filepath.Join(dir, fmt.Sprintf("descendant-%d", generation)))
+				child.Env = []string{"D4_FIXTURE_ROLE=descendant"}
+				child.Stdin, child.Stdout, child.Stderr = os.Stdin, os.Stdout, os.Stderr
+				if err := child.Start(); err != nil {
+					return err
+				}
+				if err := child.Process.Release(); err != nil {
+					return err
+				}
+				mode = "hold"
+			}
+			if mode == "hold" {
+				path := filepath.Join(dir, fmt.Sprintf("release-%d-%d", generation, calls))
+				for {
+					_, err := os.Stat(path)
+					if err == nil {
+						break
+					}
+					if !errors.Is(err, os.ErrNotExist) {
+						return err
+					}
+					time.Sleep(5 * time.Millisecond) // bounded by the peer watchdog
+				}
+				mode = "ok"
+			}
+			switch mode {
+			case "ok":
+				err = reply(rpc.ID, d4Result(0), 0)
+			case "16k":
+				err = reply(rpc.ID, d4Result(d4ResultLimit), 0)
+			case "16k+1":
+				err = reply(rpc.ID, d4Result(d4ResultLimit+1), 0)
+			case "64k+1":
+				err = reply(rpc.ID, d4Result(0), d4FrameLimit+1)
+			case "stderr":
+				if _, err := io.WriteString(os.Stderr, strings.Repeat(d4Stderr+"\n", 16384)); err != nil {
+					return err
+				}
+				err = reply(rpc.ID, d4Result(0), 0)
+			case "peer-error":
+				err = write(d4JSON(d4Object{"jsonrpc": "2.0", "id": rpc.ID, "error": d4Object{"code": -32000, "message": d4PeerError}}))
+			case "is-error":
+				err = reply(rpc.ID, d4Object{"isError": true, "content": []d4Object{{"type": "text", "text": d4PeerError}}}, 0)
+			case "unsupported":
+				err = reply(rpc.ID, d4Object{"content": []d4Object{{"type": "text", "text": d4Rejected}}, "structuredContent": d4Object{"notText": true}}, 0)
+			case "invalid-json":
+				err = write([]byte(`{"jsonrpc":"2.0","id":` + string(rpc.ID) + `,"result":`))
+			case "wrong-version":
+				err = write(d4JSON(d4Object{"jsonrpc": "1.0", "id": rpc.ID, "result": d4Result(0)}))
+			case "wrong-id-type":
+				err = write(d4JSON(d4Object{"jsonrpc": "2.0", "id": string(rpc.ID), "result": d4Result(0)}))
+			case "ambiguous":
+				err = write(d4JSON(d4Object{"jsonrpc": "2.0", "id": rpc.ID, "result": d4Result(0), "error": d4Object{"code": -32000, "message": d4PeerError}}))
+			case "mismatch":
+				id, conv := strconv.ParseInt(string(rpc.ID), 10, 64)
+				if conv != nil {
+					return conv
+				}
+				err = reply(json.RawMessage(strconv.FormatInt(id+1, 10)), d4Result(0), 0)
+			case "unsolicited":
+				err = write([]byte(`{"jsonrpc":"2.0","id":9001,"method":"roots/list","params":{}}`))
+			case "duplicate":
+				err = write([]byte(`{"jsonrpc":"2.0","id":` + string(rpc.ID) + `,"\u0069d":` + string(rpc.ID) + `,"result":` + string(d4Result(0)) + `}`))
+			case "flood":
+				const count = 8192
+				notification := []byte(`{"jsonrpc":"2.0","method":"notifications/tools/list_changed","params":{"marker":"` + d4Rejected + `"}}` + "\n")
+				if _, err := os.Stdout.Write(bytes.Repeat(notification, count)); err != nil {
+					return err
+				}
+				if err := trace.Encode(d4Event{Kind: "flood", Call: count}); err != nil {
+					return err
+				}
+				err = reply(rpc.ID, d4Result(0), 0)
+			default:
+				return errors.New("unknown fixture call script")
+			}
+		default:
+			return errors.New("unexpected method or response to the peer")
+		}
+		if err != nil {
+			return err
+		}
+	}
+	return input.Err()
+}
+
+// All real gateways use run/serve, a private Unix socket and a separate pgx
+// observer. The loopback model responds only to an explicitly armed prompt.
+type d4Fixture struct {
+	t           *testing.T
+	ctx         context.Context
+	db          *pgx.Conn
+	dsn         string
+	home, work  string
+	peer, exe   string
+	endpoint    string
+	window      string
+	shortLease  bool
+	client      *http.Client
+	mu          sync.Mutex
+	models      map[string]*d4Model
+	requests    int
+	providerErr bool
+}
+
+type d4Message struct {
+	Role, Content string
+	ToolCallID    string `json:"tool_call_id"`
+}
+
+type d4Model struct {
+	name, args string
+	initial    []d4Request
+	replies    []d4Message
+	wire       [][]byte
+}
+
+type d4Request struct {
+	names []string
+	tools []json.RawMessage
+	trace []string
+}
+
+func d4Temp(t *testing.T) string {
+	t.Helper()
+	// Darwin's private socket pathname has a short bound. Keep all fixture
+	// paths under a private short directory, separate from PostgreSQL's socket.
+	dir, err := os.MkdirTemp("/tmp", "d4-")
+	stepMust(t, err)
+	dir, err = filepath.EvalSymlinks(dir)
+	stepMust(t, err)
+	t.Cleanup(func() { stepMust(t, os.RemoveAll(dir)) })
+	return dir
+}
+
+func d4Setup(t *testing.T) *d4Fixture {
+	t.Helper()
+	admin, err := url.Parse(os.Getenv("ARCLET_TEST_DSN"))
+	if err != nil || admin.Scheme != "postgres" || admin.Host != "" || !filepath.IsAbs(admin.Query().Get("host")) {
+		t.Fatal("setup: require the disposable gate's PostgreSQL Unix socket DSN")
+	}
+	// doctorTestDB uses a background context; bound its connect and SQL waits.
+	params := admin.Query()
+	params.Set("connect_timeout", "3")
+	params.Set("statement_timeout", "5000")
+	admin.RawQuery = params.Encode()
+	t.Setenv("ARCLET_TEST_DSN", admin.String())
+	// t.Context is canceled before cleanup; keep the subprocess alive long
+	// enough for its cleanup to send TERM and check the orderly exit.
+	ctx, cancel := context.WithTimeout(context.Background(), 65*time.Second)
+	t.Cleanup(cancel)
+	dsn := doctorTestDB(t, true)
+	db, err := pgx.Connect(ctx, dsn)
+	stepMust(t, err)
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		db.Close(ctx)
+	})
+	var pgVersion int
+	stepMust(t, db.QueryRow(ctx, `SELECT current_setting('server_version_num')::int`).Scan(&pgVersion))
+	d4Equal(t, "PostgreSQL major", pgVersion/10000, 18)
+	dir := d4Temp(t)
+	exe, err := os.Executable()
+	stepMust(t, err)
+	f := &d4Fixture{t: t, ctx: ctx, db: db, dsn: dsn, home: filepath.Join(dir, "home"), work: filepath.Join(dir, "work"), peer: filepath.Join(dir, "peer"), exe: exe, models: make(map[string]*d4Model)}
+	for _, d := range []string{f.home, f.work, f.peer} {
+		stepMust(t, os.Mkdir(d, 0700))
+	}
+	stepMust(t, os.WriteFile(filepath.Join(f.work, "marker.txt"), []byte(d4File), 0600))
+	provider := httptest.NewServer(http.HandlerFunc(f.modelHTTP))
+	t.Cleanup(func() {
+		cancel()
+		provider.CloseClientConnections()
+		provider.Close()
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		if f.providerErr {
+			t.Error("fixture received an unexpected provider request")
+		}
+	})
+	f.endpoint = provider.URL + "/v1/chat/completions"
+	t.Setenv("ARCLET_HOME", f.home) // gatewayClient uses only this local setting
+	f.client, err = gatewayClient()
+	stepMust(t, err)
+	f.client.Timeout = 750 * time.Millisecond
+	t.Cleanup(f.client.CloseIdleConnections)
+	return f
+}
+
+func (f *d4Fixture) modelHTTP(w http.ResponseWriter, r *http.Request) {
+	body, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+	var req struct {
+		Messages []d4Message
+		Tools    []json.RawMessage
+		Stream   bool
+		Model    string
+	}
+	valid := err == nil && r.Method == http.MethodPost && r.URL.Path == "/v1/chat/completions" && json.Unmarshal(body, &req) == nil && req.Stream && req.Model == "d4-fixture"
+	var prompt string
+	for _, m := range req.Messages {
+		if m.Role == "user" {
+			prompt = m.Content
+		}
+	}
+	f.mu.Lock()
+	f.requests++
+	model := f.models[prompt]
+	if !valid || model == nil || len(req.Messages) == 0 {
+		f.providerErr = true
+		f.mu.Unlock()
+		w.WriteHeader(http.StatusBadRequest)
+		return
+	}
+	model.wire = append(model.wire, body)
+	last := req.Messages[len(req.Messages)-1]
+	var delta d4Object
+	finish := "stop"
+	if last.Role == "user" {
+		snapshot := d4Request{tools: req.Tools}
+		for _, raw := range req.Tools {
+			var decl struct{ Function struct{ Name string } }
+			if json.Unmarshal(raw, &decl) != nil || decl.Function.Name == "" {
+				f.providerErr = true
+			}
+			snapshot.names = append(snapshot.names, decl.Function.Name)
+		}
+		for _, ev := range d4ReadTrace(f.peer, 1) {
+			snapshot.trace = append(snapshot.trace, ev.Kind)
+		}
+		model.initial = append(model.initial, snapshot)
+		if model.name != "" {
+			finish = "tool_calls"
+			delta = d4Object{"tool_calls": []d4Object{{"index": 0, "id": "call_d4", "type": "function", "function": d4Object{"name": model.name, "arguments": model.args}}}}
+		} else {
+			delta = d4Object{"content": "d4 answer: plain"}
+		}
+	} else if last.Role == "tool" && last.ToolCallID == "call_d4" && model.name != "" {
+		model.replies = append(model.replies, last)
+		delta = d4Object{"content": d4Answer(last.Content)}
+	} else {
+		f.providerErr = true
+	}
+	f.mu.Unlock()
+	if delta == nil {
+		w.WriteHeader(http.StatusBadRequest)
+		return
+	}
+	w.Header().Set("Content-Type", "text/event-stream")
+	fmt.Fprintf(w, "data: %s\n\ndata: %s\n\ndata: [DONE]\n\n",
+		d4JSON(d4Object{"choices": []d4Object{{"delta": delta}}}),
+		d4JSON(d4Object{"choices": []d4Object{{"delta": d4Object{}, "finish_reason": finish}}}))
+}
+
+// The design pins text semantics, not the success projection's outer JSON
+// shape. Require exactly one text value; never accept a substring as success.
+func d4Text(raw string) string {
+	var text string
+	if json.Unmarshal([]byte(raw), &text) == nil {
+		return text
+	}
+	var values []json.RawMessage
+	if json.Unmarshal([]byte(raw), &values) != nil {
+		var obj map[string]json.RawMessage
+		if json.Unmarshal([]byte(raw), &obj) != nil || json.Unmarshal(obj["content"], &values) != nil {
+			return ""
+		}
+	}
+	if len(values) != 1 {
+		return ""
+	}
+	if json.Unmarshal(values[0], &text) == nil {
+		return text
+	}
+	var block struct{ Type, Text string }
+	if json.Unmarshal(values[0], &block) == nil && block.Type == "text" {
+		return block.Text
+	}
+	return ""
+}
+
+func d4Answer(raw string) string {
+	var obj struct {
+		Content     string
+		Error       string
+		Interrupted bool
+	}
+	_ = json.Unmarshal([]byte(raw), &obj)
+	switch {
+	case obj.Content == d4File:
+		return "d4 answer: workspace file"
+	case obj.Error != "":
+		return "d4 answer: " + obj.Error
+	case obj.Interrupted:
+		return "d4 answer: interrupted"
+	case d4Text(raw) == d4Marker:
+		return "d4 answer: peer read"
+	case d4Text(raw) == d4SizedText(d4ResultLimit):
+		return "d4 answer: 16 KiB read"
+	default:
+		return "d4 answer: unexpected tool data"
+	}
+}
+
+func d4SizedText(n int) string {
+	var result struct{ Content []struct{ Text string } }
+	_ = json.Unmarshal(d4Result(n), &result)
+	return result.Content[0].Text
+}
+
+func d4Equal[T comparable](t *testing.T, label string, got, want T) {
+	t.Helper()
+	if got != want {
+		t.Fatalf("%s: got %v, want %v", label, got, want)
+	}
+}
+
+func d4Same(t *testing.T, label string, got, want any) {
+	t.Helper()
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("%s: got %v, want %v", label, got, want)
+	}
+}
+
+func d4JSONEqual(t *testing.T, label, got, want string) {
+	t.Helper()
+	decode := func(s string) any {
+		d := json.NewDecoder(strings.NewReader(s))
+		d.UseNumber()
+		var v any
+		stepMust(t, d.Decode(&v))
+		d4Equal(t, "end of "+label, d.Decode(new(any)), io.EOF)
+		return v
+	}
+	d4Same(t, label, decode(got), decode(want))
+}
+
+func d4ReadTrace(dir string, gen int) []d4Event {
+	b, err := os.ReadFile(filepath.Join(dir, fmt.Sprintf("trace-%d", gen)))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil || len(b) > 256<<10 {
+		panic("cannot read bounded fixture trace")
+	}
+	var events []d4Event
+	for line := range bytes.SplitSeq(b[:bytes.LastIndexByte(b, '\n')+1], []byte{'\n'}) {
+		if len(line) == 0 {
+			continue
+		}
+		var ev d4Event
+		if json.Unmarshal(line, &ev) != nil {
+			panic("invalid fixture trace")
+		}
+		events = append(events, ev)
+	}
+	return events
+}
+
+func d4Select(events []d4Event, kind string) []d4Event {
+	var found []d4Event
+	for _, ev := range events {
+		if ev.Kind == kind {
+			found = append(found, ev)
+		}
+	}
+	return found
+}
+
+func (f *d4Fixture) trace(gen int) []d4Event { return d4ReadTrace(f.peer, gen) }
+
+func (f *d4Fixture) countWire(kind string) int {
+	count := 0
+	for gen := 1; gen <= 8; gen++ {
+		count += len(d4Select(f.trace(gen), kind))
+	}
+	return count
+}
+
+func (f *d4Fixture) scripts(scripts ...d4Script) {
+	f.t.Helper()
+	for i, script := range scripts {
+		stepMust(f.t, os.WriteFile(filepath.Join(f.peer, fmt.Sprintf("script-%d", i+1)), d4JSON(script), 0600))
+	}
+	f.t.Cleanup(func() {
+		// Only these fixture-owned groups, never an installation or a DB PID.
+		for gen := 1; gen <= 8; gen++ {
+			for _, ev := range d4Select(f.trace(gen), "start") {
+				if ev.PID <= 1 || ev.Group != ev.PID {
+					f.t.Error("peer not in its own process group")
+					continue
+				}
+				if err := syscall.Kill(-ev.Group, 0); err != syscall.ESRCH {
+					_ = syscall.Kill(-ev.Group, syscall.SIGKILL)
+					f.t.Errorf("fixture peer group %d survived gateway cleanup", gen)
+				}
+			}
+		}
+	})
+}
+
+func d4Argv(dir string) []string { return []string{"-test.run=^$", "--", dir, "$HOME * literal", ""} }
+
+func (f *d4Fixture) config(policy map[string]string) string {
+	return string(d4JSON(d4Object{"server": "catalog", "command": f.exe, "args": d4Argv(f.peer), "cwd": f.peer,
+		"env_allow": []string{"D4_FIXTURE_ROLE", "D4_FIXTURE_SYNTH"}, "revision": "fixture-read-v1", "tools": policy}))
+}
+
+func (f *d4Fixture) lookup() string { return f.config(map[string]string{"lookup": "safe"}) }
+
+// A nil config really omits ARCLET_MCP_STDIO; pointer-to-empty tests the
+// distinct invalid configuration. The fixture-mode argument is never in env.
+func (f *d4Fixture) env(config *string, workspace bool) []string {
+	env := []string{"ARCLET_HOME=" + f.home, "ARCLET_DSN=" + f.dsn, "ARCLET_ENDPOINT=" + f.endpoint, "ARCLET_MODEL=d4-fixture",
+		"D4_FIXTURE_OTHER=not-allowlisted", "ARCLET_D4_FIXTURE_FORBIDDEN=not-forwarded", "PGD4_FIXTURE_FORBIDDEN=not-forwarded", "D4_FIXTURE_SYNTH=synthetic-value"}
+	if config != nil {
+		env = append(env, "ARCLET_MCP_STDIO="+*config)
+	}
+	if workspace {
+		env = append(env, "ARCLET_WORKSPACE="+f.work)
+	}
+	if f.window != "" {
+		env = append(env, "ARCLET_CONTEXT_TOKENS="+f.window)
+	}
+	return env
+}
+
+type d4Process struct {
+	cmd  *exec.Cmd
+	done chan struct{}
+	err  error
+	log  string
+}
+
+func d4Start(t *testing.T, cmd *exec.Cmd, log string) *d4Process {
+	t.Helper()
+	p := &d4Process{cmd: cmd, done: make(chan struct{}), log: log}
+	stepMust(t, cmd.Start())
+	go func() {
+		p.err = cmd.Wait()
+		close(p.done)
+	}()
+	t.Cleanup(func() {
+		select {
+		case <-p.done:
+			return
+		default:
+		}
+		if err := cmd.Process.Signal(syscall.SIGTERM); err != nil && !errors.Is(err, os.ErrProcessDone) {
+			t.Error("could not stop fixture subprocess")
+		}
+		select {
+		case <-p.done:
+			if p.err != nil {
+				t.Error("fixture subprocess did not stop cleanly")
+			}
+		case <-time.After(8 * time.Second):
+			_ = cmd.Process.Kill()
+			t.Error("fixture subprocess exceeded stop budget")
+			select {
+			case <-p.done:
+			case <-time.After(time.Second):
+				t.Error("fixture subprocess not reaped")
+			}
+		}
+	})
+	return p
+}
+
+func (p *d4Process) wait(t *testing.T, limit time.Duration, code int) {
+	t.Helper()
+	select {
+	case <-p.done:
+		d4Equal(t, "fixture process exit status", p.cmd.ProcessState.ExitCode(), code)
+	case <-time.After(limit):
+		t.Fatal("fixture process did not exit")
+	}
+}
+
+func (f *d4Fixture) start(config *string, workspace bool) *d4Process {
+	f.t.Helper()
+	cmd := exec.CommandContext(f.ctx, f.exe, "d4-gateway")
+	cmd.Env = append(f.env(config, workspace), "D4_FIXTURE_GATEWAY=1", "D4_FIXTURE_ROLE=peer")
+	if f.shortLease {
+		cmd.Env = append(cmd.Env, "D4_FIXTURE_SHORT_LEASE=1")
+	}
+	log, err := os.CreateTemp(f.home, "gateway-log-")
+	stepMust(f.t, err)
+	defer log.Close()
+	cmd.Stdout, cmd.Stderr = log, log
+	return d4Start(f.t, cmd, log.Name())
+}
+
+func (f *d4Fixture) ready(p *d4Process) {
+	f.t.Helper()
+	stepWait(f.t, "real Unix gateway", func() bool {
+		select {
+		case <-p.done:
+			f.t.Fatalf("setup: gateway exited before readiness (status %d)", p.cmd.ProcessState.ExitCode())
+		default:
+		}
+		var sessions []string
+		return exchange(f.ctx, f.client, http.MethodGet, "http://arclet/sessions", nil, &sessions) == nil
+	})
+}
+
+func (f *d4Fixture) gateway(config string, workspace bool) *d4Process {
+	p := f.start(&config, workspace)
+	f.ready(p)
+	return p
+}
+
+func (f *d4Fixture) count(query string, args ...any) int {
+	f.t.Helper()
+	var count int
+	stepMust(f.t, f.db.QueryRow(f.ctx, query, args...).Scan(&count))
+	return count
+}
+
+func (f *d4Fixture) text(query string, args ...any) string {
+	f.t.Helper()
+	var text string
+	stepMust(f.t, f.db.QueryRow(f.ctx, query, args...).Scan(&text))
+	return text
+}
+
+func (f *d4Fixture) submit(session, request, prompt, tool, args string) int64 {
+	f.t.Helper()
+	f.mu.Lock()
+	f.models[prompt] = &d4Model{name: tool, args: args}
+	f.mu.Unlock()
+	var accepted turn
+	stepMust(f.t, exchangeEditor(f.ctx, f.client, http.MethodPost, "http://arclet/session/"+session,
+		&turn{Request: request, Prompt: prompt}, &accepted, "", http.StatusAccepted))
+	d4Equal(f.t, "accepted request", accepted.Request, request)
+	d4Equal(f.t, "admission state", accepted.State, "accepted")
+	var id int64
+	stepMust(f.t, f.db.QueryRow(f.ctx, `SELECT task_id FROM arclet_core.submission WHERE session_id=$1 AND request_id=$2`, session, request).Scan(&id))
+	return id
+}
+
+func (f *d4Fixture) call(name, args string) int64 {
+	f.t.Helper()
+	return f.submit("session", "request", "d4 read", name, args)
+}
+
+func (f *d4Fixture) snapshot(prompt string, initial, replies int) d4Model {
+	f.t.Helper()
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	m := f.models[prompt]
+	if m == nil {
+		f.t.Fatal("model prompt was not armed")
+	}
+	d4Equal(f.t, "initial model requests", len(m.initial), initial)
+	d4Equal(f.t, "paired model replies", len(m.replies), replies)
+	out := *m
+	out.initial = append([]d4Request(nil), m.initial...)
+	out.replies = append([]d4Message(nil), m.replies...)
+	return out
+}
+
+func (f *d4Fixture) answer(root int64, want string) {
+	f.t.Helper()
+	stepWait(f.t, "durable terminal turn", func() bool {
+		return f.count(`SELECT count(*) FROM arclet_core.task WHERE id=$1 AND state IN ('done','faulted')`, root) == 1
+	})
+	d4Equal(f.t, "root result", f.text(`SELECT coalesce(result->>'text','') FROM arclet_core.task WHERE id=$1 AND state='done'`, root), want)
+	d4Equal(f.t, "answer rows", f.count(`SELECT count(*) FROM arclet_core.entry WHERE task_id=$1 AND kind='answer'`, root), 1)
+	d4Equal(f.t, "answer/outbox", f.count(`SELECT count(*) FROM arclet_core.entry e JOIN arclet_core.outbox o ON o.entry_id=e.id WHERE e.task_id=$1 AND e.kind='answer' AND e.body->>'text'=$2`, root, want), 1)
+}
+
+func (f *d4Fixture) paired(root int64, prompt, want string) {
+	f.t.Helper()
+	f.answer(root, d4Answer(want))
+	m := f.snapshot(prompt, 1, 1)
+	d4JSONEqual(f.t, "paired model result", m.replies[0].Content, want)
+}
+
+func (f *d4Fixture) success(root int64, prompt, wantText, answer string) d4Model {
+	f.t.Helper()
+	f.answer(root, answer)
+	m := f.snapshot(prompt, 1, 1)
+	d4Equal(f.t, "exact paired MCP text", d4Text(m.replies[0].Content), wantText)
+	d4JSONEqual(f.t, "durable and model MCP result", f.childResult(root), m.replies[0].Content)
+	return m
+}
+
+func (f *d4Fixture) childResult(root int64) string {
+	f.t.Helper()
+	return f.text(`SELECT result::text FROM arclet_core.task WHERE parent_id=$1 AND kind='tool' AND state='done'`, root)
+}
+
+func (f *d4Fixture) intents(root int64, tool string) int {
+	f.t.Helper()
+	return f.count(`SELECT count(*) FROM arclet_core.intent i JOIN arclet_core.task c ON c.id=i.task_id WHERE c.parent_id=$1 AND i.tool=$2`, root, tool)
+}
+
+func (f *d4Fixture) noTool(root int64) {
+	f.t.Helper()
+	d4Equal(f.t, "child count", f.count(`SELECT count(*) FROM arclet_core.task WHERE parent_id=$1`, root), 0)
+	d4Equal(f.t, "intent count", f.count(`SELECT count(*) FROM arclet_core.intent i JOIN arclet_core.task c ON c.id=i.task_id WHERE c.parent_id=$1`, root), 0)
+	d4Equal(f.t, "approval wait", f.count(`SELECT count(*) FROM arclet_core.task WHERE (id=$1 OR parent_id=$1) AND wait_signal='approval/v1'`, root), 0)
+	d4Equal(f.t, "tools/call receipts", f.countWire("tools/call"), 0)
+}
+
+func (f *d4Fixture) receipt(gen, n int, name, args string) d4Event {
+	f.t.Helper()
+	var events []d4Event
+	stepWait(f.t, "tools/call receipt", func() bool {
+		events = d4Select(f.trace(gen), "tools/call")
+		return len(events) >= n
+	})
+	d4Equal(f.t, "tools/call receipt count", len(events), n)
+	ev := events[n-1]
+	d4Equal(f.t, "call RPC version", ev.RPC.JSONRPC, "2.0")
+	d4JSONEqual(f.t, "raw MCP name and arguments only", string(ev.RPC.Params), `{"name":`+string(d4JSON(name))+`,"arguments":`+args+`}`)
+	var prev int64
+	first := true
+	for _, item := range f.trace(gen) {
+		if item.Kind != "initialize" && item.Kind != "tools/list" && item.Kind != "tools/call" {
+			continue
+		}
+		id, err := strconv.ParseInt(string(item.RPC.ID), 10, 64)
+		stepMust(f.t, err)
+		if !first && id <= prev {
+			f.t.Fatal("MCP request IDs are not strictly increasing")
+		}
+		prev, first = id, false
+	}
+	return ev
+}
+
+func (f *d4Fixture) release(gen, call int) {
+	f.t.Helper()
+	stepMust(f.t, os.WriteFile(filepath.Join(f.peer, fmt.Sprintf("release-%d-%d", gen, call)), nil, 0600))
+}
+
+func (f *d4Fixture) peerStart(gen int) d4Event {
+	f.t.Helper()
+	var events []d4Event
+	stepWait(f.t, "peer start marker", func() bool {
+		events = d4Select(f.trace(gen), "start")
+		return len(events) != 0
+	})
+	d4Equal(f.t, "peer start marker count", len(events), 1)
+	ev := events[0]
+	if ev.PID <= 1 || ev.Group != ev.PID {
+		f.t.Fatal("fixture peer did not start in its own group")
+	}
+	return ev
+}
+
+func (f *d4Fixture) retired(gen int) {
+	f.t.Helper()
+	ev := f.peerStart(gen)
+	stepWait(f.t, "peer group retirement and leader reap", func() bool {
+		return syscall.Kill(-ev.Group, 0) == syscall.ESRCH && syscall.Kill(ev.PID, 0) == syscall.ESRCH
+	})
+}
+
+func (f *d4Fixture) standaloneControl() {
+	f.t.Helper()
+	dir := filepath.Join(filepath.Dir(f.peer), "control")
+	stepMust(f.t, os.Mkdir(dir, 0700))
+	stepMust(f.t, os.WriteFile(filepath.Join(dir, "script-1"), d4JSON(d4Normal()), 0600))
+	ctx, cancel := context.WithTimeout(f.ctx, 3*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, f.exe, d4Argv(dir)...)
+	cmd.Dir, cmd.Env = dir, []string{"D4_FIXTURE_ROLE=peer", "D4_FIXTURE_SYNTH=synthetic-value"}
+	cmd.Stdin = strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"initialize"}` + "\n" +
+		`{"jsonrpc":"2.0","method":"notifications/initialized"}` + "\n" +
+		`{"jsonrpc":"2.0","id":2,"method":"tools/list"}` + "\n" +
+		`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"lookup","arguments":` + d4Args + `}}` + "\n")
+	out, err := cmd.Output()
+	stepMust(f.t, err)
+	lines := strings.Split(string(out), "\n")
+	d4Equal(f.t, "standalone peer frame count, including final LF", len(lines), 4)
+	d4Equal(f.t, "standalone peer last byte", lines[3], "")
+	for i, line := range lines[:3] {
+		var r d4RPC
+		stepMust(f.t, json.Unmarshal([]byte(line), &r))
+		d4Equal(f.t, "standalone JSON-RPC version", r.JSONRPC, "2.0")
+		d4Equal(f.t, "standalone RPC reply ID", string(r.ID), strconv.Itoa(i+1))
+		if i == 2 {
+			d4JSONEqual(f.t, "standalone marker", string(r.Result), string(d4Result(0)))
+		}
+	}
+	d4Equal(f.t, "standalone tool receipt count", len(d4Select(d4ReadTrace(dir, 1), "tools/call")), 1)
+	d4Equal(f.t, "gateway trace still empty", f.countWire("start"), 0)
+}
+
+func TestMCPStdio(t *testing.T) {
+	if len(os.Args) < 2 {
+		t.Fatal("setup: no fixture-mode argument")
+	}
+	mode := os.Args[len(os.Args)-1]
+	if mode != "red" && mode != "green" {
+		t.Fatal("setup: expected final test argv red or green")
+	}
+	t.Run("01_round_trip", func(t *testing.T) { d4Order1(t, mode == "green") })
+	if mode == "red" {
+		return
+	}
+	for _, order := range []struct {
+		name string
+		run  func(*testing.T)
+	}{
+		{"02_handshake_config", d4Order2},
+		{"03_frozen_offer", d4Order3},
+		{"04_intent_and_arguments", d4Order4},
+		{"05_timeout_and_latch", d4Order5},
+		{"06_result_limits", d4Order6},
+		{"07_exact_replay", func(t *testing.T) { d4Replay(t, false) }},
+		{"08_catalog_change", func(t *testing.T) { d4Replay(t, true) }},
+		{"09_non_allowlisted", func(t *testing.T) { d4Unapproved(t, false) }},
+		{"10_collisions", d4Order10},
+		{"11_unsafe", d4Order11},
+		{"12_stderr_isolation", d4Order12},
+		{"13_shutdown", d4Order13},
+		{"N1_malformed", func(t *testing.T) { d4Protocol(t, "invalid-json", "wrong-version", "wrong-id-type", "ambiguous") }},
+		{"N2_stdout_before_initialize", func(t *testing.T) {
+			script := d4Normal()
+			script.Startup = "garbage"
+			d4RefusedScript(t, script, nil, "garbage")
+		}},
+		{"N3_mismatched_id", func(t *testing.T) { d4Protocol(t, "mismatch") }},
+		{"N4_unsolicited_request", func(t *testing.T) { d4Protocol(t, "unsolicited") }},
+		{"N5_duplicate_envelope_keys", func(t *testing.T) { d4Protocol(t, "duplicate") }},
+		{"N6_notification_flood", d4N6},
+		{"N7_catalog_ceilings", d4N7},
+		{"N8_over_frame_startup", d4N8},
+	} {
+		t.Run(order.name, order.run)
+	}
+}
+
+func d4Order1(t *testing.T, green bool) {
+	f := d4Setup(t)
+	f.standaloneControl()
+	f.scripts(d4Normal())
+	f.gateway(f.lookup(), true)
+	const readArgs = `{"path":"marker.txt"}`
+	builtin := f.submit("builtin", "request", "d4 builtin", "read_file", readArgs)
+	const fileResult = `{"content":"d4-workspace-file-marker\n","start_line":1,"end_line":1,"total_lines":1,"truncated":false}`
+	f.paired(builtin, "d4 builtin", fileResult)
+	d4JSONEqual(t, "durable file result", f.childResult(builtin), fileResult)
+	d4Equal(t, "built-in read_file intent", f.count(`SELECT count(*) FROM arclet_core.intent i JOIN arclet_core.task c ON c.id=i.task_id WHERE c.parent_id=$1 AND c.state='done' AND i.tool='read_file' AND i.tool_version=1 AND i.replay='safe' AND i.args=$2::jsonb`, builtin, readArgs), 1)
+
+	root := f.submit("mcp", "request", "d4 MCP", d4Lookup, d4Args)
+	// Both baseline and candidate complete the model continuation before this
+	// assertion. Do not wait for a peer event before the baseline oracle.
+	stepWait(t, "second turn settlement", func() bool {
+		return f.count(`SELECT count(*) FROM arclet_core.task WHERE id=$1 AND state IN ('done','faulted')`, root) == 1
+	})
+	m := f.snapshot("d4 MCP", 1, 1)
+	got := m.replies[0].Content
+	if d4Text(got) == d4Marker {
+		f.answer(root, "d4 answer: peer read")
+	} else {
+		f.paired(root, "d4 MCP", d4NotOffered)
+		d4Same(t, "baseline offers", m.initial[0].names, []string{"list_dir", "read_file", "search"})
+		f.noTool(root)
+		t.Log("controls committed: read_file data and forced MCP tool not offered")
+	}
+	if n := f.intents(root, d4Lookup); n != 1 {
+		t.Fatalf("d4 MCP tool intents: got %d, want 1", n)
+	}
+	if green {
+		f.success(root, "d4 MCP", d4Marker, "d4 answer: peer read")
+		d4Same(t, "composed offers", m.initial[0].names, []string{"list_dir", d4Lookup, "read_file", "search"})
+		f.receipt(1, 1, "lookup", d4Args)
+	}
+}
+
+func d4Error(code string) string { return string(d4JSON(d4Object{"error": code})) }
+
+func (f *d4Fixture) childError(root int64, prompt, code string) {
+	f.t.Helper()
+	want := d4Error(code)
+	f.paired(root, prompt, want)
+	d4JSONEqual(f.t, "durable child refusal", f.childResult(root), want)
+}
+
+func (f *d4Fixture) noStartup(p *d4Process, status int) {
+	f.t.Helper()
+	p.wait(f.t, 4*time.Second, status)
+	if _, err := os.Lstat(filepath.Join(f.home, "gateway.sock")); !errors.Is(err, os.ErrNotExist) {
+		f.t.Fatal("startup refusal left a listener path")
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	d4Equal(f.t, "model traffic on startup refusal", f.requests, 0)
+	d4Equal(f.t, "tools/call on startup refusal", f.countWire("tools/call"), 0)
+}
+
+func d4RefusedScript(t *testing.T, script d4Script, policy map[string]string, expectedEvent string) {
+	t.Helper()
+	f := d4Setup(t)
+	f.scripts(script)
+	if policy == nil {
+		policy = map[string]string{"lookup": "safe"}
+	}
+	config := f.config(policy)
+	f.noStartup(f.start(&config, false), 23)
+	d4Equal(t, "startup generation count", f.countWire("start"), 1)
+	d4Equal(t, "refused startup reached vector", f.countWire(expectedEvent), 1)
+	f.retired(1)
+}
+
+func d4Handshake(t *testing.T, events []d4Event, argv []string, cwd string) {
+	t.Helper()
+	d4Equal(t, "initial handshake trace length", len(events), 4)
+	var kinds []string
+	for _, ev := range events {
+		kinds = append(kinds, ev.Kind)
+	}
+	d4Same(t, "handshake order", kinds, []string{"start", "initialize", "notifications/initialized", "tools/list"})
+	start, initialize, initialized, list := events[0], events[1].RPC, events[2].RPC, events[3].RPC
+	d4Same(t, "literal argv", start.Argv, argv)
+	d4Equal(t, "absolute cwd", start.Cwd, cwd)
+	d4Same(t, "only allowed synthetic environment", d4Sorted(start.Env), []string{"D4_FIXTURE_ROLE=peer", "D4_FIXTURE_SYNTH=synthetic-value"})
+	for _, rpc := range []d4RPC{initialize, initialized, list} {
+		d4Equal(t, "handshake JSON-RPC version", rpc.JSONRPC, "2.0")
+	}
+	first, err := strconv.ParseInt(string(initialize.ID), 10, 64)
+	stepMust(t, err)
+	second, err := strconv.ParseInt(string(list.ID), 10, 64)
+	stepMust(t, err)
+	if second <= first {
+		t.Fatal("handshake RPC IDs are not strictly increasing")
+	}
+	d4Equal(t, "initialized is ID-less", len(initialized.ID), 0)
+	if len(list.Params) != 0 {
+		d4JSONEqual(t, "cursorless tools/list", string(list.Params), `{}`)
+	}
+	var params struct {
+		ProtocolVersion string
+		Capabilities    json.RawMessage
+		ClientInfo      struct{ Name, Version string }
+	}
+	stepMust(t, json.Unmarshal(initialize.Params, &params))
+	d4Equal(t, "MCP protocol pin", params.ProtocolVersion, d4Version)
+	d4JSONEqual(t, "empty client capabilities", string(params.Capabilities), `{}`)
+	d4Equal(t, "initialize client name", strings.ToLower(params.ClientInfo.Name), "arclet")
+	if strings.TrimSpace(params.ClientInfo.Version) == "" {
+		t.Fatal("initialize client version missing")
+	}
+}
+
+func d4Order2(t *testing.T) {
+	t.Run("handshake_env_and_lock_loser", func(t *testing.T) {
+		f := d4Setup(t)
+		f.scripts(d4Normal())
+		config := f.lookup()
+		f.gateway(config, false)
+		d4Handshake(t, f.trace(1), d4Argv(f.peer), f.peer)
+		f.start(&config, false).wait(t, 4*time.Second, 24)
+		d4Equal(t, "only lock owner spawned", f.countWire("start"), 1)
+		root := f.call(d4Lookup, d4Args)
+		m := f.success(root, "d4 read", d4Marker, "d4 answer: peer read")
+		d4Same(t, "completed handshake before model open", m.initial[0].trace, []string{"start", "initialize", "notifications/initialized", "tools/list"})
+	})
+	t.Run("absent_is_off", func(t *testing.T) {
+		f := d4Setup(t)
+		f.scripts(d4Normal())
+		f.ready(f.start(nil, false))
+		root := f.call(d4Lookup, d4Args)
+		f.paired(root, "d4 read", d4NotOffered)
+		d4Equal(t, "offers without configuration", len(f.snapshot("d4 read", 1, 1).initial[0].names), 0)
+		d4Equal(t, "no configured spawn", f.countWire("start"), 0)
+		f.noTool(root)
+	})
+	for _, bad := range []struct{ name, config string }{
+		{"empty", ""}, {"invalid_json", "{"}, {"array", "[]"}, {"unknown_key", `,"extra":1`}, {"duplicate_key", `,"server":"catalog"`},
+	} {
+		t.Run(bad.name, func(t *testing.T) {
+			f := d4Setup(t)
+			f.scripts(d4Normal())
+			config := bad.config
+			if strings.HasPrefix(config, ",") {
+				config = strings.TrimSuffix(f.lookup(), "}") + config + "}"
+			}
+			f.noStartup(f.start(&config, false), 23)
+			d4Equal(t, "invalid config did not spawn", f.countWire("start"), 0)
+		})
+	}
+	for _, startup := range []string{"version", "pagination", "unsupported-schema", "contradictory-hint"} {
+		t.Run(startup, func(t *testing.T) {
+			script := d4Normal()
+			script.Startup = startup
+			event := "tools/list"
+			switch startup {
+			case "version":
+				event = "initialize"
+			case "unsupported-schema":
+				script.Tools[0].Schema = json.RawMessage(`{"type":"object","properties":{"n":{"type":"integer"}},"additionalProperties":false}`)
+			case "contradictory-hint":
+				script.Tools[0].Annotations["readOnlyHint"] = false
+			}
+			d4RefusedScript(t, script, nil, event)
+		})
+	}
+}
+
+func d4Sorted(values []string) []string {
+	copyOf := append([]string(nil), values...)
+	slices.Sort(copyOf)
+	return copyOf
+}
+
+func (f *d4Fixture) authority(root int64, name string) string {
+	f.t.Helper()
+	var offered, child string
+	stepMust(f.t, f.db.QueryRow(f.ctx, `SELECT coalesce(t.checkpoint->'offered'->>$2,''), coalesce(c.input->>'authority','')
+		FROM arclet_core.task t JOIN arclet_core.task c ON c.parent_id=t.id AND c.input->>'tool'=$2 WHERE t.id=$1`, root, name).Scan(&offered, &child))
+	if offered == "" {
+		f.t.Fatal("missing durable offer authority")
+	}
+	d4Equal(f.t, "copied child authority", child, offered)
+	return child
+}
+
+func d4Order3(t *testing.T) {
+	f := d4Setup(t)
+	script := d4Normal()
+	script.IdleList = true
+	script.Tools = append([]d4Tool{d4ToolNamed("z")}, script.Tools...)
+	f.scripts(script)
+	f.gateway(f.config(map[string]string{"z": "safe", "lookup": "safe"}), true)
+	var prev string
+	for i, session := range []string{"a", "b"} {
+		prompt := "d4 session " + session
+		root := f.submit(session, "request", prompt, d4Lookup, d4Args)
+		m := f.success(root, prompt, d4Marker, "d4 answer: peer read")
+		d4Same(t, "sorted composed declarations", m.initial[0].names, []string{"list_dir", d4Lookup, "mcp__catalog__z", "read_file", "search"})
+		var decl struct {
+			Type     string
+			Function struct{ Parameters json.RawMessage }
+		}
+		stepMust(t, json.Unmarshal(m.initial[0].tools[1], &decl))
+		d4Equal(t, "provider declaration type", decl.Type, "function")
+		d4JSONEqual(t, "exact declared schema", string(decl.Function.Parameters), d4Schema)
+		authority := f.authority(root, d4Lookup)
+		if i == 0 {
+			prev = authority
+		} else {
+			d4Equal(t, "same session-independent authority", authority, prev)
+		}
+		f.receipt(1, i+1, "lookup", d4Args)
+	}
+	d4Equal(t, "one child process", f.countWire("start"), 1)
+	d4Equal(t, "no notification-driven relist", f.countWire("tools/list"), 1)
+	t.Run("no_workspace", func(t *testing.T) {
+		f := d4Setup(t)
+		f.scripts(d4Normal())
+		f.gateway(f.lookup(), false)
+		m := f.success(f.call(d4Lookup, d4Args), "d4 read", d4Marker, "d4 answer: peer read")
+		d4Same(t, "MCP without built-ins", m.initial[0].names, []string{d4Lookup})
+	})
+}
+
+// Only a second DB connection parks the intent transaction. SHARE permits the
+// existing-intent SELECT and conflicts with the INSERT's RowExclusiveLock.
+func (f *d4Fixture) blockIntent() func() {
+	f.t.Helper()
+	lock, err := pgx.Connect(f.ctx, f.dsn)
+	stepMust(f.t, err)
+	tx, err := lock.Begin(f.ctx)
+	if err != nil {
+		lock.Close(f.ctx)
+		stepMust(f.t, err)
+	}
+	release := sync.OnceFunc(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		defer lock.Close(ctx)
+		stepMust(f.t, tx.Rollback(ctx))
+	})
+	// Register after the gateway start to release even on failure, before stop.
+	f.t.Cleanup(release)
+	_, err = tx.Exec(f.ctx, `SET LOCAL lock_timeout='1s'`)
+	stepMust(f.t, err)
+	_, err = tx.Exec(f.ctx, `LOCK TABLE arclet_core.intent IN SHARE MODE`)
+	stepMust(f.t, err)
+	return release
+}
+
+func (f *d4Fixture) intentBlocked() bool {
+	return f.count(`SELECT count(*) FROM pg_catalog.pg_locks l JOIN pg_catalog.pg_stat_activity a ON a.pid=l.pid
+		WHERE a.datname=current_database() AND l.relation='arclet_core.intent'::regclass AND NOT l.granted
+		AND l.mode='RowExclusiveLock' AND a.wait_event_type='Lock' AND a.query LIKE '%INSERT INTO arclet_core.intent%'`) == 1
+}
+
+func (f *d4Fixture) intent(root int64, session string) int64 {
+	f.t.Helper()
+	var id int64
+	var op string
+	stepMust(f.t, f.db.QueryRow(f.ctx, `SELECT c.id, i.op_key FROM arclet_core.task c JOIN arclet_core.intent i ON i.task_id=c.id
+		WHERE c.parent_id=$1 AND c.kind='tool' AND c.state='running' AND i.tool=$2 AND i.tool_version=1 AND i.replay='safe' AND i.args=$3::jsonb`, root, d4Lookup, d4Args).Scan(&id, &op))
+	d4Equal(f.t, "local operation key", op, fmt.Sprintf("%s:%d", session, id))
+	d4Equal(f.t, "running child attempt", f.count(`SELECT count(*) FROM arclet_core.attempt WHERE task_id=$1 AND state='running'`, id), 1)
+	d4Equal(f.t, "one intent for the turn", f.intents(root, d4Lookup), 1)
+	d4Equal(f.t, "approval wait", f.count(`SELECT count(*) FROM arclet_core.task WHERE (id=$1 OR parent_id=$1) AND wait_signal='approval/v1'`, root), 0)
+	return id
+}
+
+func d4Order4(t *testing.T) {
+	for _, arm := range []string{"intent_before_reply", "intent_commit_blocked"} {
+		t.Run(arm, func(t *testing.T) {
+			f := d4Setup(t)
+			f.scripts(d4Normal("hold"))
+			f.gateway(f.lookup(), false)
+			var release func()
+			if arm == "intent_commit_blocked" {
+				release = f.blockIntent()
+			}
+			root := f.call(d4Lookup, d4Args)
+			if release != nil {
+				stepWait(t, "intent INSERT blocked on second connection", f.intentBlocked)
+				// A bounded observation interval under the gateway's 2 s lock_timeout
+				// distinguishes "no send" from an unobserved/unreached commit path.
+				for end := time.Now().Add(150 * time.Millisecond); time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
+					d4Equal(t, "intent remains blocked", f.intentBlocked(), true)
+					d4Equal(t, "unconfirmed intent", f.intents(root, d4Lookup), 0)
+					d4Equal(t, "wire calls while intent COMMIT unconfirmed", f.countWire("tools/call"), 0)
+				}
+				d4Equal(t, "wire calls immediately before releasing intent lock", f.countWire("tools/call"), 0)
+				release()
+			}
+			f.receipt(1, 1, "lookup", d4Args)
+			f.intent(root, "session")
+			f.release(1, 1)
+			f.success(root, "d4 read", d4Marker, "d4 answer: peer read")
+			d4Equal(t, "one sent read", f.countWire("tools/call"), 1)
+		})
+	}
+	t.Run("invalid_arguments", func(t *testing.T) {
+		f := d4Setup(t)
+		f.scripts(d4Normal())
+		f.gateway(f.lookup(), false)
+		for i, args := range []string{`{"query":true}`, `{"exact":true}`, `{"query":"fixture","extra":true}`, `{"query":"one","query":"two"}`} {
+			id := fmt.Sprintf("invalid-%d", i)
+			root := f.submit(id, "request", id, d4Lookup, args)
+			f.paired(root, id, d4Error("mcp_invalid_arguments"))
+			d4Same(t, "invalid arguments were offered", f.snapshot(id, 1, 1).initial[0].names, []string{d4Lookup})
+			f.noTool(root)
+		}
+	})
+}
+
+func d4Order5(t *testing.T) {
+	f := d4Setup(t)
+	f.scripts(d4Normal("hold"), d4Normal("ok", "hold"))
+	f.gateway(f.lookup(), false)
+	root := f.call(d4Lookup, d4Args)
+	f.receipt(1, 1, "lookup", d4Args)
+	deadline := time.Now().Add(6 * time.Second)
+	f.childError(root, "d4 read", "mcp_timeout")
+	f.retired(1)
+	if time.Now().After(deadline) {
+		t.Fatal("timed-out call and cleanup exceeded their budget")
+	}
+	d4Equal(t, "no resend or eager replacement", f.countWire("start"), 1)
+	d4Equal(t, "timed-out invocation count", f.countWire("tools/call"), 1)
+	root = f.submit("replacement", "request", "d4 on replacement", d4Lookup, d4Args)
+	f.success(root, "d4 on replacement", d4Marker, "d4 answer: peer read")
+	f.receipt(2, 1, "lookup", d4Args)
+	root = f.submit("second-loss", "request", "d4 second loss", d4Lookup, d4Args)
+	f.receipt(2, 2, "lookup", d4Args)
+	f.childError(root, "d4 second loss", "mcp_timeout")
+	f.retired(2)
+	root = f.submit("latched", "request", "d4 latched", d4Lookup, d4Args)
+	f.childError(root, "d4 latched", "mcp_unavailable")
+	d4Equal(t, "one replacement per gateway", f.countWire("start"), 2)
+	d4Equal(t, "no wire call after latch", f.countWire("tools/call"), 3)
+}
+
+func (f *d4Fixture) noMarker(marker string, logs ...string) {
+	f.t.Helper()
+	d4Equal(f.t, "marker in durable work", f.count(`SELECT
+		(SELECT count(*) FROM arclet_core.task WHERE strpos(concat(input,checkpoint,result,signal_value),$1)>0) +
+		(SELECT count(*) FROM arclet_core.entry WHERE strpos(body::text,$1)>0) +
+		(SELECT count(*) FROM arclet_core.live WHERE strpos(text,$1)>0)`, marker), 0)
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, m := range f.models {
+		for _, doc := range m.wire {
+			d4Equal(f.t, "marker in model request", bytes.Contains(doc, []byte(marker)), false)
+		}
+	}
+	for _, path := range logs {
+		raw, err := os.ReadFile(path)
+		stepMust(f.t, err)
+		d4Equal(f.t, "marker in gateway logs", bytes.Contains(raw, []byte(marker)), false)
+	}
+}
+
+func d4Order6(t *testing.T) {
+	for _, tc := range []struct{ name, mode, code, window string }{
+		{"result_at_16KiB", "16k", "", ""},
+		{"result_one_byte_over", "16k+1", "mcp_result_too_large", ""},
+		{"frame_one_byte_over", "64k+1", "mcp_frame_too_large", ""},
+		{"A1_context_omission", "16k", "tool result exceeds context budget", "8192"},
+		{"unsupported_projection", "unsupported", "mcp_unsupported_result", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := d4Setup(t)
+			f.window = tc.window
+			f.scripts(d4Normal(tc.mode))
+			f.gateway(f.lookup(), false)
+			root := f.call(d4Lookup, d4Args)
+			f.receipt(1, 1, "lookup", d4Args)
+			if tc.code == "" {
+				f.success(root, "d4 read", d4SizedText(d4ResultLimit), "d4 answer: 16 KiB read")
+			} else {
+				f.childError(root, "d4 read", tc.code)
+				f.noMarker(d4Rejected)
+			}
+			if tc.mode == "64k+1" {
+				frames := d4Select(f.trace(1), "frame")
+				d4Equal(t, "frame vector written", len(frames), 1)
+				d4Equal(t, "frame bytes excluding LF", frames[0].NumBytes, d4FrameLimit+1)
+				f.retired(1)
+			}
+			omitted := 0
+			if tc.window != "" {
+				omitted = 1
+			}
+			d4Equal(t, "independent A1 omission events", f.count(`SELECT count(*) FROM arclet_core.context_event WHERE root_task_id=$1 AND disposition='tool_result_omitted' AND reason='reply_bound'`, root), omitted)
+			d4Equal(t, "one wire invocation", f.countWire("tools/call"), 1)
+		})
+	}
+}
+
+func (f *d4Fixture) stop(p *d4Process) {
+	f.t.Helper()
+	stepMust(f.t, p.cmd.Process.Signal(syscall.SIGTERM))
+}
+
+func (f *d4Fixture) stopAdmission() {
+	f.t.Helper()
+	stepWait(f.t, "gateway stopped admitting HTTP", func() bool {
+		f.client.CloseIdleConnections()
+		var sessions []string
+		err := exchange(f.ctx, f.client, http.MethodGet, "http://arclet/sessions", nil, &sessions)
+		return errors.Is(err, syscall.ECONNREFUSED) || errors.Is(err, os.ErrNotExist)
+	})
+}
+
+func d4Until(t *testing.T, name string, limit time.Duration, ready func() bool) {
+	t.Helper()
+	for end := time.Now().Add(limit); time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
+		if ready() {
+			return
+		}
+	}
+	t.Fatal("timed out waiting for " + name)
+}
+
+func d4Replay(t *testing.T, changed bool) {
+	for _, arm := range []string{"same_gateway_replacement", "new_gateway_after_SIGKILL"} {
+		t.Run(arm, func(t *testing.T) {
+			f := d4Setup(t)
+			old, next := d4Normal("hold"), d4Normal("hold")
+			old.Tools = append(old.Tools, d4ToolNamed("sibling"))
+			next.Tools = []d4Tool{d4ToolNamed("sibling"), d4ToolNamed("lookup")}
+			if changed {
+				next.Tools = append(next.Tools, d4ToolNamed("new-sibling"))
+			}
+			f.scripts(old, next)
+			p := f.gateway(f.lookup(), false)
+			root := f.call(d4Lookup, d4Args)
+			f.receipt(1, 1, "lookup", d4Args)
+			child := f.intent(root, "session")
+			oldAuthority := f.authority(root, d4Lookup)
+			peer := f.peerStart(1)
+			if arm == "new_gateway_after_SIGKILL" {
+				// This is an explicit Mac fixture recovery drill, not a claim of
+				// automatic cleanup after killing a production gateway.
+				stepMust(t, p.cmd.Process.Kill())
+				p.wait(t, 2*time.Second, -1)
+				d4Equal(t, "gateway death signal", p.cmd.ProcessState.Sys().(syscall.WaitStatus).Signal(), syscall.SIGKILL)
+				stepMust(t, syscall.Kill(-peer.Group, syscall.SIGKILL))
+				f.retired(1)
+				f.client.CloseIdleConnections()
+				d4Until(t, "original DB lease expiry", 34*time.Second, func() bool {
+					return f.count(`SELECT count(*) FROM arclet_core.lease WHERE session_id='session' AND expires_at<=clock_timestamp()`) == 1
+				})
+				f.gateway(f.lookup(), false)
+			} else {
+				stepMust(t, syscall.Kill(peer.PID, syscall.SIGKILL))
+			}
+			if changed {
+				f.paired(root, "d4 read", d4Interrupted)
+				d4JSONEqual(t, "durable interrupted disposition", f.childResult(root), d4Interrupted)
+				d4Equal(t, "new catalog produced no replay send", f.countWire("tools/call"), 1)
+				d4Equal(t, "new catalog actually listed", f.countWire("tools/list"), 2)
+				if arm == "same_gateway_replacement" {
+					f.retired(2)
+					fresh := f.submit("fresh", "request", "d4 fresh after mismatch", d4Lookup, d4Args)
+					f.childError(fresh, "d4 fresh after mismatch", "mcp_unavailable")
+					d4Equal(t, "mismatch latch forbids a fresh send", f.countWire("tools/call"), 1)
+					d4Equal(t, "mismatch latch forbids another replacement", f.countWire("start"), 2)
+				} else {
+					fresh := f.submit("fresh", "request", "d4 fresh fingerprint", d4Lookup, d4Args)
+					f.receipt(2, 1, "lookup", d4Args)
+					if f.authority(fresh, d4Lookup) == oldAuthority {
+						t.Fatal("new offer kept old authority after unoffered sibling addition")
+					}
+					f.release(2, 1)
+					f.success(fresh, "d4 fresh fingerprint", d4Marker, "d4 answer: peer read")
+				}
+			} else {
+				f.receipt(2, 1, "lookup", d4Args)
+				d4Equal(t, "replayed child's ID and operation key", f.intent(root, "session"), child)
+				f.release(2, 1)
+				f.success(root, "d4 read", d4Marker, "d4 answer: peer read")
+				d4Equal(t, "exactly two executions across attempts", f.countWire("tools/call"), 2)
+			}
+			d4Equal(t, "original submission unchanged", f.count(`SELECT count(*) FROM arclet_core.submission WHERE session_id='session' AND request_id='request' AND task_id=$1`, root), 1)
+			d4Equal(t, "original authority unchanged", f.authority(root, d4Lookup), oldAuthority)
+			d4Equal(t, "one original tool child", f.count(`SELECT count(*) FROM arclet_core.task WHERE parent_id=$1`, root), 1)
+			d4Equal(t, "one original intent", f.intents(root, d4Lookup), 1)
+			d4Equal(t, "two attempts on original child", f.count(`SELECT count(*) FROM arclet_core.attempt WHERE task_id=$1`, child), 2)
+			d4Equal(t, "original attempt interrupted", f.count(`SELECT count(*) FROM arclet_core.attempt WHERE task_id=$1 AND attempt_no=1 AND state='interrupted'`, child), 1)
+			d4Equal(t, "second attempt settled", f.count(`SELECT count(*) FROM arclet_core.attempt WHERE task_id=$1 AND attempt_no=2 AND state='done'`, child), 1)
+		})
+	}
+}
+
+func d4Unapproved(t *testing.T, unsafe bool) {
+	f := d4Setup(t)
+	script := d4Normal()
+	script.Tools = append(script.Tools, d4ToolNamed("extra")) // readOnlyHint=true is not authority
+	f.scripts(script)
+	policy := map[string]string{"lookup": "safe"}
+	if unsafe {
+		policy["extra"] = "unsafe"
+	}
+	f.gateway(f.config(policy), false)
+	root := f.call("mcp__catalog__extra", d4Args)
+	f.paired(root, "d4 read", d4NotOffered)
+	d4Same(t, "only allowlisted safe declaration", f.snapshot("d4 read", 1, 1).initial[0].names, []string{d4Lookup})
+	f.noTool(root)
+	positive := f.submit("allowed", "request", "d4 allowed sibling", d4Lookup, d4Args)
+	f.success(positive, "d4 allowed sibling", d4Marker, "d4 answer: peer read")
+	f.receipt(1, 1, "lookup", d4Args)
+}
+
+func d4Order10(t *testing.T) {
+	t.Run("builtin_coexists", func(t *testing.T) {
+		f := d4Setup(t)
+		f.scripts(d4Script{Tools: []d4Tool{d4ToolNamed("read_file")}})
+		f.gateway(f.config(map[string]string{"read_file": "safe"}), true)
+		const alias = "mcp__catalog__read_file"
+		root := f.call(alias, d4Args)
+		m := f.success(root, "d4 read", d4Marker, "d4 answer: peer read")
+		d4Same(t, "both read_file registrations", m.initial[0].names, []string{"list_dir", alias, "read_file", "search"})
+		f.receipt(1, 1, "read_file", d4Args)
+	})
+	t.Run("raw_duplicate", func(t *testing.T) {
+		d4RefusedScript(t, d4Script{Tools: []d4Tool{d4ToolNamed("lookup"), d4ToolNamed("lookup")}}, nil, "tools/list")
+	})
+	for _, tc := range []struct{ name, raw string }{
+		{"illegal_alias", "read.file"}, {"overlong_alias", strings.Repeat("x", 65-len("mcp__catalog__"))},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := d4Setup(t)
+			f.scripts(d4Script{Tools: []d4Tool{d4ToolNamed(tc.raw)}})
+			config := f.config(map[string]string{tc.raw: "safe"})
+			f.noStartup(f.start(&config, false), 23)
+			// Refusing the policy before spawn is equally valid. If discovery
+			// occurs, prove that the child was reaped and no listener published.
+			switch f.countWire("start") {
+			case 0:
+			case 1:
+				d4Equal(t, "catalog was read before alias refusal", f.countWire("tools/list"), 1)
+				f.retired(1)
+			default:
+				t.Fatal("invalid alias started multiple generations")
+			}
+		})
+	}
+	t.Run("seeded_exact_collision", func(t *testing.T) {
+		// F1: sole registry-injection exception. Real serve takes the lock and
+		// composes the catalog; this arm never submits or dispatches anything.
+		f := d4Setup(t)
+		f.scripts(d4Normal())
+		for _, pair := range append(f.env(nil, false), "D4_FIXTURE_ROLE=peer", "ARCLET_MCP_STDIO="+f.lookup()) {
+			key, value, _ := strings.Cut(pair, "=")
+			t.Setenv(key, value)
+		}
+		t.Setenv("ARCLET_SKILL", "")
+		pool, err := engine.Connect(f.ctx, f.dsn, engine.DefaultLimits)
+		stepMust(t, err)
+		defer pool.Close()
+		seed := engine.Tool{Version: 57, Replay: "safe", Description: "test-only existing registration", Schema: json.RawMessage(d4SmallSchema),
+			Run: func(context.Context, json.RawMessage, string) (any, error) {
+				panic("collision fixture must not dispatch")
+			}}
+		e := &engine.Engine{Pool: pool, Runtime: "d4-collision", Lim: engine.DefaultLimits, Tools: map[string]engine.Tool{d4Lookup: seed}}
+		ctx, cancel := context.WithTimeout(f.ctx, 4*time.Second)
+		defer cancel()
+		if err := serve(ctx, e); err == nil || ctx.Err() != nil {
+			t.Fatal("seeded alias must refuse startup, not run until cancellation")
+		}
+		d4Equal(t, "registry size unchanged", len(e.Tools), 1)
+		d4Equal(t, "seed version unchanged", e.Tools[d4Lookup].Version, seed.Version)
+		d4Equal(t, "seed description unchanged", e.Tools[d4Lookup].Description, seed.Description)
+		d4Equal(t, "seed Run unchanged", reflect.ValueOf(e.Tools[d4Lookup].Run).Pointer(), reflect.ValueOf(seed.Run).Pointer())
+		d4JSONEqual(t, "seed schema unchanged", string(e.Tools[d4Lookup].Schema), string(seed.Schema))
+		d4Equal(t, "no dispatch at collision", f.countWire("tools/call"), 0)
+		if _, err := os.Lstat(filepath.Join(f.home, "gateway.sock")); !errors.Is(err, os.ErrNotExist) {
+			t.Fatal("seeded collision published a socket")
+		}
+		d4Equal(t, "collision discovered via real catalog", f.countWire("tools/list"), 1)
+		f.retired(1)
+	})
+}
+
+func d4Order11(t *testing.T) {
+	t.Run("unsafe_not_offered", func(t *testing.T) { d4Unapproved(t, true) })
+	t.Run("direct_tool_task", func(t *testing.T) {
+		f := d4Setup(t)
+		f.scripts(d4Normal())
+		f.gateway(f.lookup(), false)
+		good := f.call(d4Lookup, d4Args)
+		f.success(good, "d4 read", d4Marker, "d4 answer: peer read")
+		authority := f.authority(good, d4Lookup)
+		pool, err := engine.Connect(f.ctx, f.dsn, engine.DefaultLimits)
+		stepMust(t, err)
+		defer pool.Close()
+		e := &engine.Engine{Pool: pool, Lim: engine.DefaultLimits}
+		stepMust(t, e.CreateSession(f.ctx, "direct"))
+		root, err := e.Submit(f.ctx, "direct", "request", "tool", d4Object{"tool": d4Lookup, "authority": authority, "args": json.RawMessage(d4Args)})
+		stepMust(t, err)
+		stepWait(t, "direct task terminal refusal", func() bool {
+			return f.count(`SELECT count(*) FROM arclet_core.task WHERE id=$1 AND parent_id IS NULL AND state='done' AND result ? 'error'`, root) == 1
+		})
+		d4Equal(t, "direct task did not commit an intent", f.count(`SELECT count(*) FROM arclet_core.intent WHERE task_id=$1`, root), 0)
+		d4Equal(t, "direct task did not send", f.countWire("tools/call"), 1)
+	})
+	// NAMED LATER: missing-authority existing turn child. The shipping
+	// submit/Spawn route always copies matching authority. Constructing a
+	// legacy child here would need SQL seeding or a second injection seam.
+}
+
+func d4Order12(t *testing.T) {
+	f := d4Setup(t)
+	f.scripts(d4Normal("stderr", "peer-error", "is-error"))
+	p := f.gateway(f.lookup(), false)
+	root := f.call(d4Lookup, d4Args)
+	f.success(root, "d4 read", d4Marker, "d4 answer: peer read")
+	for i, prompt := range []string{"peer error", "isError"} {
+		root = f.submit(fmt.Sprintf("error-%d", i), "request", prompt, d4Lookup, d4Args)
+		f.childError(root, prompt, "mcp_tool_error")
+		f.receipt(1, i+2, "lookup", d4Args)
+	}
+	f.stop(p)
+	p.wait(t, 7*time.Second, 0)
+	f.noMarker(d4Stderr, p.log)
+	f.noMarker(d4PeerError, p.log)
+	d4Equal(t, "no relist during stderr flood/errors", f.countWire("tools/list"), 1)
+}
+
+func d4Order13(t *testing.T) {
+	t.Run("sent_read_settles", func(t *testing.T) {
+		f := d4Setup(t)
+		f.scripts(d4Normal("hold"))
+		p := f.gateway(f.lookup(), false)
+		root := f.call(d4Lookup, d4Args)
+		f.receipt(1, 1, "lookup", d4Args)
+		f.intent(root, "session")
+		f.submit("queued", "request", "d4 queued", d4Lookup, d4Args)
+		f.stop(p)
+		f.stopAdmission()
+		f.release(1, 1)
+		p.wait(t, 7*time.Second, 0)
+		d4Equal(t, "in-flight result settled", d4Text(f.childResult(root)), d4Marker)
+		d4Equal(t, "no new send during drain", f.countWire("tools/call"), 1)
+		d4Equal(t, "no replacement during drain", f.countWire("start"), 1)
+		f.snapshot("d4 queued", 0, 0)
+		f.retired(1)
+	})
+	t.Run("not_send_authorized_drains", func(t *testing.T) {
+		f := d4Setup(t)
+		f.scripts(d4Normal())
+		p := f.gateway(f.lookup(), false)
+		release := f.blockIntent()
+		root := f.call(d4Lookup, d4Args)
+		stepWait(t, "picked child parked before intent authorization", f.intentBlocked)
+		f.stop(p)
+		f.stopAdmission()
+		release()
+		p.wait(t, 7*time.Second, 0)
+		d4Equal(t, "picked unsent child drained without result", f.count(`SELECT count(*) FROM arclet_core.task c JOIN arclet_core.attempt a ON a.task_id=c.id
+			WHERE c.parent_id=$1 AND c.kind='tool' AND c.state='ready' AND c.result IS NULL AND a.state='drained'`, root), 1)
+		d4Equal(t, "drain before send", f.countWire("tools/call"), 0)
+		d4Equal(t, "drain did not restart", f.countWire("start"), 1)
+		f.retired(1)
+	})
+	t.Run("TERM_resistant_descendant", func(t *testing.T) {
+		f := d4Setup(t)
+		f.scripts(d4Normal("descendant"))
+		p := f.gateway(f.lookup(), false)
+		root := f.call(d4Lookup, d4Args)
+		f.receipt(1, 1, "lookup", d4Args)
+		f.intent(root, "session")
+		peer := f.peerStart(1)
+		var pid int
+		stepWait(t, "TERM-resistant fixture descendant holding pipes", func() bool {
+			b, err := os.ReadFile(filepath.Join(f.peer, "descendant-1"))
+			if err != nil {
+				return false
+			}
+			pid, err = strconv.Atoi(string(b))
+			if err != nil || pid <= 1 {
+				return false
+			}
+			group, err := unix.Getpgid(pid)
+			return err == nil && group == peer.Group
+		})
+		if peer.PID == pid {
+			t.Fatal("descendant fixture did not fork")
+		}
+		f.stop(p)
+		p.wait(t, 7*time.Second, 0)
+		f.retired(1)
+		stepWait(t, "fixture descendant gone", func() bool { return syscall.Kill(pid, 0) == syscall.ESRCH })
+		d4Equal(t, "no resend during forced cleanup", f.countWire("tools/call"), 1)
+		d4Equal(t, "no restart during forced cleanup", f.countWire("start"), 1)
+	})
+	t.Run("committed_cancel", func(t *testing.T) {
+		f := d4Setup(t)
+		f.scripts(d4Normal("hold"))
+		f.gateway(f.lookup(), false)
+		root := f.call(d4Lookup, d4Args)
+		f.receipt(1, 1, "lookup", d4Args)
+		f.intent(root, "session")
+		beforeCancel := time.Now()
+		stopped, err := cancelTurn(f.ctx, f.client, "http://arclet/session/session", "request")
+		stepMust(t, err)
+		d4Equal(t, "cancelled turn state", stopped.State, "cancelled")
+		peer := f.peerStart(1)
+		// The held call must retire before the ordinary timeout could do it.
+		d4Until(t, "committed Cancel aborted pending I/O", time.Until(beforeCancel.Add(3*time.Second)), func() bool {
+			return syscall.Kill(-peer.Group, 0) == syscall.ESRCH
+		})
+		d4JSONEqual(t, "durable child cancellation", f.childResult(root), `{"cancelled":true}`)
+		d4Equal(t, "no committed answer after Cancel", f.count(`SELECT count(*) FROM arclet_core.entry WHERE task_id=$1 AND kind='answer'`, root), 0)
+		d4Equal(t, "no resend after Cancel", f.countWire("tools/call"), 1)
+		d4Equal(t, "no restart after Cancel", f.countWire("start"), 1)
+	})
+	t.Run("lease_renewal_fence", func(t *testing.T) {
+		f := d4Setup(t)
+		f.shortLease = true // normal renew/watchdog logic, before the 4 s RPC timeout
+		f.scripts(d4Normal("hold"))
+		p := f.gateway(f.lookup(), false)
+		root := f.call(d4Lookup, d4Args)
+		f.receipt(1, 1, "lookup", d4Args)
+		child := f.intent(root, "session")
+		peer := f.peerStart(1)
+
+		lock, err := pgx.Connect(f.ctx, f.dsn)
+		stepMust(t, err)
+		defer lock.Close(f.ctx)
+		tx, err := lock.Begin(f.ctx)
+		stepMust(t, err)
+		defer tx.Rollback(f.ctx)
+		_, err = tx.Exec(f.ctx, `SET LOCAL lock_timeout='500ms'`)
+		stepMust(t, err)
+		_, err = tx.Exec(f.ctx, `SELECT 1 FROM arclet_core.lease WHERE session_id='session' FOR UPDATE`)
+		stepMust(t, err)
+		d4Until(t, "shipping lease renewal blocked by second connection", 2*time.Second, func() bool {
+			return f.count(`SELECT count(*) FROM pg_catalog.pg_stat_activity a
+				WHERE a.datname=current_database() AND a.wait_event_type='Lock'
+				AND a.query='SELECT 1 FROM arclet_core.lease WHERE session_id=$1 FOR UPDATE'
+				AND $1::int=ANY(pg_catalog.pg_blocking_pids(a.pid))`, int(lock.PgConn().PID())) == 1
+		})
+		d4Until(t, "lease self-fence retired in-flight peer before call timeout", 2*time.Second, func() bool {
+			return syscall.Kill(-peer.Group, 0) == syscall.ESRCH
+		})
+		// Do not let the gateway repick after releasing the DB lock. The
+		// lease-loss path must leave the original attempt for reconciliation.
+		f.stop(p)
+		f.stopAdmission()
+		stepMust(t, tx.Rollback(f.ctx))
+		p.wait(t, 7*time.Second, 0)
+		d4Equal(t, "lease loss left original attempt unsettled", f.count(`SELECT count(*) FROM arclet_core.task c JOIN arclet_core.attempt a ON a.task_id=c.id
+			WHERE c.id=$1 AND c.state='running' AND c.result IS NULL AND a.attempt_no=1 AND a.state='running'`, child), 1)
+		d4Equal(t, "no stale answer on lease loss", f.count(`SELECT count(*) FROM arclet_core.entry WHERE task_id=$1 AND kind='answer'`, root), 0)
+		f.snapshot("d4 read", 1, 0)
+		d4Equal(t, "no resend after lease loss", f.countWire("tools/call"), 1)
+		d4Equal(t, "no restart after lease loss", f.countWire("start"), 1)
+	})
+}
+
+func d4Protocol(t *testing.T, modes ...string) {
+	t.Helper()
+	for _, mode := range modes {
+		t.Run(mode, func(t *testing.T) {
+			f := d4Setup(t)
+			f.scripts(d4Normal(mode), d4Normal())
+			f.gateway(f.lookup(), false)
+			root := f.call(d4Lookup, d4Args)
+			f.receipt(1, 1, "lookup", d4Args)
+			// §3.2 requires retirement and §4.4 requires a fixed refusal, but
+			// does not name a protocol-refusal code. Do not invent one. Require
+			// paired failure, no acceptance of bogus data, no retry/send and
+			// retirement ahead of the 4 s ordinary timeout fallback.
+			ev := f.peerStart(1)
+			d4Until(t, "protocol violation retired designated generation", 3*time.Second, func() bool {
+				return syscall.Kill(-ev.Group, 0) == syscall.ESRCH && syscall.Kill(ev.PID, 0) == syscall.ESRCH
+			})
+			stepWait(t, "protocol refusal settlement", func() bool {
+				return f.count(`SELECT count(*) FROM arclet_core.task WHERE id=$1 AND state='done'`, root) == 1
+			})
+			m := f.snapshot("d4 read", 1, 1)
+			var refusal map[string]string
+			stepMust(t, json.Unmarshal([]byte(m.replies[0].Content), &refusal))
+			if len(refusal) != 1 || refusal["error"] == "" || refusal["error"] == "mcp_timeout" {
+				t.Fatal("malformed or unmatched reply did not settle a protocol refusal")
+			}
+			d4Equal(t, "no response to unsolicited request", f.countWire(""), 0)
+			f.childError(root, "d4 read", refusal["error"])
+			f.noMarker(d4Marker)
+			f.noMarker(d4PeerError)
+			d4Equal(t, "no retry of rejected read", f.countWire("tools/call"), 1)
+			d4Equal(t, "no eager respawn after protocol refusal", f.countWire("start"), 1)
+		})
+	}
+}
+
+func d4N6(t *testing.T) {
+	f := d4Setup(t)
+	f.scripts(d4Normal("flood", "ok"))
+	f.gateway(f.lookup(), false)
+	first := f.call(d4Lookup, d4Args)
+	f.success(first, "d4 read", d4Marker, "d4 answer: peer read")
+	second := f.submit("second", "request", "d4 after flood", d4Lookup, d4Args)
+	f.success(second, "d4 after flood", d4Marker, "d4 answer: peer read")
+	f.receipt(1, 2, "lookup", d4Args)
+	flood := d4Select(f.trace(1), "flood")
+	d4Equal(t, "notification flood trace", len(flood), 1)
+	d4Equal(t, "notifications written before reply", flood[0].Call, 8192)
+	d4Equal(t, "flood is ignored; no relist", f.countWire("tools/list"), 1)
+	d4Equal(t, "flood is ignored; no replacement", f.countWire("start"), 1)
+	d4Equal(t, "flood is ignored; no extra send", f.countWire("tools/call"), 2)
+	f.noMarker(d4Rejected)
+}
+
+func d4N7(t *testing.T) {
+	for _, limit := range []string{"raw_count", "effective_count", "declaration_bytes"} {
+		for over := 0; over <= 1; over++ {
+			t.Run(fmt.Sprintf("%s_plus_%d", limit, over), func(t *testing.T) {
+				script := d4Normal()
+				policy := map[string]string{"lookup": "safe"}
+				var wantBytes int
+				switch limit {
+				case "raw_count", "effective_count":
+					max := 32
+					if limit == "effective_count" {
+						max = 8
+					}
+					for i := 1; i < max+over; i++ {
+						name := fmt.Sprintf("t%02d", i)
+						script.Tools = append(script.Tools, d4Tool{Name: name, Schema: json.RawMessage(d4SmallSchema)})
+						if limit == "effective_count" {
+							policy[name] = "safe"
+						}
+					}
+				case "declaration_bytes":
+					// Independently measure the array of provider declarations,
+					// including brackets; §3.1's 4 KiB bound is for declarations,
+					// not the wire catalog or launch configuration.
+					wantBytes = 4096 + over
+					empty := []d4Object{{"type": "function", "function": d4Object{"name": d4Lookup, "parameters": script.Tools[0].Schema, "description": ""}}}
+					script.Tools[0].Description = strings.Repeat("d", wantBytes-len(d4JSON(empty)))
+				}
+				if over != 0 {
+					d4RefusedScript(t, script, policy, "tools/list")
+					return
+				}
+				f := d4Setup(t)
+				f.scripts(script)
+				f.gateway(f.config(policy), false)
+				root := f.call(d4Lookup, d4Args)
+				m := f.success(root, "d4 read", d4Marker, "d4 answer: peer read")
+				var names []string
+				for name := range policy {
+					names = append(names, "mcp__catalog__"+name)
+				}
+				d4Same(t, "exact catalog-bound offers", m.initial[0].names, d4Sorted(names))
+				if wantBytes != 0 {
+					d4Equal(t, "serialized MCP declarations at limit", len(d4JSON(m.initial[0].tools)), wantBytes)
+				}
+				f.receipt(1, 1, "lookup", d4Args)
+				d4Equal(t, "one at-ceiling intent", f.intents(root, d4Lookup), 1)
+			})
+		}
+	}
+	t.Run("missing_safe_name", func(t *testing.T) {
+		d4RefusedScript(t, d4Normal(), map[string]string{"lookup": "safe", "missing": "safe"}, "tools/list")
+	})
+	t.Run("missing_tools_capability", func(t *testing.T) {
+		script := d4Normal()
+		script.Startup = "no-tools-capability"
+		d4RefusedScript(t, script, nil, "initialize")
+	})
+}
+
+func d4N8(t *testing.T) {
+	for _, size := range []int{d4FrameLimit, d4FrameLimit + 1} {
+		t.Run(strconv.Itoa(size), func(t *testing.T) {
+			f := d4Setup(t)
+			script := d4Normal()
+			script.Frame = size
+			f.scripts(script)
+			config := f.lookup()
+			if size > d4FrameLimit {
+				f.noStartup(f.start(&config, false), 23)
+				f.retired(1)
+			} else {
+				f.gateway(config, false)
+				f.success(f.call(d4Lookup, d4Args), "d4 read", d4Marker, "d4 answer: peer read")
+				f.receipt(1, 1, "lookup", d4Args)
+			}
+			frames := d4Select(f.trace(1), "frame")
+			d4Equal(t, "exercised startup frame vector", len(frames), 1)
+			d4Equal(t, "startup frame bytes excluding LF", frames[0].NumBytes, size)
+			d4Equal(t, "startup only listed once", f.countWire("tools/list"), 1)
+		})
+	}
+}

@@ -1,0 +1,59 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"reflect"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+func TestACPEditorUnresolvedLoad(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	const session = "busy"
+	const receipt = `"sessionId":"busy","requestId":"pending-id"`
+	var requests atomic.Int32
+	client := &http.Client{Transport: tuiRoundTripper(func(r *http.Request) (*http.Response, error) {
+		if requests.Add(1) != 1 || r.Method != http.MethodGet ||
+			r.URL.RequestURI() != "/session/busy/history/page" || len(r.Header.Values(editorTokenHeader)) != 0 {
+			t.Error("unresolved load made a gateway call other than its plain history read")
+			return nil, io.ErrUnexpectedEOF
+		}
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{"turns":[
+			{"request":"pending-id","prompt":"previous question","state":"running","text":"draft"}
+		]}`))}, nil
+	})}
+	p, _ := startACP(t, ctx, client)
+	p.write(map[string]any{"jsonrpc": "2.0", "id": 3, "method": "session/load", "params": map[string]any{
+		"sessionId": session, "cwd": "/",
+		"mcpServers": json.RawMessage(`[{"type":"acp","name":"t3-code","serverId":"t3-code"}]`),
+	}})
+	loaded := p.until(3)
+	if !bytes.Contains(loaded[0], []byte(receipt)) ||
+		!bytes.Contains(loaded[0], []byte(`"arclet.dev/loadedSession":"busy"`)) ||
+		!reflect.DeepEqual(p.replayed(session, loaded[1:]), []string{"user_message_chunk:previous question"}) {
+		t.Fatal("offered load lost the original recovery ID or changed replay")
+	}
+	p.prompt(4, session)
+	refused := p.until(4)
+	var response struct {
+		Error struct {
+			Message string
+			Data    acpTurnRef
+		}
+	}
+	if len(refused) != 1 || json.Unmarshal(refused[0], &response) != nil ||
+		response.Error.Data != (acpTurnRef{Session: session, Request: "pending-id"}) ||
+		response.Error.Message != "Session has an active or unresolved turn (request pending-id)" {
+		t.Fatal("prompt did not refuse with the original recovery ID")
+	}
+	if got := requests.Load(); got != 1 {
+		t.Fatalf("gateway calls = %d; want only the history read", got)
+	}
+}

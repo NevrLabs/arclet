@@ -1,0 +1,128 @@
+package engine
+
+import (
+	"context"
+	"encoding/json"
+	"net"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+type nextAckTrace struct {
+	root  int64
+	armed atomic.Int32
+}
+
+func (tr *nextAckTrace) TraceQueryStart(ctx context.Context, conn *pgx.Conn, q pgx.TraceQueryStartData) context.Context {
+	if !strings.HasPrefix(q.SQL, "UPDATE arclet_core.task SET phase=phase+1, checkpoint=$2, crash_count=0, state='ready',") ||
+		len(q.Args) != 2 || q.Args[0] != tr.root {
+		return ctx
+	}
+	if wire, ok := conn.PgConn().Conn().(*spawnOrderConn); ok {
+		wire.armed.Store(true)
+		tr.armed.Add(1)
+	}
+	return ctx
+}
+
+func (*nextAckTrace) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
+
+func TestEditorNextLostAck(t *testing.T) {
+	ctx := t.Context()
+	dsn := newDB(t)
+	e := newEngine(t, dsn, "worker", fastLimits())
+	read := newEngine(t, dsn, "observer", fastLimits())
+	must(t, e.CreateSession(ctx, "s"))
+	root, err := e.SubmitTurn(ctx, "s", "r", "Next receipt fixture", "")
+	must(t, err)
+	lease, err := e.Acquire(ctx, "s")
+	must(t, err)
+	defer lease.Release(ctx)
+
+	deadline := time.Now().Add(30 * time.Second)
+	e.EditorReady = func(_ context.Context, session string, id int64) time.Time {
+		if session == "s" && id == root {
+			return deadline
+		}
+		return time.Time{}
+	}
+	e.EditorDeclarationCurrent = func(session string, id int64, original time.Time) bool {
+		return session == "s" && id == root && original.Equal(deadline) && time.Now().Before(deadline)
+	}
+	e.Tools[editorToolName] = schemaTool("safe", func(context.Context, json.RawMessage, string) (any, error) {
+		t.Error("reserved registry entry executed")
+		return nil, nil
+	})
+	model := &toolModel{step: func(msgs []wireMsg) (string, string) {
+		if len(msgs) == 1 {
+			return "", "[" + callJSON("exact", editorToolName, "{}") + "]"
+		}
+		return oneRound()(msgs)
+	}}
+	e.Model = model
+
+	var dropped atomic.Int32
+	trace := &nextAckTrace{root: root}
+	cfg := e.Pool.Config()
+	cfg.ConnConfig.Tracer = trace
+	dial := cfg.ConnConfig.DialFunc
+	cfg.ConnConfig.DialFunc = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		conn, err := dial(ctx, network, addr)
+		if err != nil {
+			return nil, err
+		}
+		return &spawnOrderConn{dropCommitReply: dropCommitReply{Conn: conn, dropped: &dropped}}, nil
+	}
+	pool, err := pgxpool.NewWithConfig(ctx, cfg)
+	must(t, err)
+	t.Cleanup(pool.Close)
+	e.Pool = pool
+
+	pick := func(phase, attempt int) *task {
+		t.Helper()
+		picked, err := lease.pick(ctx)
+		must(t, err)
+		if picked == nil || picked.id != root || picked.phase != phase || picked.attempt != attempt {
+			t.Fatalf("expected original root at phase %d attempt %d", phase, attempt)
+		}
+		return picked
+	}
+	if err := lease.runAdmission(ctx, pick(0, 1)); err == nil {
+		t.Fatal("lost Next COMMIT reply reported success")
+	}
+	wantEq(t, "armed exact Next", trace.armed.Load(), int32(1))
+	wantEq(t, "dropped exact Next COMMIT reply", dropped.Load(), int32(1))
+	wantEq(t, "model requests before continuation", model.requests(), 1)
+	wantEq(t, "first model declaration count", len(model.reqs[0].Tools), 1)
+	wantEq(t, "first model declarations", model.reqs[0].Tools[0].Function.Name, editorToolName)
+	wantEq(t, "committed pending batch despite lost reply", q[bool](t, read, `SELECT
+		state='ready' AND phase=1 AND checkpoint->>'steps'='1'
+		AND checkpoint->'pending'->0->>'id'='exact'
+		AND checkpoint->'pending'->0->'function'->>'name'=$2
+		FROM arclet_core.task WHERE id=$1`, root, editorToolName), true)
+	wantEq(t, "first attempt committed", attempts(t, read, root), "done")
+	wantEq(t, "unacknowledged batch confers no origin", len(lease.editorBatch), 0)
+	wantEq(t, "claim still bound to the original root", lease.editorRoot, root)
+
+	// No new lease or retry: phase arithmetic and custody both still pass.
+	pending := pick(1, 2)
+	if !e.EditorDeclarationCurrent("s", root, lease.editorDeadline) {
+		t.Fatal("fixture custody expired before continuation")
+	}
+	must(t, lease.runAdmission(ctx, pending))
+	wantEq(t, "no child spawned from the unacknowledged batch", q[int](t, read,
+		`SELECT count(*)::int FROM arclet_core.task WHERE parent_id=$1`, root), 0)
+	wantEq(t, "no intent", q[int](t, read, `SELECT count(*)::int FROM arclet_core.intent`), 0)
+	wantEq(t, "no confirmed child receipt", lease.editorChild, int64(0))
+	wantEq(t, "allowance unspent", lease.editorSpawnSpent, false)
+	wantEq(t, "one resumed model request", model.requests(), 2)
+	wantEq(t, "continuation has no editor declaration", len(model.reqs[1].Tools), 0)
+	wantJSON(t, read, root, `{"text":"exact={\"error\":\"tool not offered\"}"}`)
+	wantEq(t, "one answer on the original root", q[int](t, read,
+		`SELECT count(*)::int FROM arclet_core.entry WHERE task_id=$1 AND kind='answer'`, root), 1)
+}

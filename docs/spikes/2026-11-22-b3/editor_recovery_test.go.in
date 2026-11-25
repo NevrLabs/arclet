@@ -1,0 +1,67 @@
+package engine
+
+import (
+	"encoding/json"
+	"testing"
+)
+
+func TestRecoverSettledEditorResult(t *testing.T) {
+	const projection = `{"providers":[{"label":"B3 recovery fixture","canRunChildTask":true}]}`
+	ctx := t.Context()
+	dsn := newDB(t)
+	first := newEngine(t, dsn, "first", fastLimits())
+	second := newEngine(t, dsn, "second", fastLimits())
+	must(t, first.CreateSession(ctx, "s"))
+	id, err := first.SubmitTurn(ctx, "s", "r", "first prompt", "")
+	must(t, err)
+	lease, err := first.Acquire(ctx, "s")
+	must(t, err)
+	root, err := lease.pick(ctx)
+	must(t, err)
+	if root == nil || root.id != id {
+		t.Fatal("fixture root was not picked")
+	}
+	calls := json.RawMessage("[" + callJSON("editor", editorToolName, "{}") + "]")
+	st := turnState{Steps: 1, Msgs: []message{{Role: "assistant", ToolCalls: calls}}}
+	must(t, json.Unmarshal(calls, &st.Pending))
+	must(t, lease.finish(ctx, root, Spawn(st, "tool", toolInput{
+		Tool: editorToolName, Args: json.RawMessage(`{}`),
+	}), nil))
+	child, err := lease.pick(ctx)
+	must(t, err)
+	if child == nil || child.kind != "tool" || child.parent == nil || *child.parent != id {
+		t.Fatal("fixture editor child was not picked")
+	}
+	// Inject the synthetic projection at the real finish boundary, not a tool invocation.
+	must(t, lease.finish(ctx, child, Done(json.RawMessage(projection)), nil))
+	wantJSON(t, second, child.id, projection)
+	wantEq(t, "root ready with committed signal", q[bool](t, second, `SELECT state='ready'
+		AND wait_result='child' AND signal_value=$2::jsonb FROM arclet_core.task WHERE id=$1`, id, projection), true)
+
+	expire(t, first, "s")
+	takeover, err := second.Acquire(ctx, "s")
+	must(t, err)
+	if takeover.Gen <= lease.Gen {
+		t.Fatal("lease did not advance")
+	}
+	model := &toolModel{step: func(msgs []wireMsg) (string, string) {
+		if len(msgs) != 3 || msgs[0].Role != "user" || msgs[0].Content != "first prompt" ||
+			msgs[1].Role != "assistant" || canonical(string(msgs[1].ToolCalls)) != canonical(string(calls)) ||
+			msgs[2].Role != "tool" || msgs[2].ToolCallID != "editor" || canonical(msgs[2].Content) != canonical(projection) {
+			t.Error("resumed model request did not pair the original call with exactly one committed projection")
+		}
+		return "recovered answer", ""
+	}}
+	second.Model = model
+	must(t, takeover.Drive(ctx))
+	wantEq(t, "resumed model requests", model.requests(), 1)
+	const answer = `{"text":"recovered answer"}`
+	wantJSON(t, second, id, answer)
+	wantJSON(t, second, child.id, projection)
+	wantEq(t, "no new child", q[int](t, second, `SELECT count(*)::int FROM arclet_core.task WHERE parent_id=$1`, id), 1)
+	wantEq(t, "completed child not picked again", attempts(t, second, child.id), "done")
+	wantEq(t, "exactly one original answer and its outbox", q[bool](t, second, `SELECT count(*)=1
+		AND count(*) FILTER (WHERE o.id IS NOT NULL AND e.body=$2::jsonb)=1
+		FROM arclet_core.entry e LEFT JOIN arclet_core.outbox o ON o.entry_id=e.id
+		WHERE e.task_id=$1 AND e.kind='answer'`, id, answer), true)
+}

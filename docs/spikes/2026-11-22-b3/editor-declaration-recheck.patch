@@ -1,0 +1,83 @@
+--- a/cmd/arclet/editor_declaration_test.go
++++ b/cmd/arclet/editor_declaration_test.go
+@@ -47,27 +47,37 @@
+ 		`{"id":"sibling","type":"function","function":{"name":"ordinary","arguments":"{\"control\":true}"}}]`)
+ }
+ 
+-// This query follows claimEditor and precedes construction of the model
+-// request. The tracer pauses only the first note lookup for this fixture root.
++// The first root lock after the claim belongs to the declaration fence.
++// Thread the identity through that connection to COMMIT's end trace.
+ type declarationRevokeBarrier struct {
++	root             atomic.Int64
++	conn             atomic.Pointer[pgx.Conn]
+ 	entered, release chan struct{}
+-	once             sync.Once
+-}
+-
+-func (b *declarationRevokeBarrier) TraceQueryStart(ctx context.Context, _ *pgx.Conn, q pgx.TraceQueryStartData) context.Context {
+-	if strings.Contains(q.SQL, "result ? 'note'") && len(q.Args) == 3 && q.Args[0] == "revoked" {
+-		b.once.Do(func() {
+-			close(b.entered)
+-			select {
+-			case <-b.release:
+-			case <-ctx.Done():
+-			}
+-		})
++}
++
++type declarationCommitTraceKey struct{}
++
++func (b *declarationRevokeBarrier) TraceQueryStart(ctx context.Context, c *pgx.Conn, q pgx.TraceQueryStartData) context.Context {
++	if q.SQL == "SELECT state FROM arclet_core.task WHERE id=$1 FOR NO KEY UPDATE" && len(q.Args) == 1 {
++		if root, ok := q.Args[0].(int64); ok && root > 0 && b.root.CompareAndSwap(root, 0) {
++			b.conn.Store(c)
++		}
++	}
++	if q.SQL == "commit" && b.conn.CompareAndSwap(c, nil) {
++		return context.WithValue(ctx, declarationCommitTraceKey{}, true)
+ 	}
+ 	return ctx
+ }
+ 
+-func (*declarationRevokeBarrier) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {
++func (b *declarationRevokeBarrier) TraceQueryEnd(ctx context.Context, _ *pgx.Conn, q pgx.TraceQueryEndData) {
++	if ctx.Value(declarationCommitTraceKey{}) != true || q.Err != nil || q.CommandTag.String() != "COMMIT" {
++		return
++	}
++	close(b.entered)
++	select {
++	case <-b.release:
++	case <-ctx.Done():
++	}
+ }
+ 
+ func TestEditorDeclarationHTTP(t *testing.T) {
+@@ -296,17 +306,24 @@
+ 		check(t, plain, "plain", false, time.Time{})
+ 		check(t, owned, "confirmed", true, time.Time{})
+ 	})
+-	t.Run("revoke_after_claim", func(t *testing.T) {
++	t.Run("revoke_between_declaration_checks", func(t *testing.T) {
+ 		defer unblock()
++		started := time.Now()
+ 		root := admit(t, "revoked", "revoked", token)
++		barrier.root.Store(root)
+ 		poll(t, "POST", "revoked", "revoked")
+ 		select {
+ 		case <-barrier.entered:
+-		case <-ctx.Done():
+-			t.Fatal("root did not reach the post-claim barrier")
++		case <-time.After(5 * time.Second):
++			t.Fatal("exact declaration COMMIT did not reach its end trace")
+ 		}
+ 		call(t, "POST", "/session/revoked/revoked/editor/revoke", "", token, 204)
+ 		call(t, "POST", "/session/revoked/revoked/live", "", token, 404)
++		var running bool
++		stepMust(t, pool.QueryRow(ctx, `SELECT state='running' AND phase=0 FROM arclet_core.task WHERE id=$1`, root).Scan(&running))
++		if !running || len(requests) != 0 || !time.Now().Before(started.Add(editorAdmissionWindow)) {
++			t.Fatal("revocation was not observed before expiry on the original running root and before model open")
++		}
+ 		unblock()
+ 		check(t, root, "revoked", false, time.Time{})
+ 	})

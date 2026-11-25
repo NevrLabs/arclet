@@ -1,0 +1,362 @@
+waiting for server to start.... done
+server started
+2e43aa53f342f67564eabf90c15caa7169819baa56c3ba954a26f1719dc4525f  cmd/arclet/main_test.go
+517b16ba5849616b3649ee586d21d4c83e1d30830d6171be8c5c926c51f2b5f8  cmd/arclet/main.go
+8c4cd215408d6100ff081701ba06c5fbdb3854a8fc9f179e6ea28345686b6e46  cmd/arclet/skill_test.go
+a81397355db244dfb7ba204de434b618c086ce3893844b6e22c0a27b1a7c4215  cmd/arclet/skill.go
+6e3b38832c4d659a9adf529c524fc1e465c3b093a52af7d987db2504ff4fca55  cmd/arclet/tui_test.go
+95be262dabadf5f845e52014ff49c61caf5c7666b13f4ec58bcbae3e14c08220  cmd/arclet/tui.go
+e8072f405f926996c676bafa6dc91859d4778a87af7d237a307eb032126eefc5  internal/engine/conversation_test.go
+cd1d84c8651793e686ea33d78e256fb23b553440ed976a4d3342821f5be9192a  internal/engine/conversation.go
+3747db4fa243e57948d2dc13516b3c032c60a96af4d4bd0764d60985b6b21258  internal/engine/engine_test.go
+4fbe5df8079b11d05a3deaff7bcc8cd774ad1f605872d38ba29cb480eb8d98b3  internal/engine/engine.go
+9656e22f3bbb8ffbc5817cd5c07ad88d0e11efdb91e4d6655e074a0e27614d20  internal/engine/helpers_test.go
+2c17b917f32de9f6acce2f5df359d236f437a1e0b6a8cf4db7943c04241bd387  internal/engine/run.go
+d96771ce5b92f8f337f38b07b68e185892cd07b2a0da4b67b4f791a6127d189b  internal/engine/s2_test.go
+d67fb88ce95c67ef298bcd068961f2cb00f2c76a9970a01e05273222a42b0b66  internal/engine/schema.sql
+080c3aecfb80c8eecee81974f1fce2d84d0e3f62bda6ddc5572df2277cb13f8d  internal/openai/client_test.go
+80d9c138d89492e36b6a480c01e4f66097112e57dd751d2f47eb3ac647f81956  internal/openai/client.go
+ea3f9c9e67d97f753c01fa5dda16da30ee91f4d455f9d29b150358f3bcfa977d  internal/secrets/store_test.go
+c8bd58e4e31096b1a80802ec4a69afe63722f3b3b931705174a1e099abd60ccf  internal/secrets/store.go
+6fb7aa3e988300daa286a82a163822d05ebc5a0dee33e45131ea5637fcca9dc4  go.mod
+de3e6f3bd14cef3ee88695c7f3ebea74e5bfefbced47f2b3113d8c4b0be7f5b4  go.sum
+bef38cfae1ff0984c9f49975f0b0b8ed02defc94345733b4edbedf1d243fde50  docs/plans/preview-smoke.py
+9261acce5253c7df11fae59540d16ca2212074c705390abdb719a5868dd489ea  docs/plans/tui-smoke.py
+all modules verified
+=== RUN   TestSocketPathUsesCleanHome
+--- PASS: TestSocketPathUsesCleanHome (0.00s)
+=== RUN   TestReadSkill
+=== RUN   TestReadSkill/valid
+=== RUN   TestReadSkill/CRLF_and_BOM
+=== RUN   TestReadSkill/opaque_frontmatter
+=== RUN   TestReadSkill/size_limit
+=== RUN   TestReadSkill/oversize
+=== RUN   TestReadSkill/invalid_UTF-8
+=== RUN   TestReadSkill/NUL
+=== RUN   TestReadSkill/no_frontmatter
+=== RUN   TestReadSkill/not_an_opening_fence
+=== RUN   TestReadSkill/not_a_closing_fence
+=== RUN   TestReadSkill/empty_body
+--- PASS: TestReadSkill (0.00s)
+    --- PASS: TestReadSkill/valid (0.00s)
+    --- PASS: TestReadSkill/CRLF_and_BOM (0.00s)
+    --- PASS: TestReadSkill/opaque_frontmatter (0.00s)
+    --- PASS: TestReadSkill/size_limit (0.00s)
+    --- PASS: TestReadSkill/oversize (0.00s)
+    --- PASS: TestReadSkill/invalid_UTF-8 (0.00s)
+    --- PASS: TestReadSkill/NUL (0.00s)
+    --- PASS: TestReadSkill/no_frontmatter (0.00s)
+    --- PASS: TestReadSkill/not_an_opening_fence (0.00s)
+    --- PASS: TestReadSkill/not_a_closing_fence (0.00s)
+    --- PASS: TestReadSkill/empty_body (0.00s)
+=== RUN   TestReadSkillRejectsEscape
+--- PASS: TestReadSkillRejectsEscape (0.00s)
+=== RUN   TestReadSkillRejectsLinkedSkillsDirectory
+--- PASS: TestReadSkillRejectsLinkedSkillsDirectory (0.00s)
+=== RUN   TestReadSkillRejectsNonRegular
+--- PASS: TestReadSkillRejectsNonRegular (0.00s)
+=== RUN   TestTUIRecentHistory
+--- PASS: TestTUIRecentHistory (0.00s)
+=== RUN   TestTUISubmissionUncertainty
+=== RUN   TestTUISubmissionUncertainty/lost_acknowledgment,_committed
+=== RUN   TestTUISubmissionUncertainty/lost_acknowledgment,_not_found
+=== RUN   TestTUISubmissionUncertainty/accepted,_wait_failed
+--- PASS: TestTUISubmissionUncertainty (0.00s)
+    --- PASS: TestTUISubmissionUncertainty/lost_acknowledgment,_committed (0.00s)
+    --- PASS: TestTUISubmissionUncertainty/lost_acknowledgment,_not_found (0.00s)
+    --- PASS: TestTUISubmissionUncertainty/accepted,_wait_failed (0.00s)
+=== RUN   TestTUIHistoryFailureBlocksSubmission
+--- PASS: TestTUIHistoryFailureBlocksSubmission (0.00s)
+PASS
+ok  	github.com/NevrLabs/arclet/cmd/arclet	0.520s
+=== RUN   TestConversationSurvivesReopen
+--- PASS: TestConversationSurvivesReopen (0.10s)
+=== RUN   TestAdmittedTurnKeepsSkillOnRetry
+--- PASS: TestAdmittedTurnKeepsSkillOnRetry (0.06s)
+=== RUN   TestAdmission
+--- PASS: TestAdmission (0.06s)
+=== RUN   TestAdmissionRollsBackIfOutboxFails
+--- PASS: TestAdmissionRollsBackIfOutboxFails (0.06s)
+=== RUN   TestSignals
+=== RUN   TestSignals/early,_duplicate,_closed,_late
+=== RUN   TestSignals/an_old_approval_cannot_satisfy_a_new_wait
+=== RUN   TestSignals/not_found
+=== RUN   TestSignals/approval_bound_to_the_argument_hash
+=== RUN   TestSignals/an_early_approval_with_the_wrong_hash_is_not_consumed
+=== RUN   TestSignals/wrong_and_right_early_approvals_both_arrive_before_the_wait
+=== RUN   TestSignals/Bound_with_an_empty_hash_faults_instead_of_matching_an_unbound_early_signal
+=== RUN   TestSignals/an_early_approval_with_the_right_hash_is_consumed
+--- PASS: TestSignals (0.07s)
+    --- PASS: TestSignals/early,_duplicate,_closed,_late (0.00s)
+    --- PASS: TestSignals/an_old_approval_cannot_satisfy_a_new_wait (0.00s)
+    --- PASS: TestSignals/not_found (0.00s)
+    --- PASS: TestSignals/approval_bound_to_the_argument_hash (0.00s)
+    --- PASS: TestSignals/an_early_approval_with_the_wrong_hash_is_not_consumed (0.00s)
+    --- PASS: TestSignals/wrong_and_right_early_approvals_both_arrive_before_the_wait (0.00s)
+    --- PASS: TestSignals/Bound_with_an_empty_hash_faults_instead_of_matching_an_unbound_early_signal (0.00s)
+    --- PASS: TestSignals/an_early_approval_with_the_right_hash_is_consumed (0.00s)
+=== RUN   TestTimeoutRacesSignal
+=== RUN   TestTimeoutRacesSignal/signal_locks_the_task_first
+=== RUN   TestTimeoutRacesSignal/timeout_locks_the_task_first
+--- PASS: TestTimeoutRacesSignal (0.78s)
+    --- PASS: TestTimeoutRacesSignal/signal_locks_the_task_first (0.33s)
+    --- PASS: TestTimeoutRacesSignal/timeout_locks_the_task_first (0.33s)
+=== RUN   TestLeaseFence
+=== RUN   TestLeaseFence/fence_after_expiry_fails
+=== RUN   TestLeaseFence/commit_queued_before_expiry_and_granted_after_it_is_rejected
+=== RUN   TestLeaseFence/renewal_queued_before_expiry_and_granted_after_it_is_rejected
+=== RUN   TestLeaseFence/acquire_queued_before_expiry_succeeds_after_it
+=== RUN   TestLeaseFence/stale_generation_of_the_same_runtime_is_fenced;_its_delayed_release_changes_nothing
+=== RUN   TestLeaseFence/acquire_needs_an_existing_lease_row
+=== RUN   TestLeaseFence/transaction_timeout_cuts_a_held_transaction
+    engine_test.go:455: held transaction cut after 502ms (limit 500ms); lease row free
+--- PASS: TestLeaseFence (3.99s)
+    --- PASS: TestLeaseFence/fence_after_expiry_fails (0.31s)
+    --- PASS: TestLeaseFence/commit_queued_before_expiry_and_granted_after_it_is_rejected (1.02s)
+    --- PASS: TestLeaseFence/renewal_queued_before_expiry_and_granted_after_it_is_rejected (1.02s)
+    --- PASS: TestLeaseFence/acquire_queued_before_expiry_succeeds_after_it (1.03s)
+    --- PASS: TestLeaseFence/stale_generation_of_the_same_runtime_is_fenced;_its_delayed_release_changes_nothing (0.02s)
+    --- PASS: TestLeaseFence/acquire_needs_an_existing_lease_row (0.00s)
+    --- PASS: TestLeaseFence/transaction_timeout_cuts_a_held_transaction (0.52s)
+=== RUN   TestLeaseLockOrders
+=== RUN   TestLeaseLockOrders/a_commit_holding_the_fence_makes_the_takeover_wait_for_its_COMMIT
+=== RUN   TestLeaseLockOrders/a_takeover_holding_the_row_fences_the_queued_commit_by_generation
+--- PASS: TestLeaseLockOrders (1.14s)
+    --- PASS: TestLeaseLockOrders/a_commit_holding_the_fence_makes_the_takeover_wait_for_its_COMMIT (0.52s)
+    --- PASS: TestLeaseLockOrders/a_takeover_holding_the_row_fences_the_queued_commit_by_generation (0.53s)
+=== RUN   TestSelfFence
+=== RUN   TestSelfFence/renewals_keep_the_lease
+=== RUN   TestSelfFence/one_failed_renewal_fences_at_once
+    engine_test.go:641: renewal failed at +2.004s; fenced 153ms after it started; tool killed 1ms after the fence
+=== RUN   TestSelfFence/a_renewal_hanging_past_ttl/2_fences_at_ttl/2
+    engine_test.go:669: renewal hung from +1 s; fenced at +1.501s; tool killed 2ms after the fence
+--- PASS: TestSelfFence (5.60s)
+    --- PASS: TestSelfFence/renewals_keep_the_lease (1.51s)
+    --- PASS: TestSelfFence/one_failed_renewal_fences_at_once (2.17s)
+    --- PASS: TestSelfFence/a_renewal_hanging_past_ttl/2_fences_at_ttl/2 (1.82s)
+=== RUN   TestAttemptsReconcile
+=== RUN   TestAttemptsReconcile/live_partitioned_old_owner
+=== RUN   TestAttemptsReconcile/same_runtime_reacquiring_closes_its_attempt_once
+--- PASS: TestAttemptsReconcile (0.08s)
+    --- PASS: TestAttemptsReconcile/live_partitioned_old_owner (0.01s)
+    --- PASS: TestAttemptsReconcile/same_runtime_reacquiring_closes_its_attempt_once (0.00s)
+=== RUN   TestCrashLimit
+--- PASS: TestCrashLimit (0.06s)
+=== RUN   TestDrain
+=== RUN   TestDrain/a_drain_requested_while_pick_waits_on_a_row_starts_nothing
+=== RUN   TestDrain/drain_mid-stream_flushes_the_tail,_keeps_the_crash_count,_then_resumes
+--- PASS: TestDrain (0.18s)
+    --- PASS: TestDrain/a_drain_requested_while_pick_waits_on_a_row_starts_nothing (0.01s)
+    --- PASS: TestDrain/drain_mid-stream_flushes_the_tail,_keeps_the_crash_count,_then_resumes (0.11s)
+=== RUN   TestReplay
+=== RUN   TestReplay/safe_tool_reruns
+=== RUN   TestReplay/unsafe_tool_returns_interrupted
+=== RUN   TestReplay/unsafe_then_safe
+=== RUN   TestReplay/safe_then_unsafe
+=== RUN   TestReplay/version_change_without_declared_compatibility
+=== RUN   TestReplay/declared_compatible,_safe_both_times
+=== RUN   TestReplay/tool_removed
+--- PASS: TestReplay (0.10s)
+    --- PASS: TestReplay/safe_tool_reruns (0.01s)
+    --- PASS: TestReplay/unsafe_tool_returns_interrupted (0.01s)
+    --- PASS: TestReplay/unsafe_then_safe (0.01s)
+    --- PASS: TestReplay/safe_then_unsafe (0.01s)
+    --- PASS: TestReplay/version_change_without_declared_compatibility (0.01s)
+    --- PASS: TestReplay/declared_compatible,_safe_both_times (0.01s)
+    --- PASS: TestReplay/tool_removed (0.01s)
+=== RUN   TestStreamThresholds
+=== RUN   TestStreamThresholds/size:_reads_stop_at_exactly_64_KiB
+=== RUN   TestStreamThresholds/ceiling:_a_chunk_may_overshoot,_the_buffer_stays_under_128_KiB
+=== RUN   TestStreamThresholds/age:_reads_stop_5_s_after_the_oldest_uncommitted_byte
+    engine_test.go:1121: stopped reading with 5000 bytes buffered, oldest 5000 ms old
+--- PASS: TestStreamThresholds (8.19s)
+    --- PASS: TestStreamThresholds/size:_reads_stop_at_exactly_64_KiB (0.54s)
+    --- PASS: TestStreamThresholds/ceiling:_a_chunk_may_overshoot,_the_buffer_stays_under_128_KiB (0.53s)
+    --- PASS: TestStreamThresholds/age:_reads_stop_5_s_after_the_oldest_uncommitted_byte (7.05s)
+=== RUN   TestStreamCancelDeadline
+    engine_test.go:1178: engine cancel 10.002s and fake-model context cancelled 10.002s after the stop; blocker released 10.301s after the stop; retry opened 19ms after the blocker was released
+--- PASS: TestStreamCancelDeadline (10.42s)
+=== RUN   TestStreamProgressResetsDeadline
+    engine_test.go:1220: loop received the first checkpoint's success 9.906s after the stop; fresh stop 0s after that; second checkpoint released 11 s after the first stop; no cancellation
+--- PASS: TestStreamProgressResetsDeadline (11.11s)
+=== RUN   TestStreamQueuedCommitBeatsDeadline
+    engine_test.go:1277: post-publication hook sampled 9.57s after the stop; test released the parked loop 10.202s after the stop with the result queued; no cancellation
+--- PASS: TestStreamQueuedCommitBeatsDeadline (10.32s)
+=== RUN   TestStreamCancelDoesNotHangOnCheckpoint
+--- PASS: TestStreamCancelDoesNotHangOnCheckpoint (1.13s)
+=== RUN   TestRecoveryRunsTwice
+--- PASS: TestRecoveryRunsTwice (0.11s)
+=== RUN   TestNotifyLatency
+    engine_test.go:1369: commit start -> LISTEN wake, 200 trials, same host: p50 322µs p99 511µs max 926µs
+--- PASS: TestNotifyLatency (0.16s)
+=== RUN   TestHelperProcess
+    engine_test.go:1414: helper only
+--- SKIP: TestHelperProcess (0.00s)
+=== RUN   TestKill9
+=== RUN   TestKill9/safe_tool_killed_mid-run_reruns_with_the_same_key
+=== RUN   TestKill9/unsafe_tool_killed_mid-run_returns_interrupted
+=== RUN   TestKill9/safe_tool_succeeded,_result_commit_lost:_reruns_with_the_same_key
+=== RUN   TestKill9/unsafe_tool_succeeded,_result_commit_lost:_interrupted
+=== RUN   TestKill9/model_stream_retried,_partial_kept_as_aborted
+=== RUN   TestKill9/approval_wait_is_still_waiting
+--- PASS: TestKill9 (6.79s)
+    --- PASS: TestKill9/safe_tool_killed_mid-run_reruns_with_the_same_key (1.06s)
+    --- PASS: TestKill9/unsafe_tool_killed_mid-run_returns_interrupted (1.06s)
+    --- PASS: TestKill9/safe_tool_succeeded,_result_commit_lost:_reruns_with_the_same_key (1.07s)
+    --- PASS: TestKill9/unsafe_tool_succeeded,_result_commit_lost:_interrupted (1.06s)
+    --- PASS: TestKill9/model_stream_retried,_partial_kept_as_aborted (1.38s)
+    --- PASS: TestKill9/approval_wait_is_still_waiting (1.07s)
+=== RUN   TestS2Memory
+    s2_test.go:35: set ARCLET_S2=1
+--- SKIP: TestS2Memory (0.00s)
+PASS
+ok  	github.com/NevrLabs/arclet/internal/engine	61.401s
+=== RUN   TestWire
+--- PASS: TestWire (0.00s)
+=== RUN   TestStreamFailures
+=== RUN   TestStreamFailures/missing_DONE
+=== RUN   TestStreamFailures/undelimited_DONE
+=== RUN   TestStreamFailures/provider_error
+=== RUN   TestStreamFailures/named_error
+=== RUN   TestStreamFailures/malformed
+=== RUN   TestStreamFailures/null_choice
+=== RUN   TestStreamFailures/NUL_text
+=== RUN   TestStreamFailures/tool_delta
+=== RUN   TestStreamFailures/legacy_delta
+=== RUN   TestStreamFailures/tool_finish
+=== RUN   TestStreamFailures/token_limit
+=== RUN   TestStreamFailures/oversize_line
+=== RUN   TestStreamFailures/oversize_multiline
+--- PASS: TestStreamFailures (0.01s)
+    --- PASS: TestStreamFailures/missing_DONE (0.00s)
+    --- PASS: TestStreamFailures/undelimited_DONE (0.00s)
+    --- PASS: TestStreamFailures/provider_error (0.00s)
+    --- PASS: TestStreamFailures/named_error (0.00s)
+    --- PASS: TestStreamFailures/malformed (0.00s)
+    --- PASS: TestStreamFailures/null_choice (0.00s)
+    --- PASS: TestStreamFailures/NUL_text (0.00s)
+    --- PASS: TestStreamFailures/tool_delta (0.00s)
+    --- PASS: TestStreamFailures/legacy_delta (0.00s)
+    --- PASS: TestStreamFailures/tool_finish (0.00s)
+    --- PASS: TestStreamFailures/token_limit (0.00s)
+    --- PASS: TestStreamFailures/oversize_line (0.00s)
+    --- PASS: TestStreamFailures/oversize_multiline (0.00s)
+=== RUN   TestOpenFailures
+=== RUN   TestOpenFailures/redirect
+=== RUN   TestOpenFailures/status
+=== RUN   TestOpenFailures/media_type
+=== RUN   TestOpenFailures/external_HTTP
+=== RUN   TestOpenFailures/userinfo
+=== RUN   TestOpenFailures/invalid_role
+=== RUN   TestOpenFailures/invalid_content
+=== RUN   TestOpenFailures/unexpected_options
+--- PASS: TestOpenFailures (0.00s)
+    --- PASS: TestOpenFailures/redirect (0.00s)
+    --- PASS: TestOpenFailures/status (0.00s)
+    --- PASS: TestOpenFailures/media_type (0.00s)
+    --- PASS: TestOpenFailures/external_HTTP (0.00s)
+    --- PASS: TestOpenFailures/userinfo (0.00s)
+    --- PASS: TestOpenFailures/invalid_role (0.00s)
+    --- PASS: TestOpenFailures/invalid_content (0.00s)
+    --- PASS: TestOpenFailures/unexpected_options (0.00s)
+=== RUN   TestCompletionTextBound
+--- PASS: TestCompletionTextBound (0.00s)
+=== RUN   TestStopStream
+=== RUN   TestStopStream/cancel
+=== RUN   TestStopStream/close
+--- PASS: TestStopStream (0.00s)
+    --- PASS: TestStopStream/cancel (0.00s)
+    --- PASS: TestStopStream/close (0.00s)
+PASS
+ok  	github.com/NevrLabs/arclet/internal/openai	1.741s
+=== RUN   TestReadToken
+=== RUN   TestReadToken/raw
+=== RUN   TestReadToken/LF
+=== RUN   TestReadToken/CRLF
+=== RUN   TestReadToken/max
+=== RUN   TestReadToken/max_with_CRLF
+=== RUN   TestReadToken/oversize
+=== RUN   TestReadToken/oversize_with_CRLF
+=== RUN   TestReadToken/empty
+=== RUN   TestReadToken/empty_with_CRLF
+=== RUN   TestReadToken/second_line
+=== RUN   TestReadToken/extra_newline
+=== RUN   TestReadToken/bare_CR
+=== RUN   TestReadToken/space
+=== RUN   TestReadToken/tab
+=== RUN   TestReadToken/NUL
+=== RUN   TestReadToken/DEL
+=== RUN   TestReadToken/non_ASCII
+--- PASS: TestReadToken (0.00s)
+    --- PASS: TestReadToken/raw (0.00s)
+    --- PASS: TestReadToken/LF (0.00s)
+    --- PASS: TestReadToken/CRLF (0.00s)
+    --- PASS: TestReadToken/max (0.00s)
+    --- PASS: TestReadToken/max_with_CRLF (0.00s)
+    --- PASS: TestReadToken/oversize (0.00s)
+    --- PASS: TestReadToken/oversize_with_CRLF (0.00s)
+    --- PASS: TestReadToken/empty (0.00s)
+    --- PASS: TestReadToken/empty_with_CRLF (0.00s)
+    --- PASS: TestReadToken/second_line (0.00s)
+    --- PASS: TestReadToken/extra_newline (0.00s)
+    --- PASS: TestReadToken/bare_CR (0.00s)
+    --- PASS: TestReadToken/space (0.00s)
+    --- PASS: TestReadToken/tab (0.00s)
+    --- PASS: TestReadToken/NUL (0.00s)
+    --- PASS: TestReadToken/DEL (0.00s)
+    --- PASS: TestReadToken/non_ASCII (0.00s)
+=== RUN   TestSealWireFormat
+--- PASS: TestSealWireFormat (0.00s)
+=== RUN   TestUnsealRejectsInvalidRecords
+=== RUN   TestUnsealRejectsInvalidRecords/wrong_name
+=== RUN   TestUnsealRejectsInvalidRecords/wrong_key
+=== RUN   TestUnsealRejectsInvalidRecords/short_key
+=== RUN   TestUnsealRejectsInvalidRecords/tampered_nonce
+=== RUN   TestUnsealRejectsInvalidRecords/tampered_tag
+=== RUN   TestUnsealRejectsInvalidRecords/missing_bytes
+=== RUN   TestUnsealRejectsInvalidRecords/truncated_tag
+=== RUN   TestUnsealRejectsInvalidRecords/authenticated_empty
+=== RUN   TestUnsealRejectsInvalidRecords/authenticated_oversize
+=== RUN   TestUnsealRejectsInvalidRecords/authenticated_space
+--- PASS: TestUnsealRejectsInvalidRecords (0.00s)
+    --- PASS: TestUnsealRejectsInvalidRecords/wrong_name (0.00s)
+    --- PASS: TestUnsealRejectsInvalidRecords/wrong_key (0.00s)
+    --- PASS: TestUnsealRejectsInvalidRecords/short_key (0.00s)
+    --- PASS: TestUnsealRejectsInvalidRecords/tampered_nonce (0.00s)
+    --- PASS: TestUnsealRejectsInvalidRecords/tampered_tag (0.00s)
+    --- PASS: TestUnsealRejectsInvalidRecords/missing_bytes (0.00s)
+    --- PASS: TestUnsealRejectsInvalidRecords/truncated_tag (0.00s)
+    --- PASS: TestUnsealRejectsInvalidRecords/authenticated_empty (0.00s)
+    --- PASS: TestUnsealRejectsInvalidRecords/authenticated_oversize (0.00s)
+    --- PASS: TestUnsealRejectsInvalidRecords/authenticated_space (0.00s)
+=== RUN   TestInitKeyDoesNotOverwrite
+--- PASS: TestInitKeyDoesNotOverwrite (0.06s)
+=== RUN   TestInitKeyRetriesDirectorySync
+=== RUN   TestInitKeyRetriesDirectorySync/keys
+=== RUN   TestInitKeyRetriesDirectorySync/home
+--- PASS: TestInitKeyRetriesDirectorySync (0.01s)
+    --- PASS: TestInitKeyRetriesDirectorySync/keys (0.00s)
+    --- PASS: TestInitKeyRetriesDirectorySync/home (0.01s)
+=== RUN   TestReadKeyRejectsUnsafePaths
+=== RUN   TestReadKeyRejectsUnsafePaths/missing
+=== RUN   TestReadKeyRejectsUnsafePaths/directory_mode
+=== RUN   TestReadKeyRejectsUnsafePaths/file_mode
+=== RUN   TestReadKeyRejectsUnsafePaths/short_file
+=== RUN   TestReadKeyRejectsUnsafePaths/long_file
+=== RUN   TestReadKeyRejectsUnsafePaths/directory_symlink
+=== RUN   TestReadKeyRejectsUnsafePaths/file_symlink
+=== RUN   TestReadKeyRejectsUnsafePaths/FIFO
+--- PASS: TestReadKeyRejectsUnsafePaths (0.00s)
+    --- PASS: TestReadKeyRejectsUnsafePaths/missing (0.00s)
+    --- PASS: TestReadKeyRejectsUnsafePaths/directory_mode (0.00s)
+    --- PASS: TestReadKeyRejectsUnsafePaths/file_mode (0.00s)
+    --- PASS: TestReadKeyRejectsUnsafePaths/short_file (0.00s)
+    --- PASS: TestReadKeyRejectsUnsafePaths/long_file (0.00s)
+    --- PASS: TestReadKeyRejectsUnsafePaths/directory_symlink (0.00s)
+    --- PASS: TestReadKeyRejectsUnsafePaths/file_symlink (0.00s)
+    --- PASS: TestReadKeyRejectsUnsafePaths/FIFO (0.00s)
+PASS
+ok  	github.com/NevrLabs/arclet/internal/secrets	1.346s
+PASS: session listing is read-only, sorted and paginated
+PASS: quit before POST acknowledgment; exit hint recovered one admitted turn
+PASS: terminal → Unix socket → PostgreSQL → SSE fixture, duplicate gateway refused, history and model context recovered after restart

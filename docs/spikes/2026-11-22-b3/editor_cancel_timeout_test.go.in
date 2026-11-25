@@ -1,0 +1,106 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestEditorCancelWaitTimeoutHTTP(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	e, client := editorHTTPFixture(t, func(ctx context.Context, _ json.RawMessage) (io.ReadCloser, error) {
+		<-ctx.Done()
+		return nil, ctx.Err()
+	})
+	const base = "http://arclet/session/cancel-timeout"
+	stepMust(t, e.CreateSession(ctx, "cancel-timeout"))
+	// Extend only the fixture submit's DB timeouts, not its HTTP deadline.
+	_, err := e.Pool.Exec(ctx, `
+		CREATE FUNCTION arclet_core.fixture_hold_commit() RETURNS trigger LANGUAGE plpgsql AS $$
+		BEGIN
+			SET LOCAL lock_timeout = '0';
+			SET LOCAL transaction_timeout = '20s';
+			PERFORM pg_catalog.pg_advisory_xact_lock(139472, 1);
+			RETURN NULL;
+		END;
+		$$;
+		CREATE CONSTRAINT TRIGGER fixture_hold_commit
+		AFTER INSERT ON arclet_core.submission DEFERRABLE INITIALLY DEFERRED
+		FOR EACH ROW WHEN (NEW.session_id='cancel-timeout' AND NEW.request_id='root')
+		EXECUTE FUNCTION arclet_core.fixture_hold_commit();`)
+	stepMust(t, err)
+	lock, err := e.Pool.Begin(ctx)
+	stepMust(t, err)
+	defer lock.Rollback(context.WithoutCancel(ctx))
+	_, err = lock.Exec(ctx, `SET LOCAL transaction_timeout = '20s'; SELECT pg_catalog.pg_advisory_xact_lock(139472, 1)`)
+	stepMust(t, err)
+	var locker int32
+	stepMust(t, lock.QueryRow(ctx, `SELECT pg_catalog.pg_backend_pid()`).Scan(&locker))
+
+	var ack struct {
+		Request        string
+		EditorAccepted bool
+	}
+	submitted := make(chan error, 1)
+	go func() {
+		submitted <- exchangeEditor(ctx, client, http.MethodPost, base, &turn{Request: "root", Prompt: "hello"}, &ack, strings.Repeat("a", 32), http.StatusAccepted)
+	}()
+	blocked := func() bool {
+		var waiting bool
+		stepMust(t, e.Pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_stat_activity
+			WHERE datname=current_database() AND lower(query)='commit' AND wait_event_type='Lock'
+			AND $1::integer = ANY(pg_catalog.pg_blocking_pids(pid)))`, locker).Scan(&waiting))
+		return waiting
+	}
+	stepWait(t, "original admission blocked at COMMIT", blocked)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, base+"/root/cancel", nil)
+	stepMust(t, err)
+	res, err := client.Do(req)
+	stepMust(t, err)
+	body, err := io.ReadAll(io.LimitReader(res.Body, 256))
+	res.Body.Close()
+	stepMust(t, err)
+	if res.StatusCode != http.StatusServiceUnavailable || string(body) != "cannot read or settle turn\n" {
+		t.Fatalf("Cancel got HTTP %d, want 503 with the unconfirmed response", res.StatusCode)
+	}
+	const root = `FROM arclet_core.submission s JOIN arclet_core.task t ON t.id=s.task_id
+		WHERE s.session_id='cancel-timeout' AND s.request_id='root'`
+	var visible bool
+	stepMust(t, e.Pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 `+root+`)`).Scan(&visible))
+	if visible || !blocked() {
+		t.Fatal("original COMMIT was not still blocked and invisible after HTTP 503")
+	}
+	stepMust(t, lock.Commit(ctx))
+	select {
+	case err := <-submitted:
+		stepMust(t, err)
+	case <-ctx.Done():
+		t.Fatal("original admission did not return after COMMIT release")
+	}
+	if ack.Request != "root" || !ack.EditorAccepted {
+		t.Fatal("original admission did not return its exact positive ACK")
+	}
+	var id int64
+	var stopped bool
+	stepMust(t, e.Pool.QueryRow(ctx, `SELECT t.id, coalesce(t.result @> '{"cancelled":true}',false) `+root).Scan(&id, &stopped))
+	if stopped {
+		t.Fatal("timed-out Cancel settled the original admission")
+	}
+	// A second, explicit Cancel can now prove the exact route and readback.
+	result, err := cancelTurn(ctx, client, base, "root")
+	stepMust(t, err)
+	if result.Request != "root" || result.State != "cancelled" || result.Text != "" {
+		t.Fatal("explicit Cancel did not confirm the exact original turn")
+	}
+	var settled bool
+	stepMust(t, e.Pool.QueryRow(ctx, `SELECT t.id=$1 AND t.state='done' AND t.result @> '{"cancelled":true}'
+		AND NOT EXISTS (SELECT 1 FROM arclet_core.entry WHERE task_id=t.id AND kind='answer') `+root, id).Scan(&settled))
+	if !settled {
+		t.Fatal("original root did not settle without an answer")
+	}
+}

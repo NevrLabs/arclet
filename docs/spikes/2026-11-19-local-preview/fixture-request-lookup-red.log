@@ -1,0 +1,31 @@
+waiting for server to start.... done
+server started
+2e43aa53f342f67564eabf90c15caa7169819baa56c3ba954a26f1719dc4525f  cmd/arclet/main_test.go
+57665a94d88c9d37603b575d64d921120740a9de5013cfcfe8792427511652ab  cmd/arclet/main.go
+8c4cd215408d6100ff081701ba06c5fbdb3854a8fc9f179e6ea28345686b6e46  cmd/arclet/skill_test.go
+a81397355db244dfb7ba204de434b618c086ce3893844b6e22c0a27b1a7c4215  cmd/arclet/skill.go
+6e3b38832c4d659a9adf529c524fc1e465c3b093a52af7d987db2504ff4fca55  cmd/arclet/tui_test.go
+102fd3c4c8585699b5a43928a096835127914da2099dbbff638abc4844c14839  cmd/arclet/tui.go
+e8072f405f926996c676bafa6dc91859d4778a87af7d237a307eb032126eefc5  internal/engine/conversation_test.go
+cd1d84c8651793e686ea33d78e256fb23b553440ed976a4d3342821f5be9192a  internal/engine/conversation.go
+3747db4fa243e57948d2dc13516b3c032c60a96af4d4bd0764d60985b6b21258  internal/engine/engine_test.go
+4fbe5df8079b11d05a3deaff7bcc8cd774ad1f605872d38ba29cb480eb8d98b3  internal/engine/engine.go
+9656e22f3bbb8ffbc5817cd5c07ad88d0e11efdb91e4d6655e074a0e27614d20  internal/engine/helpers_test.go
+2c17b917f32de9f6acce2f5df359d236f437a1e0b6a8cf4db7943c04241bd387  internal/engine/run.go
+d96771ce5b92f8f337f38b07b68e185892cd07b2a0da4b67b4f791a6127d189b  internal/engine/s2_test.go
+d67fb88ce95c67ef298bcd068961f2cb00f2c76a9970a01e05273222a42b0b66  internal/engine/schema.sql
+080c3aecfb80c8eecee81974f1fce2d84d0e3f62bda6ddc5572df2277cb13f8d  internal/openai/client_test.go
+80d9c138d89492e36b6a480c01e4f66097112e57dd751d2f47eb3ac647f81956  internal/openai/client.go
+ea3f9c9e67d97f753c01fa5dda16da30ee91f4d455f9d29b150358f3bcfa977d  internal/secrets/store_test.go
+c8bd58e4e31096b1a80802ec4a69afe63722f3b3b931705174a1e099abd60ccf  internal/secrets/store.go
+6fb7aa3e988300daa286a82a163822d05ebc5a0dee33e45131ea5637fcca9dc4  go.mod
+de3e6f3bd14cef3ee88695c7f3ebea74e5bfefbced47f2b3113d8c4b0be7f5b4  go.sum
+a624c8081a0cf55c65dcae5ffb5a079b32484946859998ec6da35c26b83d1487  docs/plans/preview-smoke.py
+93a0ac253ef094c3e00d3c817ec4b399615d378f66305e9a68b361fc85c4b20b  docs/plans/tui-smoke.py
+all modules verified
+Traceback (most recent call last):
+  File "/Users/rpw/work/arclet-preview.jenQg0/docs/plans/preview-smoke.py", line 288, in <module>
+    smoke(str(Path(sys.argv[1]).resolve()), home, provider)
+  File "/Users/rpw/work/arclet-preview.jenQg0/docs/plans/preview-smoke.py", line 231, in smoke
+    assert recovery, 'TUI did not print the exact request lookup on exit'
+AssertionError: TUI did not print the exact request lookup on exit

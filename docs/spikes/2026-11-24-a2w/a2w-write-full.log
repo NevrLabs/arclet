@@ -1,0 +1,1343 @@
+checkout 15e22fc4d9609915c95c70a3de32c794dc99c471 (with uncommitted changes)
+waiting for server to start.... done
+server started
+59fb57dbf1614540d7dadff2e2bc1959c2db93775f1ae2a4cb138eb3d108bbd3  cmd/arclet/acp_editor_test.go
+6f67aaea2560daf432081674d408013eeaa49e06289c5996ff61c9276409ea72  cmd/arclet/acp_load_test.go
+16154688df2507ce76e8d1b622e83688939767fb2e9539f4f4b70664044ef4f5  cmd/arclet/acp_revoke_test.go
+59a253e1c3aaae12958496a2274dc8981b9e2577d6cec4d7794710c1ab1d22d9  cmd/arclet/acp_stop_test.go
+3ac0a3ac48f27a64ea92851791f6ffdf018eb8fd9c4fec706b7de9248158587a  cmd/arclet/acp_test.go
+d9943ed49190db16732dafb9920bb012d4ec24c87dcebaefaf77d33cce663b1e  cmd/arclet/acp.go
+17e90d2942670fc40ebdad6b458d1c39576f0b817ccc5d01c9e2611d1b987447  cmd/arclet/backup_publication_test.go
+006c821572b30a84ddb7e3be5415c6d1a7097182c51130d384a9d467334d2ac8  cmd/arclet/backup_restore_input_test.go
+98f5e1a2c38ca9cf66dddd21cb5e30d080b372018925dba4e76cfc7bda166140  cmd/arclet/backup_test.go
+35c80b939151ff28ced8edfe253f30d03bcbf923d673c3a75b34eb26874601a7  cmd/arclet/backup.go
+c2fdbebf1351d03b51c24eb2e05f1fac40de9e6e94acf4461e25760ef722d14b  cmd/arclet/doctor_test.go
+58dfd0d1211323530f83815fd2d0ecc86d95eedcc03dbf3c211f88dff1efd454  cmd/arclet/doctor.go
+b09db0c16b976a0351bfef3d36f11956c8483981508c68058a0f388209f2a8ca  cmd/arclet/editor_acp_stop_commit_test.go
+a91d85ed39c088c93f62aca8b09c4e7a9d2d5f48724bcce4f9b70399eb57a4b7  cmd/arclet/editor_claim_test.go
+f9cda3500620b373c63c46b32428de945606e5f403f7d683506f8946320a81e7  cmd/arclet/editor_declaration_test.go
+8979d9f43d3ab359cee60df357a2890ea01d48d9c2508ecb5b1510ca47a66e71  cmd/arclet/editor_ingress_test.go
+c80a220e3a5dc78589db0395abbeef5b8665cd944d5bef5bc29f5b43b944c5e3  cmd/arclet/editor_ingress.go
+411ed013dc79d578a783a46953e29e51cc918b6417e68c5031b3d9f788a62a17  cmd/arclet/editor_revoke_test.go
+de729e0b5dee520cfce03e0bcd4f09bd642af63adff131f77b75efd640cc9d44  cmd/arclet/hardening_test.go
+dd5cd8d5abc05c02765a52945852c74b41225f8edf02ab1b81a2337e03bc59f4  cmd/arclet/import.go
+2e43aa53f342f67564eabf90c15caa7169819baa56c3ba954a26f1719dc4525f  cmd/arclet/main_test.go
+8c402635e9435670c4bd49936c3838ead6f48483182738835cbdce3ce0143cd6  cmd/arclet/main.go
+60a727825a0d38a2f2dd958df3cc46c8913665f13b84f56e204e6d3140eda13b  cmd/arclet/migrate.go
+0245c7b7db8f2622618661c333a2b6ef18ec13929b12e2620864d7d83cc52b46  cmd/arclet/pending_submissions_test.go
+97bdf45117f400c9dc73be862d0e36bcf6e789c418368ed0a5d3e3204d68742d  cmd/arclet/pending_submissions.go
+02ef58904392cde239967665cc376462beaf72e18f8b253c3eba6d3d0c0f624c  cmd/arclet/review_step_test.go
+83b040594a61f899321e6ce3901f8308beed0a9a775648bb5cce7841c7cddc42  cmd/arclet/schedule.go
+8c4cd215408d6100ff081701ba06c5fbdb3854a8fc9f179e6ea28345686b6e46  cmd/arclet/skill_test.go
+a81397355db244dfb7ba204de434b618c086ce3893844b6e22c0a27b1a7c4215  cmd/arclet/skill.go
+70d2fdb97a7d03d4e3717b7c68da00ca93397174d1a10bdfb2e1a5b797689dac  cmd/arclet/tui_test.go
+2c521eb40a0e7a358092ad97df936c5eb4343c06db9392adcc1609c397a8c96e  cmd/arclet/tui.go
+87a3545293bdbbac768b2b8f5f6416e192ce558f2d87c7d0a6a67fa33ddf1bd2  cmd/arclet/version_test.go
+14446a416d768d94094b838b2a024444c3f886ef5468ebfba38033ecd6dd0c24  cmd/arclet/version.go
+654b2c0041ea156acc09fbf10d997417b046f2d1382dd66290f2fcebc4a96203  internal/engine/cancel_test.go
+e8072f405f926996c676bafa6dc91859d4778a87af7d237a307eb032126eefc5  internal/engine/conversation_test.go
+506a51f8ce8e9f7dabd725de13c25d8d76a4e9a67e5dff788905118fbe395e50  internal/engine/conversation.go
+e7cf7d9972ad85315d86ec07d46a4b9a1d0681e71e77951f804ad26fb80dcddd  internal/engine/editor_admission_test.go
+7ad293b02c74fe10a65a3b6ecd8981108fc619f75c3699be91bc74fb727b9b07  internal/engine/editor_args_test.go
+48848969d4395385e582edcd61a5c7c955e127233570023e50ccef60128dc508  internal/engine/editor_claim_drain_test.go
+f7e1c1c8d70ed59c8ade81248a23214324bdeed6d4bd50173531ffdbfc8ebc78  internal/engine/editor_claim_test.go
+31ed4d79778cbf4613c63142a8cc762cca0eea0afe4c9aebbde1ce5479644f87  internal/engine/editor_declaration_test.go
+43cf0c136655628f32a7bc51499be6942968d654151b99e3308854fd67adfa0c  internal/engine/editor_finish_test.go
+631ab8c09371a61d4ef0eeb372bb5813295e12a58b711f91b6bb0d43c79a472a  internal/engine/editor_reserved_test.go
+9e63bac5c53440ee3edf2bbeb4f10ce016b3b665dd7e067ae21b8d8e3401167f  internal/engine/editor_spawn_only_test.go
+fdb7762dda6ce303f0ee3731d3d1ee2996d271c410c096c43c3e993c06000574  internal/engine/editor_spawn_order_test.go
+54a097df1625ae18d642ec41e5f8ed64866566c3f19a926ae3268b171ac62fe2  internal/engine/editor_spawn_test.go
+263aac0f89a8974a01d7bdf3a2b8803e1d4312546cbaa2bb6041517b74765fea  internal/engine/editor_stop_test.go
+064585cc27946cfcacc46b340d79e7e713b46d94fe2e4c9c60e3d696340cad9c  internal/engine/engine_test.go
+124f9e5dea5b1d6548e9286ae8fad76dec78cb13be9d61b0467642972d85244a  internal/engine/engine.go
+521e9faab93973d78c3e8503cfe3c2978b1b06de7b6bb9cea5873233226537ea  internal/engine/hardening_test.go
+cf3317cb8c3fc57742ba470058e3c0f94b1e81e372e1376c46c288e63bb5b28b  internal/engine/helpers_test.go
+303c2662d088f86086354a26c7c9861d7c08a02bfaec8c4f0422d013624248ac  internal/engine/migrate.go
+01de10ea9bb9c6ea4e3518b87d58b0fcdea06d36f6d3472fd535809da7ee5035  internal/engine/migrations/0001_baseline.sql
+235bcbdd256abea370c3efe1d07c3373b4589083e41dcdf0bc4e2de037969a39  internal/engine/migrations/0002_schedules.sql
+f8c07221f5be3584a250c6d025675c2f53be0f0747663dab6856d78db1e42d29  internal/engine/migrations/0003_import.sql
+bbbc809897621fde4dd92dd2a2a0553268738d4b60229bd2d626a8b68d751934  internal/engine/migrations/0004_hardening.sql
+523c030de7da31195c9cbf71d108d0414cb2fd60b8e785f541364cf6d11d97e3  internal/engine/migrations/0005_task_created_at.sql
+8bc649516602489e8b02ebd9ec23713de391c6a9d5d8a3d22e559f2b28843dcc  internal/engine/migrations/0006_messaging.sql
+c068f2ea81c78c08d23e2a032911a6792d51f5cf4ec0a79902e2fa3bba588851  internal/engine/migrations/0007_context_event.sql
+fa681299b40664b2c0f2a2f28ca8aa5d90d48dc8273893b83f5d1927e5dfec54  internal/engine/migrations/catalog.sql
+516c74631b239ada998aa5fd68e07c03ca15b88e9acbc2334d182adb173aa2cf  internal/engine/ready_order_test.go
+615ce9b50bb60ce4e374675e0a906cac37925bea619a252956fe1a44544e3d10  internal/engine/run.go
+d96771ce5b92f8f337f38b07b68e185892cd07b2a0da4b67b4f791a6127d189b  internal/engine/s2_test.go
+c39415e9447263d0d31b68f704302574915e4196d0a3af135c37b3308c6a4c74  internal/engine/schedule_fix_test.go
+69f2e1ba67df311a3cb4359ce9ad702e1f0ffc841385cc0198092e49d81f9180  internal/engine/schedule_test.go
+d75d768dff5a01b5519677bf7a8304a3d75aabc75c93cef1f142a0b48aa64f39  internal/engine/schedule.go
+7d6b0aadfcbbc9b72e63c4841da2cecda6adb822ee782b26d50b082bef4a120b  internal/engine/tool_cancel_test.go
+a30cf0414e0c316df2b99fb164a22fd6b4b265a13a0a5a58d8c106d7a5f0546c  internal/engine/tool_context_test.go
+4689db806c5e2df22c50c48ac7ac8d8b597cf92db1325109129f6965dc213740  internal/engine/turn_tools_test.go
+7262c1d50adab357e67685ec63e57963dd9c453d2618aef636a655b17ce81ff7  internal/engine/workspace_write.go
+b9b125637cb80f5e2eb9143ef39a5f3c53d746f30439f754756cef685618dc4a  internal/importer/apply.go
+426edbdc9d3c86841f521192315980e8e048cc97e6ec2074825616f3931ce99f  internal/importer/hermes_test.go
+0128ccccd6ec47923c8bf73a7bd906e7af86504ac7d2c62deb77fb2a4113ee7b  internal/importer/hermes.go
+59e8532dbb280ef661e60c72f8e2c319b6df004c53cf6d4e3cdf27e3bc12d25a  internal/openai/client_test.go
+ac7e269f788f5e0fbe303c72d001139d24b13b2a7ad63161fc4e59eede591a8e  internal/openai/client.go
+d27d8bc18a755c87067a34e24005cf17170de79645e7b52582df1d580f6bfdbe  internal/secrets/store_test.go
+1c137906a6b56ba0008d8a2317c7d6386abd1c85fc8d3787b832a68175778245  internal/secrets/store.go
+23119596197edf0e89f815ab400be2acb31c8114544a44a3ac26a27d51caef53  internal/tools/tools_test.go
+43e62361b62ca6b927ca59c486aa0318fb6df9c59e79fb94f48fa102eea5400e  internal/tools/tools.go
+2314942ba07b4e62d56c7196f714a0127ace1100ea41f5bf8298da46813514cc  /Users/rpw/work/arclet-gate.gJwdxR/gate.sh
+d55dbb0a3e8edcda16671583feaaa004415a4a53f2580e0116ebda628cb543f9  scripts/gate.sh
+7530fdd7e3fe4562a0c8271179e5e3f9c26c980157b588d9aa6f558b7ba59d3f  go.mod
+c8b1d7068d2717a1204b290103f58b97af19684d21bca1b0f45c8c552812ad26  go.sum
+2a9ac29d0ee26fbd8ba7ebc2b8c86a185a6c1d3194a8b4c758f36221274b085e  docs/plans/preview-smoke.py
+53a97b6fddc5d9b51cfa7c9e1d24477a5fa53f83420a21f4bccf66bfca26637a  docs/plans/tui-smoke.py
+be0a9d044ebb22711afb1543902589cdd7acae8da36eddb379667df513c21234  docs/spikes/2026-11-20-import/hermes-schema.sql
+0a4e9e12b5783a824c8340765181d840591b695f2f99c898564714618d3054cf  docs/spikes/2026-11-21-migrate/pre-ledger.sql
+diff cmd/arclet/main.go.orig cmd/arclet/main.go
+--- cmd/arclet/main.go.orig
++++ cmd/arclet/main.go
+@@ -871,8 +871,8 @@
+ 
+ type approvalView struct {
+ 	approvalAnswer
+-	Request  string            `json:"request_id"`
+-	Deadline time.Time         `json:"deadline"`
++	Request  string          `json:"request_id"`
++	Deadline time.Time       `json:"deadline"`
+ 	Review   json.RawMessage `json:"review"`
+ }
+ 
+@@ -911,10 +911,10 @@
+ 		}
+ 		// Project only the display fields, never forward the checkpoint JSON.
+ 		var d struct {
+-			Task     int64             `json:"task_id"`
+-			Wait     int               `json:"wait_id"`
+-			Bind     string            `json:"bind"`
+-			Deadline time.Time         `json:"deadline"`
++			Task     int64           `json:"task_id"`
++			Wait     int             `json:"wait_id"`
++			Bind     string          `json:"bind"`
++			Deadline time.Time       `json:"deadline"`
+ 			Review   json.RawMessage `json:"review"`
+ 		}
+ 		if json.Unmarshal(raw, &d) != nil {
+@@ -940,7 +940,7 @@
+ 		}
+ 		body, err := json.Marshal(approvalView{
+ 			approvalAnswer: approvalAnswer{Task: strconv.FormatInt(d.Task, 10), Wait: d.Wait, Bind: d.Bind},
+-			Request: request, Deadline: d.Deadline, Review: display,
++			Request:        request, Deadline: d.Deadline, Review: display,
+ 		})
+ 		if err != nil || len(body)+1 > approvalResponseLimit {
+ 			http.Error(w, "cannot read approval", http.StatusServiceUnavailable)
+diff internal/engine/conversation.go.orig internal/engine/conversation.go
+--- internal/engine/conversation.go.orig
++++ internal/engine/conversation.go
+@@ -157,9 +157,9 @@
+ func replyBytes(content string) int { return len(mustJSON(content)) }
+ 
+ type toolCall struct {
+-	ID       string `json:"id"`
++	ID           string `json:"id"`
+ 	WriteRefusal string `json:"write_refusal,omitempty"`
+-	Function struct {
++	Function     struct {
+ 		Name      string `json:"name"`
+ 		Arguments string `json:"arguments"`
+ 	} `json:"function"`
+@@ -1377,7 +1377,9 @@
+ 				_, c.WriteRefusal = decodeWorkspaceArgs(name, args)
+ 				if len(args) > writeLimit || !json.Valid([]byte(args)) || strings.ContainsRune(args, 0) {
+ 					if projected == nil {
+-						if json.Unmarshal(raw, &projected) != nil { return invalid() }
++						if json.Unmarshal(raw, &projected) != nil {
++							return invalid()
++						}
+ 					}
+ 					c.Function.Arguments = "{}"
+ 					projected[i] = mustJSON(map[string]any{"id": c.ID, "type": "function", "function": c.Function})
+@@ -1386,7 +1388,9 @@
+ 				return invalid()
+ 			}
+ 		}
+-		if projected != nil { raw = mustJSON(projected) }
++		if projected != nil {
++			raw = mustJSON(projected)
++		}
+ 		if st.Steps >= MaxToolSteps {
+ 			return l.finish(ctx, t, Done(map[string]string{"error": "tool step limit reached (8)"}), nil)
+ 		}
+diff internal/engine/run.go.orig internal/engine/run.go
+--- internal/engine/run.go.orig
++++ internal/engine/run.go
+@@ -54,14 +54,14 @@
+ }
+ 
+ type approvalDescriptor struct {
+-	Version  int               `json:"version"`
+-	Session  string            `json:"session_id"`
+-	Root     int64             `json:"root_id"`
+-	Task     int64             `json:"task_id"`
+-	Wait     int               `json:"wait_id"`
+-	Name     string            `json:"name"`
+-	Bind     string            `json:"bind"`
+-	Deadline time.Time         `json:"deadline"`
++	Version  int             `json:"version"`
++	Session  string          `json:"session_id"`
++	Root     int64           `json:"root_id"`
++	Task     int64           `json:"task_id"`
++	Wait     int             `json:"wait_id"`
++	Name     string          `json:"name"`
++	Bind     string          `json:"bind"`
++	Deadline time.Time       `json:"deadline"`
+ 	Review   json.RawMessage `json:"review"`
+ }
+ 
+@@ -472,7 +472,7 @@
+ 	Run            func(ctx context.Context, args json.RawMessage, opKey string) (any, error)
+ 	Description    string
+ 	Schema         json.RawMessage
+-	Scope          string // stable identity of the authority behind this registration
++	Scope          string      // stable identity of the authority behind this registration
+ 	WorkspaceKey   os.FileInfo // protected identity from the read-only workspace registration
+ 	write          *workspaceWrites
+ }
+diff internal/engine/workspace_write.go.orig internal/engine/workspace_write.go
+--- internal/engine/workspace_write.go.orig
++++ internal/engine/workspace_write.go
+@@ -25,21 +25,21 @@
+ )
+ 
+ const (
+-	writeFormat = "workspace-write/v1"
+-	writeLimit = 1 << 20
++	writeFormat    = "workspace-write/v1"
++	writeLimit     = 1 << 20
+ 	writeDiffLimit = 8 << 10
+-	stagePrefix = ".arclet-stage-"
+-	diffTruncated = "… [diff truncated]"
++	stagePrefix    = ".arclet-stage-"
++	diffTruncated  = "… [diff truncated]"
+ )
+ 
+ type workspaceWrites struct {
+-	root *os.File
++	root       *os.File
+ 	dir, scope string
+-	dev uint64
+-	mount string
+-	key os.FileInfo
+-	enabled func() bool
+-	observe func(context.Context, string, string) error
++	dev        uint64
++	mount      string
++	key        os.FileInfo
++	enabled    func() bool
++	observe    func(context.Context, string, string) error
+ }
+ 
+ func isWorkspaceWrite(name string) bool { return name == "write_file" || name == "edit_file" }
+@@ -52,9 +52,13 @@
+ 		return nil, refused
+ 	}
+ 	dir, err := filepath.EvalSymlinks(root)
+-	if err != nil { return nil, refused }
++	if err != nil {
++		return nil, refused
++	}
+ 	f, err := openWriteAt(unix.AT_FDCWD, dir, unix.O_RDONLY|unix.O_DIRECTORY, 0)
+-	if err != nil { return nil, refused }
++	if err != nil {
++		return nil, refused
++	}
+ 	info, err := f.Stat()
+ 	current, statErr := os.Stat(dir)
+ 	host, hostErr := os.Hostname()
+@@ -72,7 +76,9 @@
+ 		}
+ 		scope = read.Scope // reuse the validated root and install identity
+ 	}
+-	if e.Tools == nil { e.Tools = make(map[string]Tool) }
++	if e.Tools == nil {
++		e.Tools = make(map[string]Tool)
++	}
+ 	_, hasWrite := e.Tools["write_file"]
+ 	_, hasEdit := e.Tools["edit_file"]
+ 	if hasWrite || hasEdit {
+@@ -88,38 +94,50 @@
+ 		key: read.WorkspaceKey, enabled: enabled, observe: observe}
+ 	e.Tools["write_file"] = Tool{Version: 1, Replay: "unsafe", Scope: scope, write: w,
+ 		Description: "Create or replace a workspace text file after review and one-time approval.",
+-		Schema: json.RawMessage(`{"type":"object","properties":{"path":{"type":"string"},"content":{"type":"string"}},"required":["path","content"],"additionalProperties":false}`)}
++		Schema:      json.RawMessage(`{"type":"object","properties":{"path":{"type":"string"},"content":{"type":"string"}},"required":["path","content"],"additionalProperties":false}`)}
+ 	e.Tools["edit_file"] = Tool{Version: 1, Replay: "unsafe", Scope: scope, write: w,
+ 		Description: "Replace exactly one occurrence of old_string in a workspace text file after review and one-time approval.",
+-		Schema: json.RawMessage(`{"type":"object","properties":{"path":{"type":"string"},"old_string":{"type":"string"},"new_string":{"type":"string"}},"required":["path","old_string","new_string"],"additionalProperties":false}`)}
++		Schema:      json.RawMessage(`{"type":"object","properties":{"path":{"type":"string"},"old_string":{"type":"string"},"new_string":{"type":"string"}},"required":["path","old_string","new_string"],"additionalProperties":false}`)}
+ 	return f.Close, nil
+ }
+ 
+ func (w *workspaceWrites) event(ctx context.Context, name, value string) error {
+-	if w.observe != nil { return w.observe(ctx, name, value) }
+-	return nil
+-}
+-
+-type workspaceArgs struct { path, content, old, replacement string }
++	if w.observe != nil {
++		return w.observe(ctx, name, value)
++	}
++	return nil
++}
++
++type workspaceArgs struct{ path, content, old, replacement string }
+ 
+ func decodeWorkspaceArgs(name, raw string) (a workspaceArgs, code string) {
+-	if len(raw) > writeLimit { return a, "workspace_input_too_large" }
++	if len(raw) > writeLimit {
++		return a, "workspace_input_too_large"
++	}
+ 	fields, ok := InputFields(json.RawMessage(raw))
+-	if !ok || !InputString(fields["path"], &a.path) { return a, "workspace_invalid_args" }
++	if !ok || !InputString(fields["path"], &a.path) {
++		return a, "workspace_invalid_args"
++	}
+ 	if name == "write_file" {
+ 		ok = len(fields) == 2 && InputString(fields["content"], &a.content)
+ 	} else {
+ 		ok = len(fields) == 3 && InputString(fields["old_string"], &a.old) && a.old != "" && InputString(fields["new_string"], &a.replacement)
+ 	}
+-	if !ok { return a, "workspace_invalid_args" }
++	if !ok {
++		return a, "workspace_invalid_args"
++	}
+ 	a.path, ok = workspacePath(a.path)
+-	if !ok { return a, "workspace_path_refused" }
++	if !ok {
++		return a, "workspace_path_refused"
++	}
+ 	return a, ""
+ }
+ 
+ func workspacePath(s string) (string, bool) {
+ 	if len(s) == 0 || len(s) > 256 || !filepath.IsLocal(s) || !utf8.ValidString(s) || strings.ContainsAny(s, `\:`) ||
+-		strings.IndexFunc(s, func(r rune) bool { return unicode.IsControl(r) }) >= 0 { return "", false }
++		strings.IndexFunc(s, func(r rune) bool { return unicode.IsControl(r) }) >= 0 {
++		return "", false
++	}
+ 	for _, part := range strings.Split(s, "/") {
+ 		if part == ".." || strings.HasPrefix(strings.ToLower(part), stagePrefix) || (part != "." && strings.TrimRight(part, ". ") != part) {
+ 			return "", false
+@@ -131,69 +149,78 @@
+ 
+ type writeImage struct {
+ 	SHA256 string `json:"sha256"`
+-	Length int64 `json:"length"`
+-	Mode uint32 `json:"mode"`
+-	UID uint32 `json:"uid"`
+-	GID uint32 `json:"gid"`
+-}
+-
+-type writePre struct { *writeImage }
++	Length int64  `json:"length"`
++	Mode   uint32 `json:"mode"`
++	UID    uint32 `json:"uid"`
++	GID    uint32 `json:"gid"`
++}
++
++type writePre struct{ *writeImage }
+ 
+ func (p writePre) MarshalJSON() ([]byte, error) {
+-	if p.writeImage == nil { return []byte(`"absent"`), nil }
++	if p.writeImage == nil {
++		return []byte(`"absent"`), nil
++	}
+ 	return json.Marshal(p.writeImage)
+ }
+ 
+ func (p *writePre) UnmarshalJSON(raw []byte) error {
+-	if string(raw) == `"absent"` { p.writeImage = nil; return nil }
++	if string(raw) == `"absent"` {
++		p.writeImage = nil
++		return nil
++	}
+ 	return json.Unmarshal(raw, &p.writeImage)
+ }
+ 
+ type writeArg struct {
+ 	SHA256 string `json:"sha256"`
+-	Length int `json:"length"`
++	Length int    `json:"length"`
+ }
+ 
+ type writeFingerprints struct {
+ 	Content *writeArg `json:"content,omitempty"`
+-	Old *writeArg `json:"old_string,omitempty"`
+-	New *writeArg `json:"new_string,omitempty"`
+-	Matches int `json:"expected_matches,omitempty"`
++	Old     *writeArg `json:"old_string,omitempty"`
++	New     *writeArg `json:"new_string,omitempty"`
++	Matches int       `json:"expected_matches,omitempty"`
+ }
+ 
+ func (a workspaceArgs) fingerprints(name string) writeFingerprints {
+ 	fingerprint := func(s string) *writeArg { return &writeArg{callDigest(s), len(s)} }
+-	if name == "write_file" { return writeFingerprints{Content: fingerprint(a.content)} }
++	if name == "write_file" {
++		return writeFingerprints{Content: fingerprint(a.content)}
++	}
+ 	return writeFingerprints{Old: fingerprint(a.old), New: fingerprint(a.replacement), Matches: 1}
+ }
+ 
+ type writePlan struct {
+-	Format string `json:"format"`
+-	Tool string `json:"tool"`
+-	Version int `json:"version"`
+-	Authority string `json:"authority"`
+-	Scope string `json:"scope"`
+-	Path string `json:"path"`
+-	Parent [2]uint64 `json:"parent_dev_ino"`
+-	Pre writePre `json:"pre"`
+-	Post writeImage `json:"post"`
+-	Args writeFingerprints `json:"args"`
+-	ReviewSHA256 string `json:"review_sha256"`
+-}
+-
+-func (p writePlan) bind() string { return callDigest("arclet:" + writeFormat + "\x00" + string(mustJSON(p))) }
++	Format       string            `json:"format"`
++	Tool         string            `json:"tool"`
++	Version      int               `json:"version"`
++	Authority    string            `json:"authority"`
++	Scope        string            `json:"scope"`
++	Path         string            `json:"path"`
++	Parent       [2]uint64         `json:"parent_dev_ino"`
++	Pre          writePre          `json:"pre"`
++	Post         writeImage        `json:"post"`
++	Args         writeFingerprints `json:"args"`
++	ReviewSHA256 string            `json:"review_sha256"`
++}
++
++func (p writePlan) bind() string {
++	return callDigest("arclet:" + writeFormat + "\x00" + string(mustJSON(p)))
++}
+ 
+ // WorkspaceWriteReview is the public, bounded projection, never the execution plan.
+ type WorkspaceWriteReview struct {
+-	Tool string `json:"tool"`
+-	Action string `json:"action"`
+-	Target string `json:"target"`
+-	PriorBytes *int64 `json:"prior_bytes"`
+-	ResultBytes int64 `json:"result_bytes"`
+-	Matches int `json:"edit_count"`
+-	Mode uint32 `json:"mode"`
+-	Diff string `json:"diff"`
+-	Complete bool `json:"review_complete"`
++	Tool        string `json:"tool"`
++	Action      string `json:"action"`
++	Target      string `json:"target"`
++	PriorBytes  *int64 `json:"prior_bytes"`
++	ResultBytes int64  `json:"result_bytes"`
++	Matches     int    `json:"edit_count"`
++	Mode        uint32 `json:"mode"`
++	Diff        string `json:"diff"`
++	Complete    bool   `json:"review_complete"`
+ }
+ 
+ func (r WorkspaceWriteReview) Valid() bool {
+@@ -202,16 +229,23 @@
+ 		strings.IndexFunc(r.Diff, func(c rune) bool { return c != '\n' && unsafeReviewRune(c) }) >= 0 ||
+ 		r.ResultBytes < 0 || r.ResultBytes > writeLimit || r.Mode > 0777 ||
+ 		(r.PriorBytes != nil && (*r.PriorBytes < 0 || *r.PriorBytes > writeLimit)) ||
+-		(!r.Complete && !strings.HasSuffix(r.Diff, diffTruncated)) { return false }
++		(!r.Complete && !strings.HasSuffix(r.Diff, diffTruncated)) {
++		return false
++	}
+ 	switch r.Action {
+-	case "create": return r.Tool == "write_file" && r.PriorBytes == nil && r.Matches == 0 && r.Mode == 0600
+-	case "overwrite": return r.Tool == "write_file" && r.PriorBytes != nil && r.Matches == 0
+-	case "edit": return r.Tool == "edit_file" && r.PriorBytes != nil && r.Matches == 1
++	case "create":
++		return r.Tool == "write_file" && r.PriorBytes == nil && r.Matches == 0 && r.Mode == 0600
++	case "overwrite":
++		return r.Tool == "write_file" && r.PriorBytes != nil && r.Matches == 0
++	case "edit":
++		return r.Tool == "edit_file" && r.PriorBytes != nil && r.Matches == 1
+ 	}
+ 	return false
+ }
+ 
+-func unsafeReviewRune(r rune) bool { return r != ' ' && !unicode.IsGraphic(r) || unicode.Is(unicode.Co, r) || unicode.Is(unicode.Variation_Selector, r) || r == '\u034f' }
++func unsafeReviewRune(r rune) bool {
++	return r != ' ' && !unicode.IsGraphic(r) || unicode.Is(unicode.Co, r) || unicode.Is(unicode.Variation_Selector, r) || r == '\u034f'
++}
+ 
+ func escapeReview(text string, limit int) (string, bool) {
+ 	var out strings.Builder
+@@ -218,11 +252,18 @@
+ 	for _, r := range text {
+ 		s := string(r)
+ 		switch {
+-		case r == '\\': s = `\\`
++		case r == '\\':
++			s = `\\`
+ 		case unsafeReviewRune(r):
+-			if r <= 0xffff { s = fmt.Sprintf(`\u%04x`, r) } else { s = fmt.Sprintf(`\U%08x`, r) }
+-		}
+-		if out.Len()+len(s) > limit { return out.String(), false }
++			if r <= 0xffff {
++				s = fmt.Sprintf(`\u%04x`, r)
++			} else {
++				s = fmt.Sprintf(`\U%08x`, r)
++			}
++		}
++		if out.Len()+len(s) > limit {
++			return out.String(), false
++		}
+ 		out.WriteString(s)
+ 	}
+ 	return out.String(), true
+@@ -231,21 +272,31 @@
+ func writeDiff(target string, pre, post string, absent bool) (string, bool) {
+ 	lines := func(s string) []string {
+ 		out := strings.SplitAfter(s, "\n")
+-		if out[len(out)-1] == "" { out = out[:len(out)-1] }
++		if out[len(out)-1] == "" {
++			out = out[:len(out)-1]
++		}
+ 		return out
+ 	}
+ 	a, b := lines(pre), lines(post)
+ 	var prefix, suffix int
+-	for prefix < min(len(a), len(b)) && a[prefix] == b[prefix] { prefix++ }
+-	for suffix < min(len(a), len(b))-prefix && a[len(a)-1-suffix] == b[len(b)-1-suffix] { suffix++ }
++	for prefix < min(len(a), len(b)) && a[prefix] == b[prefix] {
++		prefix++
++	}
++	for suffix < min(len(a), len(b))-prefix && a[len(a)-1-suffix] == b[len(b)-1-suffix] {
++		suffix++
++	}
+ 	start := max(0, prefix-3)
+ 	endA, endB := len(a)-suffix, len(b)-suffix
+ 	contextEnd := min(3, suffix)
+ 	oldName := "a/" + target
+-	if absent { oldName = "/dev/null" }
++	if absent {
++		oldName = "/dev/null"
++	}
+ 	rangeAt := func(end int) string {
+-		n := end+contextEnd-start
+-		if n == 0 { return fmt.Sprintf("%d,0", start) }
++		n := end + contextEnd - start
++		if n == 0 {
++			return fmt.Sprintf("%d,0", start)
++		}
+ 		return fmt.Sprintf("%d,%d", start+1, n)
+ 	}
+ 	var out strings.Builder
+@@ -254,21 +305,29 @@
+ 		for _, line := range lines {
+ 			body, newline := strings.CutSuffix(line, "\n")
+ 			end := "\n"
+-			if !newline { end += "\\ No newline at end of file\n" }
+-			room := writeDiffLimit-out.Len()-len(marker)-len(end)
+-			if room < 0 { return false }
++			if !newline {
++				end += "\\ No newline at end of file\n"
++			}
++			room := writeDiffLimit - out.Len() - len(marker) - len(end)
++			if room < 0 {
++				return false
++			}
+ 			body, fits := escapeReview(body, room)
+-			if !fits { return false }
+-			out.WriteString(marker+body+end)
+-		}
+-		return true
+-	}
+-	if add(" ", a[start:prefix]) && add("-", a[prefix:endA]) && add("+", b[prefix:endB]) && add(" ", a[endA:endA+contextEnd]) { return out.String(), true }
++			if !fits {
++				return false
++			}
++			out.WriteString(marker + body + end)
++		}
++		return true
++	}
++	if add(" ", a[start:prefix]) && add("-", a[prefix:endA]) && add("+", b[prefix:endB]) && add(" ", a[endA:endA+contextEnd]) {
++		return out.String(), true
++	}
+ 	s := out.String()
+ 	if len(s)+len(diffTruncated) > writeDiffLimit {
+ 		s = s[:strings.LastIndexByte(s[:writeDiffLimit-len(diffTruncated)], '\n')+1]
+ 	}
+-	return s+diffTruncated, false
++	return s + diffTruncated, false
+ }
+ 
+ // Match the full typed shape (including zero-valued and null fields) after JSONB
+@@ -276,8 +335,11 @@
+ func equalWriteJSON(a, b []byte) bool {
+ 	decode := func(raw []byte) any {
+ 		var v any
+-		d := json.NewDecoder(bytes.NewReader(raw)); d.UseNumber()
+-		if d.Decode(&v) != nil || d.Decode(new(any)) != io.EOF { return nil }
++		d := json.NewDecoder(bytes.NewReader(raw))
++		d.UseNumber()
++		if d.Decode(&v) != nil || d.Decode(new(any)) != io.EOF {
++			return nil
++		}
+ 		return v
+ 	}
+ 	x := decode(a)
+@@ -285,7 +347,9 @@
+ }
+ 
+ func workspaceVariant(raw json.RawMessage) bool {
+-	var h struct { Format string `json:"format"` }
++	var h struct {
++		Format string `json:"format"`
++	}
+ 	return json.Unmarshal(raw, &h) == nil && h.Format == writeFormat
+ }
+ 
+@@ -292,20 +356,32 @@
+ func checkedWriteReview(operation, review json.RawMessage) (p writePlan, r WorkspaceWriteReview, ok bool) {
+ 	if len(operation) > 4096 || len(review) > 64<<10 || json.Unmarshal(operation, &p) != nil || json.Unmarshal(review, &r) != nil ||
+ 		p.Format != writeFormat || p.Version != 1 || p.Authority == "" || p.Scope == "" || !r.Valid() || r.Tool != p.Tool ||
+-		!equalWriteJSON(operation, mustJSON(p)) || !equalWriteJSON(review, mustJSON(r)) || p.ReviewSHA256 != callDigest(string(mustJSON(r))) { return }
++		!equalWriteJSON(operation, mustJSON(p)) || !equalWriteJSON(review, mustJSON(r)) || p.ReviewSHA256 != callDigest(string(mustJSON(r))) {
++		return
++	}
+ 	normalized, validPath := workspacePath(p.Path)
+-	if !validPath || normalized != p.Path { return }
+-	if p.Pre.writeImage != nil && (p.Pre.Mode != p.Post.Mode || p.Pre.UID != p.Post.UID || p.Pre.GID != p.Post.GID) { return }
+-	if p.Tool == "write_file" && (p.Args.Content == nil || p.Args.Content.SHA256 != p.Post.SHA256 || int64(p.Args.Content.Length) != p.Post.Length) { return }
++	if !validPath || normalized != p.Path {
++		return
++	}
++	if p.Pre.writeImage != nil && (p.Pre.Mode != p.Post.Mode || p.Pre.UID != p.Post.UID || p.Pre.GID != p.Post.GID) {
++		return
++	}
++	if p.Tool == "write_file" && (p.Args.Content == nil || p.Args.Content.SHA256 != p.Post.SHA256 || int64(p.Args.Content.Length) != p.Post.Length) {
++		return
++	}
+ 	target, _ := escapeReview(p.Path, 6*256)
+ 	if r.Target != target || r.ResultBytes != p.Post.Length || r.Mode != p.Post.Mode || (r.PriorBytes == nil) != (p.Pre.writeImage == nil) ||
+-		(r.PriorBytes != nil && *r.PriorBytes != p.Pre.Length) { return }
++		(r.PriorBytes != nil && *r.PriorBytes != p.Pre.Length) {
++		return
++	}
+ 	return p, r, true
+ }
+ 
+ func openWriteAt(dir int, name string, flags int, mode uint32) (*os.File, error) {
+ 	fd, err := unix.Openat(dir, name, flags|unix.O_CLOEXEC|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_NOCTTY, mode)
+-	if err != nil { return nil, err }
++	if err != nil {
++		return nil, err
++	}
+ 	return os.NewFile(uintptr(fd), name), nil
+ }
+ 
+@@ -335,29 +411,50 @@
+ func (w *workspaceWrites) parent(ctx context.Context, target string) (*os.File, [2]uint64, error) {
+ 	pinned, err := w.root.Stat()
+ 	current, currentErr := os.Lstat(w.dir)
+-	if err != nil || currentErr != nil || !os.SameFile(pinned, current) { return nil, [2]uint64{}, unix.ESTALE }
++	if err != nil || currentErr != nil || !os.SameFile(pinned, current) {
++		return nil, [2]uint64{}, unix.ESTALE
++	}
+ 	p, err := openWriteAt(int(w.root.Fd()), ".", unix.O_RDONLY|unix.O_DIRECTORY, 0)
+-	if err != nil { return nil, [2]uint64{}, err }
++	if err != nil {
++		return nil, [2]uint64{}, err
++	}
+ 	for _, part := range strings.Split(path.Dir(target), "/") {
+-		if part == "." { break }
+-		if ctx.Err() != nil { p.Close(); return nil, [2]uint64{}, context.Cause(ctx) }
++		if part == "." {
++			break
++		}
++		if ctx.Err() != nil {
++			p.Close()
++			return nil, [2]uint64{}, context.Cause(ctx)
++		}
+ 		next, err := openWriteAt(int(p.Fd()), part, unix.O_RDONLY|unix.O_DIRECTORY, 0)
+ 		p.Close()
+-		if err != nil { return nil, [2]uint64{}, err }
++		if err != nil {
++			return nil, [2]uint64{}, err
++		}
+ 		id, err := writeDirID(next)
+ 		mount, mountErr := writeMount(next)
+-		if err != nil || mountErr != nil || mount != w.mount || id[0] != w.dev { next.Close(); return nil, [2]uint64{}, unix.EXDEV }
++		if err != nil || mountErr != nil || mount != w.mount || id[0] != w.dev {
++			next.Close()
++			return nil, [2]uint64{}, unix.EXDEV
++		}
+ 		p = next
+ 	}
+ 	id, err := writeDirID(p)
+-	if err != nil { p.Close(); return nil, id, err }
++	if err != nil {
++		p.Close()
++		return nil, id, err
++	}
+ 	return p, id, nil
+ }
+ 
+ // Reject access metadata rather than silently dropping it on replacement.
+ func plainWriteMetadata(fd int) bool {
+-	if n, err := unix.Flistxattr(fd, nil); err != nil || n != 0 { return false }
+-	if runtime.GOOS != "darwin" { return true } // Linux ACLs are xattrs.
++	if n, err := unix.Flistxattr(fd, nil); err != nil || n != 0 {
++		return false
++	}
++	if runtime.GOOS != "darwin" {
++		return true
++	} // Linux ACLs are xattrs.
+ 	// Darwin ACLs and file flags are separate from xattrs. fgetattrlist:
+ 	// bitmapcount=5, common=FLAGS|EXTENDED_SECURITY; output is length, flags,
+ 	// and an attrreference (offset, length). An empty reference means no ACL.
+@@ -371,7 +468,9 @@
+ func workspaceImage(f *os.File, w *workspaceWrites) (writeImage, error) {
+ 	var st unix.Stat_t
+ 	fd := int(f.Fd())
+-	if err := unix.Fstat(fd, &st); err != nil { return writeImage{}, err }
++	if err := unix.Fstat(fd, &st); err != nil {
++		return writeImage{}, err
++	}
+ 	mount, err := writeMount(f)
+ 	if err != nil || mount != w.mount || uint64(st.Dev) != w.dev || st.Nlink != 1 ||
+ 		uint32(st.Mode)&^uint32(0777) != unix.S_IFREG || st.Uid != uint32(os.Geteuid()) || !plainWriteMetadata(fd) {
+@@ -379,33 +478,57 @@
+ 	}
+ 	if w.key != nil {
+ 		fi, err := f.Stat()
+-		if err != nil || os.SameFile(w.key, fi) { return writeImage{}, unix.EPERM }
+-	}
+-	if st.Size < 0 || st.Size > writeLimit { return writeImage{}, errWriteSize }
+-	return writeImage{Length: st.Size, Mode: uint32(st.Mode)&0777, UID: st.Uid, GID: st.Gid}, nil
++		if err != nil || os.SameFile(w.key, fi) {
++			return writeImage{}, unix.EPERM
++		}
++	}
++	if st.Size < 0 || st.Size > writeLimit {
++		return writeImage{}, errWriteSize
++	}
++	return writeImage{Length: st.Size, Mode: uint32(st.Mode) & 0777, UID: st.Uid, GID: st.Gid}, nil
+ }
+ 
+ var errWriteSize = errors.New("workspace_input_too_large")
+ 
+ func (w *workspaceWrites) snapshot(ctx context.Context, p *os.File, leaf string, syncFile bool) (writePre, string, error) {
+-	if ctx.Err() != nil { return writePre{}, "", context.Cause(ctx) }
++	if ctx.Err() != nil {
++		return writePre{}, "", context.Cause(ctx)
++	}
+ 	var st unix.Stat_t
+ 	err := unix.Fstatat(int(p.Fd()), leaf, &st, unix.AT_SYMLINK_NOFOLLOW)
+-	if errors.Is(err, unix.ENOENT) { return writePre{}, "", nil }
+-	if err != nil || st.Mode&unix.S_IFMT != unix.S_IFREG || st.Nlink != 1 || uint64(st.Dev) != w.dev { return writePre{}, "", unix.EPERM }
++	if errors.Is(err, unix.ENOENT) {
++		return writePre{}, "", nil
++	}
++	if err != nil || st.Mode&unix.S_IFMT != unix.S_IFREG || st.Nlink != 1 || uint64(st.Dev) != w.dev {
++		return writePre{}, "", unix.EPERM
++	}
+ 	f, err := openWriteAt(int(p.Fd()), leaf, unix.O_RDONLY, 0)
+-	if err != nil { return writePre{}, "", err }
++	if err != nil {
++		return writePre{}, "", err
++	}
+ 	defer f.Close()
+ 	im, err := workspaceImage(f, w)
+-	if err != nil { return writePre{}, "", err }
++	if err != nil {
++		return writePre{}, "", err
++	}
+ 	buf := make([]byte, int(im.Length))
+-	if _, err := io.ReadFull(f, buf); err != nil { return writePre{}, "", err }
++	if _, err := io.ReadFull(f, buf); err != nil {
++		return writePre{}, "", err
++	}
+ 	var extra [1]byte
+-	if n, err := f.Read(extra[:]); n != 0 || err != io.EOF { return writePre{}, "", unix.EIO }
+-	if !utf8.Valid(buf) || bytes.IndexByte(buf, 0) >= 0 { return writePre{}, "", unix.EINVAL }
+-	if ctx.Err() != nil { return writePre{}, "", context.Cause(ctx) }
++	if n, err := f.Read(extra[:]); n != 0 || err != io.EOF {
++		return writePre{}, "", unix.EIO
++	}
++	if !utf8.Valid(buf) || bytes.IndexByte(buf, 0) >= 0 {
++		return writePre{}, "", unix.EINVAL
++	}
++	if ctx.Err() != nil {
++		return writePre{}, "", context.Cause(ctx)
++	}
+ 	if syncFile {
+-		if err := f.Sync(); err != nil { return writePre{}, "", err }
++		if err := f.Sync(); err != nil {
++			return writePre{}, "", err
++		}
+ 	}
+ 	text := string(buf)
+ 	im.SHA256 = callDigest(text)
+@@ -413,79 +536,119 @@
+ }
+ 
+ func (a workspaceArgs) output(name string, pre writePre, before string) (string, string) {
+-	if name == "write_file" { return a.content, "" }
++	if name == "write_file" {
++		return a.content, ""
++	}
+ 	at := strings.Index(before, a.old)
+-	if pre.writeImage == nil || at < 0 || strings.Contains(before[at+1:], a.old) { return "", "workspace_edit_matches" }
+-	if len(before)-len(a.old)+len(a.replacement) > writeLimit { return "", errWriteSize.Error() }
+-	return before[:at]+a.replacement+before[at+len(a.old):], ""
++	if pre.writeImage == nil || at < 0 || strings.Contains(before[at+1:], a.old) {
++		return "", "workspace_edit_matches"
++	}
++	if len(before)-len(a.old)+len(a.replacement) > writeLimit {
++		return "", errWriteSize.Error()
++	}
++	return before[:at] + a.replacement + before[at+len(a.old):], ""
+ }
+ 
+ func (l *Lease) prepareWorkspaceWrite(ctx context.Context, t *task, in toolInput, tool Tool) (Outcome, error) {
+-	if t.parent == nil { return writeError("workspace_write_requires_turn", false), nil }
+-	w := tool.write
+-	if w == nil || !w.enabled() || in.Authority == "" || in.Authority != tool.authority() { return writeError("tool not offered", false), nil }
+-	a, code := decodeWorkspaceArgs(in.Tool, string(in.Args))
+-	if code != "" { return writeError(code, false), nil }
++	if t.parent == nil {
++		return writeError("workspace_write_requires_turn", false), nil
++	}
++	w := tool.write
++	if w == nil || !w.enabled() || in.Authority == "" || in.Authority != tool.authority() {
++		return writeError("tool not offered", false), nil
++	}
++	a, code := decodeWorkspaceArgs(in.Tool, string(in.Args))
++	if code != "" {
++		return writeError(code, false), nil
++	}
+ 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+ 	defer cancel()
+ 	p, id, err := w.parent(ctx, a.path)
+-	if err != nil { return writeError("workspace_path_refused", false), nil }
++	if err != nil {
++		return writeError("workspace_path_refused", false), nil
++	}
+ 	defer p.Close()
+ 	pre, before, err := w.snapshot(ctx, p, path.Base(a.path), false)
+-	if errors.Is(err, errWriteSize) { return writeError(errWriteSize.Error(), false), nil }
+-	if err != nil { return writeError("workspace_path_refused", false), nil }
++	if errors.Is(err, errWriteSize) {
++		return writeError(errWriteSize.Error(), false), nil
++	}
++	if err != nil {
++		return writeError("workspace_path_refused", false), nil
++	}
+ 	post, code := a.output(in.Tool, pre, before)
+-	if code != "" { return writeError(code, false), nil }
+-	if pre.writeImage != nil && post == before { return Done(json.RawMessage(`{"status":"unchanged"}`)), nil }
+-	im := writeImage{Length:int64(len(post)), SHA256:callDigest(post), Mode:0600, UID:uint32(os.Geteuid()), GID:uint32(os.Getegid())}
+-	r := WorkspaceWriteReview{Tool:in.Tool, Action:"create", ResultBytes:im.Length}
++	if code != "" {
++		return writeError(code, false), nil
++	}
++	if pre.writeImage != nil && post == before {
++		return Done(json.RawMessage(`{"status":"unchanged"}`)), nil
++	}
++	im := writeImage{Length: int64(len(post)), SHA256: callDigest(post), Mode: 0600, UID: uint32(os.Geteuid()), GID: uint32(os.Getegid())}
++	r := WorkspaceWriteReview{Tool: in.Tool, Action: "create", ResultBytes: im.Length}
+ 	if pre.writeImage != nil {
+ 		im.Mode, im.UID, im.GID = pre.Mode, pre.UID, pre.GID
+ 		r.Action, r.PriorBytes = "overwrite", &pre.Length
+ 	}
+-	if in.Tool == "edit_file" { r.Action, r.Matches = "edit", 1 }
++	if in.Tool == "edit_file" {
++		r.Action, r.Matches = "edit", 1
++	}
+ 	r.Target, _ = escapeReview(a.path, 6*256)
+ 	r.Mode = im.Mode
+ 	r.Diff, r.Complete = writeDiff(r.Target, before, post, pre.writeImage == nil)
+ 	plan := writePlan{writeFormat, in.Tool, tool.Version, in.Authority, w.scope, a.path, id, pre, im, a.fingerprints(in.Tool), callDigest(string(mustJSON(r)))}
+-	if ctx.Err() != nil || !w.enabled() { return writeError("workspace_path_refused", false), nil }
++	if ctx.Err() != nil || !w.enabled() {
++		return writeError("workspace_path_refused", false), nil
++	}
+ 	return Sleep(map[string]any{"approval_draft": map[string]any{"operation": plan, "review": r}}, approvalSignal, time.Time{}).Bound(plan.bind()), nil
+ }
+ 
+ func writeError(code string, interrupted bool) Outcome {
+ 	return Done(struct {
+-		Error string `json:"error"`
+-		Interrupted bool `json:"interrupted,omitempty"`
++		Error       string `json:"error"`
++		Interrupted bool   `json:"interrupted,omitempty"`
+ 	}{code, interrupted})
+ }
+ 
+ func (l *Lease) finishWorkspaceWrite(ctx context.Context, t *task, in toolInput, out Outcome) error {
+-	if ctx.Err() != nil { return context.Cause(ctx) }
++	if ctx.Err() != nil {
++		return context.Cause(ctx)
++	}
+ 	limit := in.ReplyBytes
+-	if limit == 0 { limit = maxTurnContext }
++	if limit == 0 {
++		limit = maxTurnContext
++	}
+ 	bounded, err := l.boundedToolResult(ctx, out.result, limit)
+-	if err != nil { return err }
+-	if bounded.omission != nil { bounded.omission.call = in.Call }
++	if err != nil {
++		return err
++	}
++	if bounded.omission != nil {
++		bounded.omission.call = in.Call
++	}
+ 	return l.finish(ctx, t, bounded, nil)
+ }
+ 
+ type workspaceIntent struct {
+ 	Plan writePlan `json:"plan"`
+-	Wait int `json:"wait_id"`
+-	Bind string `json:"bind"`
++	Wait int       `json:"wait_id"`
++	Bind string    `json:"bind"`
+ }
+ 
+ // Lock lease (Commit) -> exact admitted waiting root -> running child. The
+ // locked snapshots also prove the original offer, committed wake, and receipt.
+ func (l *Lease) workspaceFence(ctx context.Context, tx pgx.Tx, t *task, in toolInput, plan writePlan) error {
+-	if t.parent == nil || t.kind != "tool" { return ErrFenced }
++	if t.parent == nil || t.kind != "tool" {
++		return ErrFenced
++	}
+ 	var parentCP []byte
+ 	var state string
+ 	if err := tx.QueryRow(ctx, `SELECT state, checkpoint FROM arclet_core.task r
+ 		WHERE r.id=$1 AND r.session_id=$2 AND r.parent_id IS NULL AND r.kind=$3
+ 		AND EXISTS (SELECT 1 FROM arclet_core.submission s WHERE s.task_id=r.id AND s.session_id=r.session_id)
+-		FOR NO KEY UPDATE`, *t.parent, l.Session, TurnKind).Scan(&state, &parentCP); err != nil { return err }
+-	if state != "waiting" { return ErrFenced }
++		FOR NO KEY UPDATE`, *t.parent, l.Session, TurnKind).Scan(&state, &parentCP); err != nil {
++		return err
++	}
++	if state != "waiting" {
++		return ErrFenced
++	}
+ 	var root turnState
+ 	if json.Unmarshal(parentCP, &root) != nil || len(root.Pending) == 0 || root.Offered[in.Tool] != in.Authority {
+ 		return ErrFenced
+@@ -493,7 +656,9 @@
+ 	call := root.Pending[0]
+ 	args, code := decodeWorkspaceArgs(in.Tool, call.Function.Arguments)
+ 	childArgs, childCode := decodeWorkspaceArgs(in.Tool, string(in.Args))
+-	if call.Function.Name != in.Tool || callDigest(call.ID) != in.Call || code != "" || childCode != "" || args != childArgs { return ErrFenced }
++	if call.Function.Name != in.Tool || callDigest(call.ID) != in.Call || code != "" || childCode != "" || args != childArgs {
++		return ErrFenced
++	}
+ 	var cp []byte
+ 	var bind *string
+ 	var deadline *time.Time
+@@ -503,25 +668,43 @@
+ 			AND a.runtime_id=$7 AND a.lease_generation=$8 AND a.state='running'
+ 			AND a.attempt_no=(SELECT max(attempt_no) FROM arclet_core.attempt WHERE task_id=t.id))
+ 		FROM arclet_core.task t WHERE t.id=$1 AND t.session_id=$2 AND t.parent_id=$3 AND t.kind='tool' FOR NO KEY UPDATE`,
+-		t.id, l.Session, *t.parent, t.phase, t.input, t.attempt, l.e.Runtime, l.Gen).Scan(&cp,&bind,&deadline,&current); err != nil { return err }
+-	if !current { return ErrFenced }
++		t.id, l.Session, *t.parent, t.phase, t.input, t.attempt, l.e.Runtime, l.Gen).Scan(&cp, &bind, &deadline, &current); err != nil {
++		return err
++	}
++	if !current {
++		return ErrFenced
++	}
+ 	current, err := leaseCurrent(ctx, tx, l.Session, l.e.Runtime, l.Gen)
+-	if err != nil { return err }
+-	if !current || ctx.Err() != nil || l.ctx.Err() != nil { return ErrFenced }
++	if err != nil {
++		return err
++	}
++	if !current || ctx.Err() != nil || l.ctx.Err() != nil {
++		return ErrFenced
++	}
+ 	tool, known := l.e.registeredTool(in.Tool)
+ 	if !known || tool.write == nil || !tool.write.enabled() || tool.authority() != plan.Authority ||
+-		!equalWriteJSON(cp, t.cp) || bind == nil || *bind != plan.bind() || l.draining.Load() { return ErrFenced }
++		!equalWriteJSON(cp, t.cp) || bind == nil || *bind != plan.bind() || l.draining.Load() {
++		return ErrFenced
++	}
+ 	descriptor := committedApproval(cp, l.Session, *t.parent, t.id, t.phase, bind, deadline)
+-	if descriptor == nil || !writeReviewAllows(descriptor) { return ErrFenced }
++	if descriptor == nil || !writeReviewAllows(descriptor) {
++		return ErrFenced
++	}
+ 	if err := tx.QueryRow(ctx, `SELECT coalesce(t.wait_signal=$2 AND t.wait_result='signal' AND t.signal_value='"allow_once"'::jsonb, false)
+ 		AND EXISTS (SELECT 1 FROM arclet_core.signal s WHERE s.task_id=t.id AND s.wait_id=t.phase AND s.name=$2
+-		AND s.bind=t.wait_bind AND s.value=t.signal_value) FROM arclet_core.task t WHERE id=$1`, t.id, approvalSignal).Scan(&current); err != nil { return err }
+-	if !current { return ErrFenced }
++		AND s.bind=t.wait_bind AND s.value=t.signal_value) FROM arclet_core.task t WHERE id=$1`, t.id, approvalSignal).Scan(&current); err != nil {
++		return err
++	}
++	if !current {
++		return ErrFenced
++	}
+ 	return nil
+ }
+ 
+ func writeReviewAllows(raw json.RawMessage) bool {
+-	var d struct { Review WorkspaceWriteReview `json:"review"` }
++	var d struct {
++		Review WorkspaceWriteReview `json:"review"`
++	}
+ 	return json.Unmarshal(raw, &d) == nil && d.Review.Complete
+ }
+ 
+@@ -534,125 +717,212 @@
+ 	var version int
+ 	err := l.e.Pool.QueryRow(ctx, `SELECT tool, tool_version, replay, op_key, args FROM arclet_core.intent WHERE task_id=$1`, t.id).
+ 		Scan(&storedTool, &version, &storedReplay, &storedKey, &stored)
+-	if err != nil && !errors.Is(err, pgx.ErrNoRows) { return err }
++	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
++		return err
++	}
+ 	replay := err == nil
+ 	badPlan := changed
+-	if replay { badPlan = unconfirmed }
+-	if t.parent == nil || !isWorkspaceWrite(in.Tool) || !t.approvalWake() { return finish(badPlan) }
++	if replay {
++		badPlan = unconfirmed
++	}
++	if t.parent == nil || !isWorkspaceWrite(in.Tool) || !t.approvalWake() {
++		return finish(badPlan)
++	}
+ 	var cp approvalCheckpoint
+ 	var d approvalDescriptor
+-	if json.Unmarshal(t.cp,&cp) != nil || json.Unmarshal(cp.Descriptor,&d) != nil { return finish(badPlan) }
+-	plan, review, ok := checkedWriteReview(cp.Operation,d.Review)
++	if json.Unmarshal(t.cp, &cp) != nil || json.Unmarshal(cp.Descriptor, &d) != nil {
++		return finish(badPlan)
++	}
++	plan, review, ok := checkedWriteReview(cp.Operation, d.Review)
+ 	if !ok || t.waitBind == nil || *t.waitBind != plan.bind() || d.Bind != *t.waitBind || d.Session != l.Session ||
+-		d.Root != *t.parent || d.Task != t.id || d.Wait != t.phase || d.Version != 1 || d.Name != approvalSignal { return finish(badPlan) }
+-	if !replay {
+-		if *t.waitResult == "timeout" { return finish(writeError("approval_expired",false)) }
+-		if string(t.sigval) == `"reject_once"` { return finish(writeError("approval_denied",false)) }
+-	}
+-	if string(t.sigval) != `"allow_once"` || !review.Complete { return finish(badPlan) }
+-	tool, known := l.e.registeredTool(in.Tool)
+-	if !known || tool.write == nil || !tool.write.enabled() { return finish(unconfirmed) }
+-	w := tool.write
+-	a, code := decodeWorkspaceArgs(in.Tool,string(in.Args))
++		d.Root != *t.parent || d.Task != t.id || d.Wait != t.phase || d.Version != 1 || d.Name != approvalSignal {
++		return finish(badPlan)
++	}
++	if !replay {
++		if *t.waitResult == "timeout" {
++			return finish(writeError("approval_expired", false))
++		}
++		if string(t.sigval) == `"reject_once"` {
++			return finish(writeError("approval_denied", false))
++		}
++	}
++	if string(t.sigval) != `"allow_once"` || !review.Complete {
++		return finish(badPlan)
++	}
++	tool, known := l.e.registeredTool(in.Tool)
++	if !known || tool.write == nil || !tool.write.enabled() {
++		return finish(unconfirmed)
++	}
++	w := tool.write
++	a, code := decodeWorkspaceArgs(in.Tool, string(in.Args))
+ 	if code != "" || in.Tool != plan.Tool || in.Authority != plan.Authority || tool.authority() != plan.Authority ||
+-		w.scope != plan.Scope || a.path != plan.Path || !reflect.DeepEqual(a.fingerprints(in.Tool), plan.Args) { return finish(badPlan) }
+-	key := fmt.Sprintf("%s:%d",l.Session,t.id)
+-	intent := mustJSON(workspaceIntent{plan,t.phase,*t.waitBind})
+-	if replay && (storedTool != plan.Tool || version != plan.Version || storedReplay != "unsafe" || storedKey != key || !equalWriteJSON(stored,intent)) { return finish(unconfirmed) }
+-	if err := w.event(ctx,"before_lock",key); err != nil { return err }
+-	lock, err := openWriteAt(int(w.root.Fd()),".",unix.O_RDONLY|unix.O_DIRECTORY,0)
+-	if err != nil { return finish(writeError("workspace_lock_unavailable", replay)) }
++		w.scope != plan.Scope || a.path != plan.Path || !reflect.DeepEqual(a.fingerprints(in.Tool), plan.Args) {
++		return finish(badPlan)
++	}
++	key := fmt.Sprintf("%s:%d", l.Session, t.id)
++	intent := mustJSON(workspaceIntent{plan, t.phase, *t.waitBind})
++	if replay && (storedTool != plan.Tool || version != plan.Version || storedReplay != "unsafe" || storedKey != key || !equalWriteJSON(stored, intent)) {
++		return finish(unconfirmed)
++	}
++	if err := w.event(ctx, "before_lock", key); err != nil {
++		return err
++	}
++	lock, err := openWriteAt(int(w.root.Fd()), ".", unix.O_RDONLY|unix.O_DIRECTORY, 0)
++	if err != nil {
++		return finish(writeError("workspace_lock_unavailable", replay))
++	}
+ 	defer lock.Close()
+ 	// ponytail: one writer per workspace; narrow to durable target ownership only if contention warrants it.
+-	if ctx.Err() != nil { return context.Cause(ctx) }
+-	if err := unix.Flock(int(lock.Fd()),unix.LOCK_EX|unix.LOCK_NB); err != nil { return finish(writeError("workspace_lock_unavailable", replay)) }
+-	if l.draining.Load() { return l.drainAttempt(ctx,t,nil) }
++	if ctx.Err() != nil {
++		return context.Cause(ctx)
++	}
++	if err := unix.Flock(int(lock.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
++		return finish(writeError("workspace_lock_unavailable", replay))
++	}
++	if l.draining.Load() {
++		return l.drainAttempt(ctx, t, nil)
++	}
+ 	mismatch := writeError("workspace_stale", false)
+-	if replay { mismatch = writeError("workspace_conflict", true) }
+-	p, id, err := w.parent(ctx,a.path)
++	if replay {
++		mismatch = writeError("workspace_conflict", true)
++	}
++	p, id, err := w.parent(ctx, a.path)
+ 	if err != nil || id != plan.Parent {
+-		if p != nil { p.Close() }
++		if p != nil {
++			p.Close()
++		}
+ 		return finish(mismatch)
+ 	}
+ 	defer p.Close()
+ 	leaf := path.Base(a.path)
+-	pre, before, err := w.snapshot(ctx,p,leaf,false)
+-	if err != nil {
+-		if replay && !errors.Is(err, unix.EPERM) && !errors.Is(err, unix.EINVAL) && !errors.Is(err, errWriteSize) { return finish(unconfirmed) }
++	pre, before, err := w.snapshot(ctx, p, leaf, false)
++	if err != nil {
++		if replay && !errors.Is(err, unix.EPERM) && !errors.Is(err, unix.EINVAL) && !errors.Is(err, errWriteSize) {
++			return finish(unconfirmed)
++		}
+ 		return finish(mismatch)
+ 	}
+ 	already := replay && pre.writeImage != nil && *pre.writeImage == plan.Post
+-	if !already && !reflect.DeepEqual(pre,plan.Pre) { return finish(mismatch) }
++	if !already && !reflect.DeepEqual(pre, plan.Pre) {
++		return finish(mismatch)
++	}
+ 	var post string
+ 	if !already {
+-		post, code = a.output(in.Tool,pre,before)
+-		if code != "" || int64(len(post)) != plan.Post.Length || callDigest(post) != plan.Post.SHA256 { return finish(badPlan) }
+-	}
+-	fence := func(insert bool) (string,error) {
+-		query, cancel := context.WithTimeout(ctx,5*time.Second)
++		post, code = a.output(in.Tool, pre, before)
++		if code != "" || int64(len(post)) != plan.Post.Length || callDigest(post) != plan.Post.SHA256 {
++			return finish(badPlan)
++		}
++	}
++	fence := func(insert bool) (string, error) {
++		query, cancel := context.WithTimeout(ctx, 5*time.Second)
+ 		defer cancel()
+ 		var reason string
+-		err := l.Commit(query,func(tx pgx.Tx) error {
+-			if err := l.workspaceFence(query,tx,t,in,plan); err != nil { return err }
++		err := l.Commit(query, func(tx pgx.Tx) error {
++			if err := l.workspaceFence(query, tx, t, in, plan); err != nil {
++				return err
++			}
+ 			var found bool
+ 			if insert {
+ 				if err := tx.QueryRow(query, `SELECT EXISTS (SELECT 1 FROM arclet_core.intent i JOIN arclet_core.task t ON t.id=i.task_id
+ 					WHERE t.id<>$1 AND t.state NOT IN ('done','faulted') AND i.args#>>'{plan,format}'=$2 AND i.args#>>'{plan,scope}'=$3)`,
+-					t.id,writeFormat,w.scope).Scan(&found); err != nil { return err }
+-				if found { reason = "workspace_write_in_progress"; return nil }
+-				_, err := tx.Exec(query, `INSERT INTO arclet_core.intent(task_id,tool,tool_version,replay,args,op_key) VALUES ($1,$2,$3,'unsafe',$4,$5)`,t.id,in.Tool,plan.Version,intent,key)
++					t.id, writeFormat, w.scope).Scan(&found); err != nil {
++					return err
++				}
++				if found {
++					reason = "workspace_write_in_progress"
++					return nil
++				}
++				_, err := tx.Exec(query, `INSERT INTO arclet_core.intent(task_id,tool,tool_version,replay,args,op_key) VALUES ($1,$2,$3,'unsafe',$4,$5)`, t.id, in.Tool, plan.Version, intent, key)
+ 				return err
+ 			}
+ 			if err := tx.QueryRow(query, `SELECT EXISTS (SELECT 1 FROM arclet_core.intent WHERE task_id=$1 AND tool=$2
+-				AND tool_version=$3 AND replay='unsafe' AND args=$4::jsonb AND op_key=$5)`,t.id,in.Tool,plan.Version,intent,key).Scan(&found); err != nil { return err }
+-			if !found { return ErrFenced }
++				AND tool_version=$3 AND replay='unsafe' AND args=$4::jsonb AND op_key=$5)`, t.id, in.Tool, plan.Version, intent, key).Scan(&found); err != nil {
++				return err
++			}
++			if !found {
++				return ErrFenced
++			}
+ 			return nil
+ 		})
+-		return reason,err
++		return reason, err
+ 	}
+ 	if !replay {
+ 		reason, err := fence(true)
+-		if err != nil { return err }
+-		if reason != "" { return finish(writeError(reason,false)) }
+-		if err := w.event(ctx,"intent_ack",key); err != nil { return err }
++		if err != nil {
++			return err
++		}
++		if reason != "" {
++			return finish(writeError(reason, false))
++		}
++		if err := w.event(ctx, "intent_ack", key); err != nil {
++			return err
++		}
+ 	}
+ 	start := func() error {
+-		if err := w.event(ctx,"before_start",key); err != nil { return err }
++		if err := w.event(ctx, "before_start", key); err != nil {
++			return err
++		}
+ 		_, err := fence(false)
+-		if err != nil { return err }
++		if err != nil {
++			return err
++		}
+ 		return context.Cause(ctx)
+ 	}
+ 	verifyDir := func() bool {
+-		current, got, err := w.parent(ctx,a.path)
+-		if current != nil { current.Close() }
++		current, got, err := w.parent(ctx, a.path)
++		if current != nil {
++			current.Close()
++		}
+ 		return err == nil && got == plan.Parent
+ 	}
+ 	if already {
+-		if err := start(); err != nil { return err }
+-	} else {
+-		stage, err := w.stage(ctx,p,a.path,key,post,plan.Post)
+-		if err != nil { return finish(unconfirmed) }
++		if err := start(); err != nil {
++			return err
++		}
++	} else {
++		stage, err := w.stage(ctx, p, a.path, key, post, plan.Post)
++		if err != nil {
++			return finish(unconfirmed)
++		}
+ 		defer stage.remove(p)
+-		if !verifyDir() { return finish(mismatch) }
+-		current, _, err := w.snapshot(ctx,p,leaf,false)
+-		if err != nil || !reflect.DeepEqual(current,plan.Pre) { return finish(mismatch) }
+-		if !stage.matches(p) { return finish(unconfirmed) }
+-		if err := start(); err != nil { return err }
+-		if !w.enabled() { return finish(unconfirmed) }
+-		if err := unix.Renameat(int(p.Fd()),stage.name,int(p.Fd()),leaf); err != nil { return finish(unconfirmed) }
++		if !verifyDir() {
++			return finish(mismatch)
++		}
++		current, _, err := w.snapshot(ctx, p, leaf, false)
++		if err != nil || !reflect.DeepEqual(current, plan.Pre) {
++			return finish(mismatch)
++		}
++		if !stage.matches(p) {
++			return finish(unconfirmed)
++		}
++		if err := start(); err != nil {
++			return err
++		}
++		if !w.enabled() {
++			return finish(unconfirmed)
++		}
++		if err := unix.Renameat(int(p.Fd()), stage.name, int(p.Fd()), leaf); err != nil {
++			return finish(unconfirmed)
++		}
+ 		stage.name = "" // The staging pathname no longer belongs to this attempt.
+-		if err := w.event(ctx,"renamed",key); err != nil { return finish(unconfirmed) }
+-	}
+-	if !w.enabled() || !verifyDir() { return finish(unconfirmed) }
+-	final, _, err := w.snapshot(ctx,p,leaf,true)
++		if err := w.event(ctx, "renamed", key); err != nil {
++			return finish(unconfirmed)
++		}
++	}
++	if !w.enabled() || !verifyDir() {
++		return finish(unconfirmed)
++	}
++	final, _, err := w.snapshot(ctx, p, leaf, true)
+ 	if err != nil || final.writeImage == nil || *final.writeImage != plan.Post ||
+-		w.event(ctx,"before_dirsync",key) != nil || p.Sync() != nil { return finish(unconfirmed) }
++		w.event(ctx, "before_dirsync", key) != nil || p.Sync() != nil {
++		return finish(unconfirmed)
++	}
+ 	return finish(Done(json.RawMessage(`{"status":"written"}`)))
+ }
+ 
+ type writeStage struct {
+ 	name string
+-	id [2]uint64
++	id   [2]uint64
+ }
+ 
+ func (s *writeStage) matches(p *os.File) bool {
+@@ -662,25 +932,50 @@
+ }
+ 
+ func (s *writeStage) remove(p *os.File) {
+-	if s.matches(p) { _ = unix.Unlinkat(int(p.Fd()), s.name, 0) }
+-}
+-
+-func (w *workspaceWrites) stage(ctx context.Context,p *os.File,target,key,post string,want writeImage) (writeStage,error) {
+-	if ctx.Err() != nil { return writeStage{}, context.Cause(ctx) }
+-	s := writeStage{name: stagePrefix+callDigest(key)+"-"+rand.Text()}
+-	f, err := openWriteAt(int(p.Fd()),s.name,unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL,0600)
+-	if err != nil { return writeStage{},err }
++	if s.matches(p) {
++		_ = unix.Unlinkat(int(p.Fd()), s.name, 0)
++	}
++}
++
++func (w *workspaceWrites) stage(ctx context.Context, p *os.File, target, key, post string, want writeImage) (writeStage, error) {
++	if ctx.Err() != nil {
++		return writeStage{}, context.Cause(ctx)
++	}
++	s := writeStage{name: stagePrefix + callDigest(key) + "-" + rand.Text()}
++	f, err := openWriteAt(int(p.Fd()), s.name, unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL, 0600)
++	if err != nil {
++		return writeStage{}, err
++	}
+ 	ok := false
+-	defer func(){ if !ok { _ = f.Close(); s.remove(p) } }()
++	defer func() {
++		if !ok {
++			_ = f.Close()
++			s.remove(p)
++		}
++	}()
+ 	s.id, err = writeDirID(f)
+-	if err != nil { return writeStage{}, err }
+-	if _, err := io.WriteString(f,post); err != nil { return writeStage{},err }
+-	if err := f.Chmod(os.FileMode(want.Mode)); err != nil { return writeStage{},err }
+-	got, err := workspaceImage(f,w)
+-	if err != nil || got.Mode != want.Mode || got.UID != want.UID || got.GID != want.GID || got.Length != want.Length { return writeStage{},unix.EPERM }
+-	if err := f.Sync(); err != nil { return writeStage{},err }
+-	if err := f.Close(); err != nil { return writeStage{},err }
+-	if err := w.event(ctx,"staged",filepath.Join(w.dir,path.Dir(target),s.name)); err != nil { return writeStage{},err }
++	if err != nil {
++		return writeStage{}, err
++	}
++	if _, err := io.WriteString(f, post); err != nil {
++		return writeStage{}, err
++	}
++	if err := f.Chmod(os.FileMode(want.Mode)); err != nil {
++		return writeStage{}, err
++	}
++	got, err := workspaceImage(f, w)
++	if err != nil || got.Mode != want.Mode || got.UID != want.UID || got.GID != want.GID || got.Length != want.Length {
++		return writeStage{}, unix.EPERM
++	}
++	if err := f.Sync(); err != nil {
++		return writeStage{}, err
++	}
++	if err := f.Close(); err != nil {
++		return writeStage{}, err
++	}
++	if err := w.event(ctx, "staged", filepath.Join(w.dir, path.Dir(target), s.name)); err != nil {
++		return writeStage{}, err
++	}
+ 	ok = true
+-	return s,nil
++	return s, nil
+ }
+exit=1

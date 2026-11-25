@@ -1,0 +1,217 @@
+checkout 15e22fc4d9609915c95c70a3de32c794dc99c471 (with uncommitted changes)
+waiting for server to start.... done
+server started
+8c1de8db431d711865adfeca35f48a7936a9e42d8f9a759dc5cbeca336b918b0  cmd/arclet/acp_editor_test.go
+926357d7ca1a37f61e5598c524ed826d8f210b84e243a61ee5d5579c5a6a7b5c  cmd/arclet/acp_load_test.go
+fd60ce3c9c8207ba15375563b5289b860363a9cfaabba1296cbd63237b0af259  cmd/arclet/acp_revoke_test.go
+f9e740e4740263d636274578081087fe665b9b12df82a8eb300ac3f2e0702a2f  cmd/arclet/acp_stop_test.go
+af7086d5a405d79b2acfa17c945e13fde24051abdf03fc93dd5d690128d9585a  cmd/arclet/acp_test.go
+6875e6433c343e1dbaad17ffbf8c547e0d97f43f21b2c3106c528d6b2ae8d6c3  cmd/arclet/acp.go
+17e90d2942670fc40ebdad6b458d1c39576f0b817ccc5d01c9e2611d1b987447  cmd/arclet/backup_publication_test.go
+006c821572b30a84ddb7e3be5415c6d1a7097182c51130d384a9d467334d2ac8  cmd/arclet/backup_restore_input_test.go
+98f5e1a2c38ca9cf66dddd21cb5e30d080b372018925dba4e76cfc7bda166140  cmd/arclet/backup_test.go
+4762c1016ec7286a607c1dd09f94289bb943ae0630b3129c57e8237f2bb351a5  cmd/arclet/backup.go
+4873c8bec1aaee445eeaa8d4f877b04ee781891def9bd1c557acf4d1ddab2883  cmd/arclet/doctor_test.go
+2c8e76d5dcae79b2b56f06445ce3f7da4722477816215eaccbdf1abd1b50adbf  cmd/arclet/doctor.go
+190b11ce8aacc777d403364bf7cfce26f90dde19919387fb0a85c62a91ed7222  cmd/arclet/editor_acp_stop_commit_test.go
+a91d85ed39c088c93f62aca8b09c4e7a9d2d5f48724bcce4f9b70399eb57a4b7  cmd/arclet/editor_claim_test.go
+f9cda3500620b373c63c46b32428de945606e5f403f7d683506f8946320a81e7  cmd/arclet/editor_declaration_test.go
+8979d9f43d3ab359cee60df357a2890ea01d48d9c2508ecb5b1510ca47a66e71  cmd/arclet/editor_ingress_test.go
+c80a220e3a5dc78589db0395abbeef5b8665cd944d5bef5bc29f5b43b944c5e3  cmd/arclet/editor_ingress.go
+411ed013dc79d578a783a46953e29e51cc918b6417e68c5031b3d9f788a62a17  cmd/arclet/editor_revoke_test.go
+de729e0b5dee520cfce03e0bcd4f09bd642af63adff131f77b75efd640cc9d44  cmd/arclet/hardening_test.go
+88f7e11d8a9ad76c1a13bfe7c4b6b681120a2988ab718d8a03c5d307b4adbae8  cmd/arclet/import.go
+2e43aa53f342f67564eabf90c15caa7169819baa56c3ba954a26f1719dc4525f  cmd/arclet/main_test.go
+58bb76be667c8e163b689940e5f2defac19fa736d924c968e00a76e33fdcc4a0  cmd/arclet/main.go
+60a727825a0d38a2f2dd958df3cc46c8913665f13b84f56e204e6d3140eda13b  cmd/arclet/migrate.go
+0245c7b7db8f2622618661c333a2b6ef18ec13929b12e2620864d7d83cc52b46  cmd/arclet/pending_submissions_test.go
+97bdf45117f400c9dc73be862d0e36bcf6e789c418368ed0a5d3e3204d68742d  cmd/arclet/pending_submissions.go
+02ef58904392cde239967665cc376462beaf72e18f8b253c3eba6d3d0c0f624c  cmd/arclet/review_step_test.go
+83b040594a61f899321e6ce3901f8308beed0a9a775648bb5cce7841c7cddc42  cmd/arclet/schedule.go
+c4df366bfa4107ee6e796d21262111d34410544a2a2fb0fab82fd5de735bfb12  cmd/arclet/search.go
+8c4cd215408d6100ff081701ba06c5fbdb3854a8fc9f179e6ea28345686b6e46  cmd/arclet/skill_test.go
+d01edd17e4359aa8ad72cae3bbf6cac475b96d339e7566c0cd479349e15d477e  cmd/arclet/skill.go
+70d2fdb97a7d03d4e3717b7c68da00ca93397174d1a10bdfb2e1a5b797689dac  cmd/arclet/tui_test.go
+d8fe18882ce219752cbc20f71a4c6f1e250fa353e7ad681ab255e3b00f378522  cmd/arclet/tui.go
+87a3545293bdbbac768b2b8f5f6416e192ce558f2d87c7d0a6a67fa33ddf1bd2  cmd/arclet/version_test.go
+14446a416d768d94094b838b2a024444c3f886ef5468ebfba38033ecd6dd0c24  cmd/arclet/version.go
+654b2c0041ea156acc09fbf10d997417b046f2d1382dd66290f2fcebc4a96203  internal/engine/cancel_test.go
+e8072f405f926996c676bafa6dc91859d4778a87af7d237a307eb032126eefc5  internal/engine/conversation_test.go
+2248cc58f7e93157fea394ed8b98c097624a6e18a8258190fb8a80081716b4fb  internal/engine/conversation.go
+55cb39a6d4276eb9dd03d24d2d618e077a1a7e6fb43180eeb593a6f0de1b2b94  internal/engine/definitions.go
+e7cf7d9972ad85315d86ec07d46a4b9a1d0681e71e77951f804ad26fb80dcddd  internal/engine/editor_admission_test.go
+7ad293b02c74fe10a65a3b6ecd8981108fc619f75c3699be91bc74fb727b9b07  internal/engine/editor_args_test.go
+48848969d4395385e582edcd61a5c7c955e127233570023e50ccef60128dc508  internal/engine/editor_claim_drain_test.go
+f7e1c1c8d70ed59c8ade81248a23214324bdeed6d4bd50173531ffdbfc8ebc78  internal/engine/editor_claim_test.go
+31ed4d79778cbf4613c63142a8cc762cca0eea0afe4c9aebbde1ce5479644f87  internal/engine/editor_declaration_test.go
+43cf0c136655628f32a7bc51499be6942968d654151b99e3308854fd67adfa0c  internal/engine/editor_finish_test.go
+631ab8c09371a61d4ef0eeb372bb5813295e12a58b711f91b6bb0d43c79a472a  internal/engine/editor_reserved_test.go
+9e63bac5c53440ee3edf2bbeb4f10ce016b3b665dd7e067ae21b8d8e3401167f  internal/engine/editor_spawn_only_test.go
+fdb7762dda6ce303f0ee3731d3d1ee2996d271c410c096c43c3e993c06000574  internal/engine/editor_spawn_order_test.go
+54a097df1625ae18d642ec41e5f8ed64866566c3f19a926ae3268b171ac62fe2  internal/engine/editor_spawn_test.go
+263aac0f89a8974a01d7bdf3a2b8803e1d4312546cbaa2bb6041517b74765fea  internal/engine/editor_stop_test.go
+064585cc27946cfcacc46b340d79e7e713b46d94fe2e4c9c60e3d696340cad9c  internal/engine/engine_test.go
+a38c7bf678fafd8b7556e36a003804de9bc0da629562b25cc604e7d8c78551c8  internal/engine/engine.go
+521e9faab93973d78c3e8503cfe3c2978b1b06de7b6bb9cea5873233226537ea  internal/engine/hardening_test.go
+cf3317cb8c3fc57742ba470058e3c0f94b1e81e372e1376c46c288e63bb5b28b  internal/engine/helpers_test.go
+30ceb40b48926155d1e9e866d1716d09cb9656169771bc9122926977936075e3  internal/engine/memory.go
+2d7d5537ad13be6800d3ad75e5050aff4b7fe8ee79b3a076e9ba4548d31324a7  internal/engine/migrate.go
+01de10ea9bb9c6ea4e3518b87d58b0fcdea06d36f6d3472fd535809da7ee5035  internal/engine/migrations/0001_baseline.sql
+235bcbdd256abea370c3efe1d07c3373b4589083e41dcdf0bc4e2de037969a39  internal/engine/migrations/0002_schedules.sql
+f8c07221f5be3584a250c6d025675c2f53be0f0747663dab6856d78db1e42d29  internal/engine/migrations/0003_import.sql
+bbbc809897621fde4dd92dd2a2a0553268738d4b60229bd2d626a8b68d751934  internal/engine/migrations/0004_hardening.sql
+523c030de7da31195c9cbf71d108d0414cb2fd60b8e785f541364cf6d11d97e3  internal/engine/migrations/0005_task_created_at.sql
+8bc649516602489e8b02ebd9ec23713de391c6a9d5d8a3d22e559f2b28843dcc  internal/engine/migrations/0006_messaging.sql
+c068f2ea81c78c08d23e2a032911a6792d51f5cf4ec0a79902e2fa3bba588851  internal/engine/migrations/0007_context_event.sql
+afcb93fc0c1dd91a9588ce53d8c123852fe3e7ba4f2754ff69c15c253afab446  internal/engine/migrations/0008_memory.sql
+66cb6f431e75ea99a68059dd63d9dd636979bdbf87fc9d2c5d9a9e34da6952f2  internal/engine/migrations/0009_skill_selection.sql
+984269519316c8335887df46f07acf4ddc1f98a3457b28c2b8fb5ec36db4131b  internal/engine/migrations/0010_definition_candidates.sql
+b62a3c376d51f41fd8181b4cf277445ec6cdd9dfd31ecc1f54f3ce546a5a1e85  internal/engine/migrations/0011_session_search.sql
+9e60e7ab3d7ed49b433f1f651e48c737c7657a533e859373eac189ca1b9891a0  internal/engine/migrations/0012_secret_origin.sql
+fa681299b40664b2c0f2a2f28ca8aa5d90d48dc8273893b83f5d1927e5dfec54  internal/engine/migrations/catalog.sql
+516c74631b239ada998aa5fd68e07c03ca15b88e9acbc2334d182adb173aa2cf  internal/engine/ready_order_test.go
+4330588a3f913cc0861ec4985c82aa72094dd1371aa5dba9f3d049c4d29a04d2  internal/engine/run.go
+d96771ce5b92f8f337f38b07b68e185892cd07b2a0da4b67b4f791a6127d189b  internal/engine/s2_test.go
+c39415e9447263d0d31b68f704302574915e4196d0a3af135c37b3308c6a4c74  internal/engine/schedule_fix_test.go
+69f2e1ba67df311a3cb4359ce9ad702e1f0ffc841385cc0198092e49d81f9180  internal/engine/schedule_test.go
+5cc98c5655cf534e76e50aa1654e7e6a61bf6d03b764c21814e7ef06caf19759  internal/engine/schedule.go
+07c48760af1b4daf6f541addb3bb6a33a6676cf01cc674bbb63faec89ccb0188  internal/engine/search.go
+9d92ca324a1ff15da5eae8423570fbacb4dd73676a0e654fd736b414c39b5cd4  internal/engine/skill.go
+7d6b0aadfcbbc9b72e63c4841da2cecda6adb822ee782b26d50b082bef4a120b  internal/engine/tool_cancel_test.go
+a30cf0414e0c316df2b99fb164a22fd6b4b265a13a0a5a58d8c106d7a5f0546c  internal/engine/tool_context_test.go
+4689db806c5e2df22c50c48ac7ac8d8b597cf92db1325109129f6965dc213740  internal/engine/turn_tools_test.go
+e10421ff27634adf7c6231e69276f39fe8c12105a58540e07a2290494dc31bfe  internal/engine/workspace_write.go
+b9b125637cb80f5e2eb9143ef39a5f3c53d746f30439f754756cef685618dc4a  internal/importer/apply.go
+30336848b6a2818046b1ce893cc6069b1c20fb81d1515a5f745b70abf811279f  internal/importer/definitions_cap_test.go
+03254574ed7c75a254d7b1d851549ccbefa75d090da582829fa139171ad4ec6c  internal/importer/definitions.go
+426edbdc9d3c86841f521192315980e8e048cc97e6ec2074825616f3931ce99f  internal/importer/hermes_test.go
+0128ccccd6ec47923c8bf73a7bd906e7af86504ac7d2c62deb77fb2a4113ee7b  internal/importer/hermes.go
+59e8532dbb280ef661e60c72f8e2c319b6df004c53cf6d4e3cdf27e3bc12d25a  internal/openai/client_test.go
+cf672b4f7186bb44fc05ec3d35ba7528c6ff89a908552256149f837b959b6c14  internal/openai/client.go
+c0fc20b5b14da210e966b1d5881781b5fbc96c73c558fb9b8566c7c3f25fb700  internal/secrets/store_test.go
+57bc103f49a26c8760b23080886d9e2246ecc3229e4630b8d7862607b1ebeaca  internal/secrets/store.go
+07ff0617862166f631d5f939479d083bcf0622e5f27f7c2d5fbb628cece05db5  internal/tools/mcp_stdio.go
+23119596197edf0e89f815ab400be2acb31c8114544a44a3ac26a27d51caef53  internal/tools/tools_test.go
+43e62361b62ca6b927ca59c486aa0318fb6df9c59e79fb94f48fa102eea5400e  internal/tools/tools.go
+2314942ba07b4e62d56c7196f714a0127ace1100ea41f5bf8298da46813514cc  /Users/rpw/work/arclet-gate.EKxQhy/gate.sh
+d55dbb0a3e8edcda16671583feaaa004415a4a53f2580e0116ebda628cb543f9  scripts/gate.sh
+7530fdd7e3fe4562a0c8271179e5e3f9c26c980157b588d9aa6f558b7ba59d3f  go.mod
+c8b1d7068d2717a1204b290103f58b97af19684d21bca1b0f45c8c552812ad26  go.sum
+da2222660f2f28ba5e3e0c9b163a130129cf4cee0f5debb675489d6043fc5872  docs/plans/preview-smoke.py
+53a97b6fddc5d9b51cfa7c9e1d24477a5fa53f83420a21f4bccf66bfca26637a  docs/plans/tui-smoke.py
+be0a9d044ebb22711afb1543902589cdd7acae8da36eddb379667df513c21234  docs/spikes/2026-11-20-import/hermes-schema.sql
+0a4e9e12b5783a824c8340765181d840591b695f2f99c898564714618d3054cf  docs/spikes/2026-11-21-migrate/pre-ledger.sql
+SR-07 transfer pins=104 normalized-manifest=0c24d3751c99d29854e50f2696c7c42147c80170a5bada9fb377ffcf172bca0b
+9a89bb04df1bdc737e568511c0fe54abca6ec38d93e955236ef1739e3968f07e  docs/spikes/2026-11-25-sr07/run-secret-origin.sh
+87a4a1f72fc51cf030f8af040f54522528f08c2a78edff9c6eb08cc9187cf7d7  cmd/arclet/secret_origin_test.go
+=== RUN   TestSecretOrigin
+=== RUN   TestSecretOrigin/01_ChangedEndpoint
+=== RUN   TestSecretOrigin/02_CanonicalAuthority_M3
+=== RUN   TestSecretOrigin/02_CanonicalAuthority_M3/case
+=== RUN   TestSecretOrigin/02_CanonicalAuthority_M3/default-port
+=== RUN   TestSecretOrigin/02_CanonicalAuthority_M3/punycode
+=== RUN   TestSecretOrigin/02_CanonicalAuthority_M3/ipv6
+=== RUN   TestSecretOrigin/02_CanonicalAuthority_M3/path-query
+=== RUN   TestSecretOrigin/02_CanonicalAuthority_M3/literal-http
+=== RUN   TestSecretOrigin/02_CanonicalAuthority_M3/ipv6-http
+=== RUN   TestSecretOrigin/02_CanonicalAuthority_M3/keyless-localhost
+=== RUN   TestSecretOrigin/02_CanonicalAuthority_M3/host-change
+=== RUN   TestSecretOrigin/02_CanonicalAuthority_M3/port-change
+=== RUN   TestSecretOrigin/02_CanonicalAuthority_M3/scheme-change
+=== RUN   TestSecretOrigin/02_CanonicalAuthority_M3/mapped-not-ipv4
+=== RUN   TestSecretOrigin/02_CanonicalAuthority_M3/keyless-mapped-http
+=== RUN   TestSecretOrigin/02_CanonicalAuthority_M3/trailing-dot
+=== RUN   TestSecretOrigin/02_CanonicalAuthority_M3/userinfo
+=== RUN   TestSecretOrigin/02_CanonicalAuthority_M3/unicode-host
+=== RUN   TestSecretOrigin/02_CanonicalAuthority_M3/escaped-host
+=== RUN   TestSecretOrigin/02_CanonicalAuthority_M3/relative
+=== RUN   TestSecretOrigin/02_CanonicalAuthority_M3/opaque
+=== RUN   TestSecretOrigin/02_CanonicalAuthority_M3/missing-authority
+=== RUN   TestSecretOrigin/02_CanonicalAuthority_M3/bad-label
+=== RUN   TestSecretOrigin/02_CanonicalAuthority_M3/bad-port
+=== RUN   TestSecretOrigin/02_CanonicalAuthority_M3/empty-port
+=== RUN   TestSecretOrigin/02_CanonicalAuthority_M3/zero-port
+=== RUN   TestSecretOrigin/02_CanonicalAuthority_M3/empty-fragment
+=== RUN   TestSecretOrigin/02_CanonicalAuthority_M3/ipv6-zone
+=== RUN   TestSecretOrigin/02_CanonicalAuthority_M3/nonlocal-http
+=== RUN   TestSecretOrigin/02_GatewayResolvePerOpen
+=== RUN   TestSecretOrigin/03_Redirect_M1
+=== RUN   TestSecretOrigin/03_Redirect_M1/same-origin
+=== RUN   TestSecretOrigin/03_Redirect_M1/other-port
+=== RUN   TestSecretOrigin/03_Redirect_M1/other-host
+=== RUN   TestSecretOrigin/03_TLS
+=== RUN   TestSecretOrigin/03_TLS/matching-san
+=== RUN   TestSecretOrigin/03_TLS/wrong-san
+2026/11/25 13:28:57 http: TLS handshake error from 127.0.0.1:63896: remote error: tls: bad certificate
+=== RUN   TestSecretOrigin/03_TLS/untrusted-ca
+2026/11/25 13:28:57 http: TLS handshake error from 127.0.0.1:63898: remote error: tls: bad certificate
+=== RUN   TestSecretOrigin/04_Validation_M2
+=== RUN   TestSecretOrigin/04_Validation_M2/set-missing
+=== RUN   TestSecretOrigin/04_Validation_M2/rebind-missing
+=== RUN   TestSecretOrigin/04_Validation_M2/set-invalid
+=== RUN   TestSecretOrigin/04_Validation_M2/rebind-invalid
+=== RUN   TestSecretOrigin/04_Validation_M2/set-path
+=== RUN   TestSecretOrigin/04_Validation_M2/set-http-opt-out
+=== RUN   TestSecretOrigin/04_Validation_M2/set-nonliteral-http
+=== RUN   TestSecretOrigin/04_Validation_M2/set-mapped-http
+=== RUN   TestSecretOrigin/04_Validation_M2/set-retarget
+=== RUN   TestSecretOrigin/04_Validation_M2/rebind-bound
+=== RUN   TestSecretOrigin/04_Validation_M2/rebind-retarget
+=== RUN   TestSecretOrigin/04_UpgradeRebindBackup
+    secret_origin_test.go:743: restore published archive: want success and empty stderr
+--- FAIL: TestSecretOrigin (7.90s)
+    --- PASS: TestSecretOrigin/01_ChangedEndpoint (0.18s)
+    --- PASS: TestSecretOrigin/02_CanonicalAuthority_M3 (1.10s)
+        --- PASS: TestSecretOrigin/02_CanonicalAuthority_M3/case (0.04s)
+        --- PASS: TestSecretOrigin/02_CanonicalAuthority_M3/default-port (0.04s)
+        --- PASS: TestSecretOrigin/02_CanonicalAuthority_M3/punycode (0.04s)
+        --- PASS: TestSecretOrigin/02_CanonicalAuthority_M3/ipv6 (0.04s)
+        --- PASS: TestSecretOrigin/02_CanonicalAuthority_M3/path-query (0.04s)
+        --- PASS: TestSecretOrigin/02_CanonicalAuthority_M3/literal-http (0.04s)
+        --- PASS: TestSecretOrigin/02_CanonicalAuthority_M3/ipv6-http (0.04s)
+        --- PASS: TestSecretOrigin/02_CanonicalAuthority_M3/keyless-localhost (0.04s)
+        --- PASS: TestSecretOrigin/02_CanonicalAuthority_M3/host-change (0.04s)
+        --- PASS: TestSecretOrigin/02_CanonicalAuthority_M3/port-change (0.04s)
+        --- PASS: TestSecretOrigin/02_CanonicalAuthority_M3/scheme-change (0.04s)
+        --- PASS: TestSecretOrigin/02_CanonicalAuthority_M3/mapped-not-ipv4 (0.04s)
+        --- PASS: TestSecretOrigin/02_CanonicalAuthority_M3/keyless-mapped-http (0.04s)
+        --- PASS: TestSecretOrigin/02_CanonicalAuthority_M3/trailing-dot (0.04s)
+        --- PASS: TestSecretOrigin/02_CanonicalAuthority_M3/userinfo (0.04s)
+        --- PASS: TestSecretOrigin/02_CanonicalAuthority_M3/unicode-host (0.04s)
+        --- PASS: TestSecretOrigin/02_CanonicalAuthority_M3/escaped-host (0.04s)
+        --- PASS: TestSecretOrigin/02_CanonicalAuthority_M3/relative (0.04s)
+        --- PASS: TestSecretOrigin/02_CanonicalAuthority_M3/opaque (0.04s)
+        --- PASS: TestSecretOrigin/02_CanonicalAuthority_M3/missing-authority (0.04s)
+        --- PASS: TestSecretOrigin/02_CanonicalAuthority_M3/bad-label (0.04s)
+        --- PASS: TestSecretOrigin/02_CanonicalAuthority_M3/bad-port (0.04s)
+        --- PASS: TestSecretOrigin/02_CanonicalAuthority_M3/empty-port (0.04s)
+        --- PASS: TestSecretOrigin/02_CanonicalAuthority_M3/zero-port (0.04s)
+        --- PASS: TestSecretOrigin/02_CanonicalAuthority_M3/empty-fragment (0.04s)
+        --- PASS: TestSecretOrigin/02_CanonicalAuthority_M3/ipv6-zone (0.04s)
+        --- PASS: TestSecretOrigin/02_CanonicalAuthority_M3/nonlocal-http (0.04s)
+    --- PASS: TestSecretOrigin/02_GatewayResolvePerOpen (0.80s)
+    --- PASS: TestSecretOrigin/03_Redirect_M1 (2.09s)
+        --- PASS: TestSecretOrigin/03_Redirect_M1/same-origin (0.70s)
+        --- PASS: TestSecretOrigin/03_Redirect_M1/other-port (0.70s)
+        --- PASS: TestSecretOrigin/03_Redirect_M1/other-host (0.70s)
+    --- PASS: TestSecretOrigin/03_TLS (1.88s)
+        --- PASS: TestSecretOrigin/03_TLS/matching-san (0.59s)
+        --- PASS: TestSecretOrigin/03_TLS/wrong-san (0.60s)
+        --- PASS: TestSecretOrigin/03_TLS/untrusted-ca (0.59s)
+    --- PASS: TestSecretOrigin/04_Validation_M2 (0.32s)
+        --- PASS: TestSecretOrigin/04_Validation_M2/set-missing (0.01s)
+        --- PASS: TestSecretOrigin/04_Validation_M2/rebind-missing (0.01s)
+        --- PASS: TestSecretOrigin/04_Validation_M2/set-invalid (0.01s)
+        --- PASS: TestSecretOrigin/04_Validation_M2/rebind-invalid (0.01s)
+        --- PASS: TestSecretOrigin/04_Validation_M2/set-path (0.01s)
+        --- PASS: TestSecretOrigin/04_Validation_M2/set-http-opt-out (0.01s)
+        --- PASS: TestSecretOrigin/04_Validation_M2/set-nonliteral-http (0.01s)
+        --- PASS: TestSecretOrigin/04_Validation_M2/set-mapped-http (0.01s)
+        --- PASS: TestSecretOrigin/04_Validation_M2/set-retarget (0.02s)
+        --- PASS: TestSecretOrigin/04_Validation_M2/rebind-bound (0.02s)
+        --- PASS: TestSecretOrigin/04_Validation_M2/rebind-retarget (0.02s)
+    --- FAIL: TestSecretOrigin/04_UpgradeRebindBackup (1.53s)
+FAIL
+FAIL	github.com/NevrLabs/arclet/cmd/arclet	8.500s
+FAIL
+exit=1

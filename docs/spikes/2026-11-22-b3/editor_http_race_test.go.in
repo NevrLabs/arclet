@@ -1,0 +1,97 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"strings"
+	"testing"
+)
+
+func TestEditorConcurrentAdmissionHTTP(t *testing.T) {
+	e, client := editorHTTPFixture(t, func(context.Context, json.RawMessage) (io.ReadCloser, error) {
+		return io.NopCloser(strings.NewReader("fixture answer")), nil
+	})
+	const a = "0123456789abcdef0123456789abcdef"
+	const b = "fedcba9876543210fedcba9876543210"
+	for _, tc := range []struct{ name, original, duplicate string }{
+		{"equal", a, a}, {"different", a, b}, {"plain", "", b},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			stepMust(t, e.CreateSession(ctx, tc.name))
+			lock, err := e.Pool.Begin(ctx)
+			stepMust(t, err)
+			defer lock.Rollback(context.WithoutCancel(ctx))
+			_, err = lock.Exec(ctx, `SELECT 1 FROM arclet_core.session WHERE id=$1 FOR NO KEY UPDATE`, tc.name)
+			stepMust(t, err)
+			waiters := func(want int) {
+				t.Helper()
+				stepWait(t, fmt.Sprintf("%d blocked admission handlers", want), func() bool {
+					var got int
+					// The second backend can wait on the first's tuple lock, not the holder's transaction ID.
+					stepMust(t, e.Pool.QueryRow(ctx, `SELECT count(*) FROM pg_catalog.pg_stat_activity
+						WHERE datname=current_database() AND wait_event_type='Lock'
+						AND query=$1`, `SELECT 1 FROM arclet_core.session WHERE id=$1 FOR NO KEY UPDATE`).Scan(&got))
+					return got == want
+				})
+			}
+			type receipt struct {
+				turn
+				EditorAccepted *bool `json:"editorAccepted"`
+			}
+			type response struct {
+				status int
+				ack    receipt
+				err    error
+			}
+			post := func(token string) <-chan response {
+				req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://arclet/session/"+tc.name,
+					strings.NewReader(`{"request":"shared","prompt":"hello"}`))
+				stepMust(t, err)
+				if token != "" {
+					req.Header.Set(editorTokenHeader, token)
+				}
+				result := make(chan response, 1)
+				go func() {
+					res, err := client.Do(req)
+					if err != nil {
+						result <- response{err: err}
+						return
+					}
+					defer res.Body.Close()
+					var ack receipt
+					err = json.NewDecoder(res.Body).Decode(&ack)
+					result <- response{res.StatusCode, ack, err}
+				}()
+				return result
+			}
+			original := post(tc.original)
+			waiters(1)
+			duplicate := post(tc.duplicate)
+			waiters(2)
+			stepMust(t, lock.Commit(ctx))
+			for i, ch := range []<-chan response{original, duplicate} {
+				r := <-ch
+				if r.err != nil || r.status != http.StatusAccepted || r.ack.Request != "shared" || r.ack.State != "accepted" {
+					t.Fatalf("response %d: expected accepted receipt, got HTTP %d (decode/transport error: %t)", i, r.status, r.err != nil)
+				}
+				marker := r.ack.EditorAccepted
+				if want := i == 0 && tc.original != ""; want && (marker == nil || !*marker) || !want && marker != nil {
+					t.Fatalf("response %d: wrong acceptance marker (want %t)", i, want)
+				}
+			}
+			var roots, inbox int
+			stepMust(t, e.Pool.QueryRow(ctx, `SELECT count(*) FROM arclet_core.task WHERE session_id=$1`, tc.name).Scan(&roots))
+			stepMust(t, e.Pool.QueryRow(ctx, `SELECT count(*) FROM arclet_core.submission s
+				JOIN arclet_core.entry e ON e.task_id=s.task_id AND e.kind='inbox'
+				WHERE s.session_id=$1 AND s.request_id='shared'`, tc.name).Scan(&inbox))
+			if roots != 1 || inbox != 1 {
+				t.Fatalf("durable roots/inbox = %d/%d, want 1/1", roots, inbox)
+			}
+		})
+	}
+}

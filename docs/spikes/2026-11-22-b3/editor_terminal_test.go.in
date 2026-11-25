@@ -1,0 +1,76 @@
+package engine
+
+import (
+	"encoding/json"
+	"testing"
+)
+
+func TestCancelAfterEditorTurnSettles(t *testing.T) {
+	const projection = `{"providers":[{"label":"B3 terminal fixture","canRunChildTask":true}]}`
+	for _, mode := range []string{"answered", "faulted"} {
+		t.Run(mode, func(t *testing.T) {
+			ctx := t.Context()
+			dsn := newDB(t)
+			e := newEngine(t, dsn, "worker", fastLimits())
+			other := newEngine(t, dsn, "other", fastLimits())
+			must(t, e.CreateSession(ctx, "s"))
+			id, err := e.SubmitTurn(ctx, "s", "r", "first", "")
+			must(t, err)
+			lease, err := e.Acquire(ctx, "s")
+			must(t, err)
+			root, err := lease.pick(ctx)
+			must(t, err)
+			if root == nil || root.id != id {
+				t.Fatal("fixture root was not picked")
+			}
+			calls := json.RawMessage("[" + callJSON("editor", editorToolName, "{}") + "]")
+			st := turnState{Steps: 1, Msgs: []message{{Role: "assistant", ToolCalls: calls}}}
+			must(t, json.Unmarshal(calls, &st.Pending))
+			must(t, lease.finish(ctx, root, Spawn(st, "tool", toolInput{
+				Tool: editorToolName, Args: json.RawMessage(`{}`),
+			}), nil))
+			child, err := lease.pick(ctx)
+			must(t, err)
+			if child == nil || child.kind != "tool" || child.parent == nil || *child.parent != id {
+				t.Fatal("fixture editor child was not picked")
+			}
+			must(t, lease.finish(ctx, child, Done(json.RawMessage(projection)), nil))
+			wantJSON(t, other, child.id, projection)
+
+			model := &toolModel{step: func(msgs []wireMsg) (string, string) {
+				last := msgs[len(msgs)-1]
+				if last.Role != "tool" || last.ToolCallID != "editor" || canonical(last.Content) != canonical(projection) {
+					t.Error("model did not receive the settled editor projection")
+				}
+				return "original answer", ""
+			}}
+			e.Model = model
+			state, result, count := "done", `{"text":"original answer"}`, 1
+			if mode == "faulted" {
+				// Let the real picker commit the terminal restart-limit outcome.
+				_, err := e.Pool.Exec(ctx, `UPDATE arclet_core.task SET crash_count=$2 WHERE id=$1`, id, e.Lim.RestartLimit)
+				must(t, err)
+				state, result, count = "faulted", `{"error":"restart_limit"}`, 0
+			}
+			must(t, lease.Drive(ctx))
+			wantEq(t, "model requests", model.requests(), count)
+			wantEq(t, "terminal root before Stop", taskState(t, other, id), state)
+			wantJSON(t, other, id, result)
+			wantEq(t, "answer rows before Stop", q[int](t, other, `SELECT count(*)::int FROM arclet_core.entry
+				WHERE task_id=$1 AND kind='answer'`, id), count)
+			wantEq(t, "original answer/outbox pairs", q[int](t, other, `SELECT count(*)::int
+				FROM arclet_core.entry e JOIN arclet_core.outbox o ON o.entry_id=e.id
+				WHERE e.task_id=$1 AND e.kind='answer' AND e.body=$2::jsonb`, id, result), count)
+			snapshot := func() string {
+				return q[string](t, other, `SELECT jsonb_build_array(
+					(SELECT jsonb_agg(to_jsonb(t) ORDER BY t.id) FROM arclet_core.task t WHERE t.id IN ($1,$2)),
+					(SELECT jsonb_agg(jsonb_build_array(to_jsonb(e),to_jsonb(o)) ORDER BY e.id,o.id)
+					 FROM arclet_core.entry e LEFT JOIN arclet_core.outbox o ON o.entry_id=e.id
+					 WHERE e.task_id=$1 AND e.kind='answer'))::text`, id, child.id)
+			}
+			before := snapshot()
+			must(t, other.Cancel(ctx, "s", "r"))
+			wantEq(t, "terminal root, editor child and answer/outbox unchanged", snapshot(), before)
+		})
+	}
+}
