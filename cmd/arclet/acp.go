@@ -50,6 +50,7 @@ type acpPilot struct {
 	mu          sync.Mutex
 	initialized bool
 	inputHint   inputCapabilities
+	modelPicker bool
 	sessions    map[acp.SessionId]*acpSession
 	cleanup     sync.WaitGroup // Add only under mu while the connection is live
 	relaying    bool
@@ -357,8 +358,11 @@ func (s *acpStreams) Write(p []byte) (int, error) {
 	refused := false
 	if message.Error != nil && message.Error.Code == -32602 {
 		var data acpInputRefusal
-		if json.Unmarshal(message.Error.Data, &data) == nil && inputRefusalStatus(data.Reason) != 0 && data.Request != "" {
-			ref, refused = data.acpTurnRef, true
+		if json.Unmarshal(message.Error.Data, &data) == nil && data.Request != "" {
+			_, modelRefused := modelRefusalForCode(data.Code)
+			if modelRefused || inputRefusalStatus(data.Reason) != 0 {
+				ref, refused = data.acpTurnRef, true
+			}
 		}
 	}
 	if terminal || refused || load {
@@ -416,9 +420,9 @@ func (a *acpPilot) handle(ctx context.Context, method string, params json.RawMes
 		if json.Unmarshal(params, &req) != nil || req.ProtocolVersion <= 0 {
 			return nil, acp.NewInvalidParams("positive protocolVersion required")
 		}
-		hint := a.readInputHint(ctx)
+		hint, picker := a.readInputHint(ctx)
 		a.mu.Lock()
-		a.initialized, a.inputHint = true, hint
+		a.initialized, a.inputHint, a.modelPicker = true, hint, picker
 		a.mu.Unlock()
 		return acp.InitializeResponse{
 			ProtocolVersion: acp.ProtocolVersionNumber,
@@ -433,7 +437,7 @@ func (a *acpPilot) handle(ctx context.Context, method string, params json.RawMes
 	case acp.AgentMethodSessionNew:
 		return a.newSession(ctx, params)
 	case acp.AgentMethodSessionSetConfigOption:
-		return a.setSkillConfig(ctx, params)
+		return a.setSessionConfig(ctx, params)
 	case acp.AgentMethodSessionLoad:
 		return a.loadSession(ctx, params)
 	case acp.AgentMethodSessionList:
@@ -487,57 +491,145 @@ func (a *acpPilot) readSkillConfig(ctx context.Context, session string) []acp.Se
 	return acpSkillConfig(v)
 }
 
-func (a *acpPilot) setSkillConfig(ctx context.Context, params json.RawMessage) (any, *acp.RequestError) {
+const modelConfigID = "model"
+
+func acpModelConfig(v modelView) acp.SessionConfigOption {
+	choices := acp.SessionConfigSelectOptionsUngrouped{{Value: "inherit", Name: "Inherit"}}
+	for _, p := range v.Providers {
+		for _, m := range p.Models {
+			choices = append(choices, acp.SessionConfigSelectOption{
+				Value: acp.SessionConfigValueId((modelPair{p.ID, m.ID}).value()), Name: p.ID + " / " + m.Label,
+			})
+		}
+	}
+	current := acp.SessionConfigValueId("inherit")
+	if v.Saved != nil {
+		current = acp.SessionConfigValueId(v.Saved.value())
+		if v.Status == "unavailable" {
+			choices = append(choices, acp.SessionConfigSelectOption{Value: current, Name: v.Saved.Provider + " / " + v.Saved.Model + " (unavailable)"})
+		}
+	}
+	return acp.SessionConfigOption{Select: &acp.SessionConfigOptionSelect{
+		Id: modelConfigID, Name: "Model", Type: "select", CurrentValue: current,
+		Category: acp.Ptr(acp.SessionConfigOptionCategoryModel), Options: acp.SessionConfigSelectOptions{Ungrouped: &choices},
+	}}
+}
+
+// Supply the view returned by a successful write instead of reading it again.
+func (a *acpPilot) sessionConfig(ctx context.Context, session string, skill []acp.SessionConfigOption, model *modelView) ([]acp.SessionConfigOption, *acp.RequestError) {
+	if skill == nil {
+		skill = a.readSkillConfig(ctx, session)
+	}
+	a.mu.Lock()
+	named := a.modelPicker
+	a.mu.Unlock()
+	if !named {
+		return skill, nil
+	}
+	if model == nil {
+		ctx, cancel := context.WithTimeout(ctx, time.Second)
+		defer cancel()
+		v, err := modelGateway(ctx, a.client, session, nil)
+		if errors.Is(err, gatewayStatus(http.StatusNotFound)) && session != "" {
+			return nil, acp.NewRequestError(-32002, "Resource not found", nil)
+		}
+		if err != nil {
+			return nil, acp.NewInternalError("Model selection unavailable")
+		}
+		model = &v
+	}
+	return append(skill, acpModelConfig(*model)), nil
+}
+
+func (a *acpPilot) setSessionConfig(ctx context.Context, params json.RawMessage) (any, *acp.RequestError) {
 	fields, ok := engine.InputFields(params)
 	var session, option, value string
 	if !ok || len(fields) != 3 || !engine.InputString(fields["sessionId"], &session) || !validID(session) ||
-		!engine.InputString(fields["configId"], &option) || !engine.InputString(fields["value"], &value) || !skillValueOK(value) {
+		!engine.InputString(fields["configId"], &option) || !engine.InputString(fields["value"], &value) {
 		return nil, acp.NewInvalidParams("Expected sessionId, configId, and a valid skill value")
 	}
 	a.replyMu.Lock()
 	a.mu.Lock()
 	state := a.sessions[acp.SessionId(session)]
 	loading := state != nil && state.loading
+	modelOption := a.modelPicker && option == modelConfigID
 	a.mu.Unlock()
 	a.replyMu.Unlock()
-	if state == nil || option != skillConfigID {
+	if !modelOption && !skillValueOK(value) {
+		return nil, acp.NewInvalidParams("Expected sessionId, configId, and a valid skill value")
+	}
+	if state == nil || !modelOption && option != skillConfigID {
 		return nil, acp.NewRequestError(-32002, "Resource not found", nil)
 	}
 	if loading {
 		return nil, acp.NewInvalidRequest("Session history has not finished loading")
 	}
-	v, err := skillGateway(ctx, a.client, session, &skillUpdate{Value: value})
-	if err != nil {
-		if errors.Is(err, gatewayStatus(http.StatusBadRequest)) || errors.Is(err, gatewayStatus(http.StatusNotFound)) ||
-			errors.Is(err, gatewayStatus(http.StatusUnprocessableEntity)) {
-			return nil, acp.NewInvalidParams("Skill selection refused")
+	var model *modelView
+	var skill []acp.SessionConfigOption
+	if modelOption {
+		update := modelUpdate{Inherit: value == "inherit"}
+		if !update.Inherit {
+			provider, id, split := strings.Cut(value, ":")
+			if !split || !(modelPair{provider, id}).valid() {
+				return nil, acp.NewInvalidParams("Expected inherit or provider:model")
+			}
+			update.Provider, update.Model = provider, id
 		}
-		return nil, acp.NewInternalError("Skill change unconfirmed; read back before retrying")
+		v, err := modelGateway(ctx, a.client, session, &update)
+		if update.Inherit && errors.Is(err, gatewayStatus(http.StatusNotFound)) {
+			// A new ACP session has no gateway row until the first set or prompt.
+			v, err = modelGateway(ctx, a.client, "", nil)
+		}
+		if err != nil {
+			var refusal modelRefusal
+			if errors.As(err, &refusal) {
+				return nil, acp.NewRequestError(-32602, refusal.Message, map[string]string{"code": refusal.Code})
+			}
+			if errors.Is(err, gatewayStatus(http.StatusBadRequest)) {
+				return nil, acp.NewInvalidParams("Model selection refused")
+			}
+			return nil, acp.NewInternalError("Model change unconfirmed; read back before retrying")
+		}
+		model = &v
+	} else {
+		v, err := skillGateway(ctx, a.client, session, &skillUpdate{Value: value})
+		if err != nil {
+			if errors.Is(err, gatewayStatus(http.StatusBadRequest)) || errors.Is(err, gatewayStatus(http.StatusNotFound)) ||
+				errors.Is(err, gatewayStatus(http.StatusUnprocessableEntity)) {
+				return nil, acp.NewInvalidParams("Skill selection refused")
+			}
+			return nil, acp.NewInternalError("Skill change unconfirmed; read back before retrying")
+		}
+		skill = acpSkillConfig(v)
 	}
-	return acp.SetSessionConfigOptionResponse{ConfigOptions: acpSkillConfig(v)}, nil
+	config, err := a.sessionConfig(ctx, session, skill, model)
+	if err != nil {
+		return nil, err
+	}
+	return acp.SetSessionConfigOptionResponse{ConfigOptions: config}, nil
 }
 
-func (a *acpPilot) readInputHint(ctx context.Context) inputCapabilities {
+func (a *acpPilot) readInputHint(ctx context.Context) (inputCapabilities, bool) {
 	ctx, cancel := context.WithTimeout(ctx, time.Second)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://arclet/model/input-capabilities", nil)
 	if err != nil {
-		return inputCapabilities{}
+		return inputCapabilities{}, false
 	}
 	resp, err := a.client.Do(req)
 	if err != nil {
-		return inputCapabilities{}
+		return inputCapabilities{}, false
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return inputCapabilities{}
+		return inputCapabilities{}, false
 	}
 	fields, ok := readInputReply(resp.Body)
 	var hint inputCapabilities
 	if !ok || len(fields) != 2 || !inputBool(fields["image"], &hint.Image) || !inputBool(fields["text_file"], &hint.TextFile) {
-		return inputCapabilities{}
+		return inputCapabilities{}, false
 	}
-	return hint
+	return hint, resp.Header.Get(modelPickerHeader) == "1"
 }
 
 func readInputReply(r io.Reader) (map[string]json.RawMessage, bool) {
@@ -588,7 +680,10 @@ func (a *acpPilot) newSession(ctx context.Context, params json.RawMessage) (any,
 	if req.SystemPrompt != nil {
 		return nil, acp.NewInvalidParams("system prompt overrides are not supported")
 	}
-	config := a.readSkillConfig(ctx, "")
+	config, refusal := a.sessionConfig(ctx, "", nil, nil)
+	if refusal != nil {
+		return nil, refusal
+	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	// ponytail: cap lifetime sessions; add session/close if clients need reuse.
@@ -656,7 +751,11 @@ func (a *acpPilot) loadSession(ctx context.Context, params json.RawMessage) (any
 	defer stop()
 	unhook := context.AfterFunc(a.ctx, stop)
 	defer unhook()
-	result.ConfigOptions = a.readSkillConfig(work, string(req.SessionID))
+	config, refusal := a.sessionConfig(work, string(req.SessionID), nil, nil)
+	if refusal != nil {
+		return nil, refusal
+	}
+	result.ConfigOptions = config
 	base := "http://arclet/session/" + string(req.SessionID) + "/history/page"
 	var revision int64
 	for cursor := ""; ; {
@@ -780,6 +879,11 @@ func (a *acpPilot) replayTurn(ctx context.Context, session acp.SessionId, t turn
 		}
 	} else if err := send(display(t.Prompt), true); err != nil {
 		return err
+	}
+	if validID(t.Request) {
+		if err := a.replayToolCards(ctx, acpTurnRef{Session: session, Request: t.Request}, !t.terminal()); err != nil {
+			return err
+		}
 	}
 	if t.terminal() && t.Error != "" {
 		return send("[Arclet error] "+display(t.Error), false)
@@ -998,14 +1102,21 @@ func textPrompt(params json.RawMessage) (string, *acp.RequestError) {
 type acpInputRefusal struct {
 	acpTurnRef
 	engine.InputRefusal
+	Code string `json:"code,omitempty"`
 }
 
 func inputRPCRefusal(ref acpTurnRef, refusal *engine.InputRefusal) *acp.RequestError {
+	if model, ok := modelRefusalForCode(refusal.Reason); ok {
+		return acp.NewRequestError(-32602, model.Message, struct {
+			acpTurnRef
+			Code string `json:"code"`
+		}{ref, model.Code})
+	}
 	message := "Structured input refused"
 	if refusal.Reason == engine.ErrSkillSnapshotInvalid.Error() {
 		message = "Skill selection is invalid"
 	}
-	return acp.NewRequestError(-32602, message, acpInputRefusal{ref, *refusal})
+	return acp.NewRequestError(-32602, message, acpInputRefusal{acpTurnRef: ref, InputRefusal: *refusal})
 }
 
 func (a *acpPilot) promptParts(raw []json.RawMessage) ([]engine.InputPart, *engine.InputRefusal) {
@@ -1080,6 +1191,9 @@ func (a *acpPilot) postParts(ctx context.Context, endpoint, request, token strin
 	if resp.StatusCode == http.StatusAccepted {
 		raw, err := json.Marshal(fields)
 		return raw, nil, err
+	}
+	if refusal := readModelAdmissionRefusal(fields, request, resp.StatusCode); refusal != nil {
+		return nil, refusal, nil
 	}
 	if !engine.InputString(fields["reason"], &reason) || inputRefusalStatus(reason) != resp.StatusCode {
 		return nil, nil, invalid
@@ -1198,6 +1312,10 @@ func (a *acpPilot) streamTurn(ctx context.Context, ref acpTurnRef, base string, 
 	}
 	session, request := ref.Session, ref.Request
 	update := func(u acp.SessionUpdate) error { return a.sessionUpdate(ctx, session, u) }
+	cards := make(acpToolCards)
+	if recovered, ok := replayedToolCards.LoadAndDelete(acpCardHandoff{a, ref}); ok {
+		cards = recovered.(acpToolCards)
+	}
 	var cursor liveCursor
 	for {
 		var live liveTurn
@@ -1205,8 +1323,15 @@ func (a *acpPilot) streamTurn(ctx context.Context, ref acpTurnRef, base string, 
 		if stopped := a.stopResult(session); stopped != nil {
 			select {
 			case result := <-stopped:
-				live.turn, err = result.turn, result.err
-				live.Step, live.Attempt = cursor.step, cursor.attempt
+				err = result.err
+				if err == nil {
+					// The cancel receipt confirms the root only. Read the child
+					// verdicts from the exact terminal live snapshot before replying.
+					live, err = pollLive(ctx, a.client, base, request, cursor)
+					if err == nil && (!live.terminal() || live.State != result.turn.State) {
+						err = errors.New("gateway did not return the confirmed Stop snapshot")
+					}
+				}
 			case <-ctx.Done():
 				return turn{}, ctx.Err()
 			}
@@ -1241,6 +1366,9 @@ func (a *acpPilot) streamTurn(ctx context.Context, ref acpTurnRef, base string, 
 		}
 		if live.terminal() && approval != nil {
 			approval.close()
+		}
+		if err := cards.emit(live, update); err != nil {
+			return turn{}, err
 		}
 		delta, reset := cursor.update(live)
 		if reset && live.State != "cancelled" {

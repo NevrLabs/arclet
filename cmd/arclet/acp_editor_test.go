@@ -22,8 +22,8 @@ func TestACPEditorCustody(t *testing.T) {
 		{"loaded", offer, "true", "history,admit,poll,poll,get", true, true, false},
 		{"not_accepted", offer, "false", "admit,get", true, false, false},
 		{"lost_ack", offer, "lost", "admit", true, false, false},
-		{"stop_before_ack", offer, "true", "admit,cancel", true, false, true},
-		{"stop_during_poll", offer, "true", "admit,poll,cancel", true, false, true},
+		{"stop_before_ack", offer, "true", "admit,cancel,get", true, false, true},
+		{"stop_during_poll", offer, "true", "admit,poll,cancel,get", true, false, true},
 		{"foreign", strings.Replace(offer, `"serverId":"t3-code"`, `"serverId":"other"`, 1), "true", "admit,get", false, false, false},
 		{"duplicate", offer + "," + offer, "true", "admit,get", false, false, false},
 		{"offerless", "", "true", "admit,get", false, false, false},
@@ -108,6 +108,9 @@ func TestACPEditorCustody(t *testing.T) {
 					}
 					if r.Method != http.MethodGet || r.Header.Get(editorTokenHeader) != "" {
 						t.Error("ordinary text recovery sent editor data")
+					}
+					if tc.stop {
+						return reply(200, `{"state":"cancelled","request":"`+request+`"}`)
 					}
 					return reply(200, `{"state":"done","attempt":1,"text":"a🌈b","request":"`+request+`"}`)
 				default:

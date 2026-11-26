@@ -1,0 +1,65 @@
+serve pids: 3242222
+stopped
+unsettled tasks: 0
+pending intents: 0
+-rw-rw-r-- 1 rpw rpw 111633 Nov 26 01:11 /home/rpw/.local/share/arclet/pre-v0.2.0.dump
+Good "arclet-release" signature for arclet-release with ED25519 key SHA256:z67Srtzo3ejt34psA+NMkanIXE8yKHio8f0eXvfgxFI
+Installed Arclet 0.2.0 at /home/rpw/.local/bin/arclet. Provision PostgreSQL 18 and configure Arclet separately; see /home/rpw/.local/share/arclet/docs/install.md.
+-rwxr-xr-x 1 rpw rpw 18788478 Nov 26 01:11 /home/rpw/.local/bin/arclet
+-rwxr-xr-x 1 rpw rpw 18694270 Nov 26 01:11 /home/rpw/.local/bin/arclet.prev
+
+--- stderr ---
+
+$ arclet doctor
+OK    ARCLET_HOME /home/rpw/.arclet (mode 0700, owned by you)
+OK    secret key keys/secret.key (mode 0600)
+OK    ARCLET_DSN unix socket
+OK    database reachable
+OK    server encoding UTF8
+FAIL  schema: Arclet schema is not ready; run arclet migrate --plan, then arclet migrate (or arclet init for a new install)
+OK    provider model glm-flash
+OK    provider secret 9router bound
+FAIL  gateway: gateway socket missing; start the gateway with arclet serve
+arclet doctor: fix the FAIL lines above, then run it again
+
+$ pgsock -p 54330 -U arclet postgres -c "\\dt arclet_core.*" |
+ERROR:  relation "arclet_core.schema_migrations" does not exist
+LINE 1: select version from arclet_core.schema_migrations order by 1
+                            ^
+
+$ arclet history golive | tail -2
+gateway unavailable: Get "http://arclet/session/golive": dial unix /home/rpw/.arclet/gateway.sock: connect: no such file or directory
+
+$ chat
+1 gateway unavailable: Get "http://arclet/session/golive-v020": dial unix /home/rpw/.arclet/gateway.sock: connect: no such file or directory
+
+$ serve.log
+0 set ARCLET_DSN to a dedicated PostgreSQL database
+Arclet schema is not ready; run arclet migrate --plan, then arclet migrate (or arclet init for a new install)
+
+$ arclet migrate --plan
+0 apply 0013_session_model.sql
+apply 0014_workspace_undo.sql
+
+$ arclet migrate
+0 apply 0013_session_model.sql
+apply 0014_workspace_undo.sql
+
+$ arclet doctor
+OK    ARCLET_HOME /home/rpw/.arclet (mode 0700, owned by you)
+OK    secret key keys/secret.key (mode 0600)
+OK    ARCLET_DSN unix socket
+OK    database reachable
+OK    server encoding UTF8
+OK    schema arclet_core current
+OK    provider model glm-flash
+OK    provider secret 9router bound
+OK    gateway
+
+$ arclet history golive | tail -2
+You: What word did you just reply with? One word.
+Arclet: pong
+
+$ chat golive-v020
+0 > Arclet: pong
+> 

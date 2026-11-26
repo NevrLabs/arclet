@@ -1,0 +1,9 @@
+C9 transfer pins=7 normalized-manifest=43a1daf067a8328302f7aafc8ebdb000972f0a61f34a59727a0e4f88e7a54493
+C9 mode=red prebuilt-binary-sha256=27aefbc6128962c317358dbf0787b25f55b8daba6950f5be89e6cc4865ae0ce6
+CONTROL PASS: read-file, paired provider reply, committed turn/outbox, no approval
+FAIL: allowlisted-exit: run_tests must execute the allowlisted command and return its exit status: got tool not offered, want exit 1 with both markers
+SKIP: confinement (GREEN-only)
+SKIP: stop-kills-all (GREEN-only)
+SKIP: limits (GREEN-only)
+SKIP: refuse-not-prompt (GREEN-only)
+SKIP: not-offered-when-missing (GREEN-only)

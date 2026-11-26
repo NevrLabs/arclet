@@ -47,6 +47,9 @@ type turn struct {
 }
 
 func main() {
+	if code, guest := engine.RunTestsGuest(os.Args[1:]); guest {
+		os.Exit(code)
+	}
 	if len(os.Args) == 2 && os.Args[1] == "acp" {
 		// Let a broken stdout pipe return EPIPE so ACP can report recovery on stderr.
 		brokenPipe := make(chan os.Signal, 1)
@@ -62,7 +65,7 @@ func main() {
 }
 
 func run(ctx context.Context, args []string, in io.Reader, out io.Writer) error {
-	usage := errors.New("usage: arclet init | migrate [--plan] | serve | doctor | status | version | secrets list | secrets set NAME --origin URL | secrets rebind NAME --origin URL | sessions [after] | chat [session] | history [session [request]] | " + searchUsage + " | tui [session] | cancel SESSION REQUEST | schedule add|list|pause|resume|rm | import hermes --from PATH [--apply] | import definitions --from DIR [--apply] | memory list|show ID|rm ID|adopt|activate ID | workspace undo OP-KEY | skill list|show SESSION|set SESSION NAME|clear SESSION|inherit SESSION | backup --out DIR [--keep N] | restore-drill --from FILE | acp")
+	usage := errors.New("usage: arclet init | migrate [--plan] | serve | doctor | status | version | secrets list | secrets set NAME --origin URL | secrets rebind NAME --origin URL | sessions [after] | chat [session] | history [session [request]] | " + searchUsage + " | tui [session] | cancel SESSION REQUEST | schedule add|list|pause|resume|rm | import hermes --from PATH [--apply] | import definitions --from DIR [--apply] | memory list|show ID|rm ID|adopt|activate ID | workspace undo OP-KEY | skill list|show SESSION|set SESSION NAME|clear SESSION|inherit SESSION | " + modelUsage + " | backup --out DIR [--keep N] | restore-drill --from FILE | acp")
 	if len(args) == 1 && args[0] == "doctor" {
 		return runDoctor(ctx, out)
 	}
@@ -106,6 +109,9 @@ func run(ctx context.Context, args []string, in io.Reader, out io.Writer) error 
 	}
 	if len(args) > 0 && args[0] == "skill" {
 		return runSkill(ctx, args[1:], out)
+	}
+	if len(args) > 0 && args[0] == "model" {
+		return runModel(ctx, args[1:], out)
 	}
 	if len(args) > 0 && args[0] == "memory" {
 		return runStandingMemory(ctx, args[1:], out)
@@ -209,6 +215,12 @@ func run(ctx context.Context, args []string, in io.Reader, out io.Writer) error 
 			id := newID()
 			var tr turn
 			if err := exchange(ctx, client, http.MethodPost, base, &turn{Request: id, Prompt: prompt}, &tr); err != nil {
+				var refusal *engine.InputRefusal
+				if errors.As(err, &refusal) {
+					if model, ok := modelRefusalForCode(refusal.Reason); ok {
+						return model
+					}
+				}
 				return fmt.Errorf("submission %s: %w", id, err)
 			}
 			tr, err = waitTurn(ctx, client, base, id)
@@ -423,8 +435,17 @@ func listProviderSecrets(ctx context.Context, pool *pgxpool.Pool, out io.Writer)
 }
 
 func databaseCommand(ctx context.Context, cmd string) error {
+	_, named := os.LookupEnv("ARCLET_MODELS")
+	named = named && cmd == "serve"
+	if named {
+		for _, name := range []string{"ARCLET_ENDPOINT", "ARCLET_MODEL", "ARCLET_PROVIDER_SECRET"} {
+			if _, set := os.LookupEnv(name); set {
+				return errors.New("ARCLET_MODELS is mutually exclusive with ARCLET_ENDPOINT, ARCLET_MODEL, and ARCLET_PROVIDER_SECRET")
+			}
+		}
+	}
 	var window int
-	if raw, set := os.LookupEnv("ARCLET_CONTEXT_TOKENS"); cmd == "serve" && set {
+	if raw, set := os.LookupEnv("ARCLET_CONTEXT_TOKENS"); cmd == "serve" && !named && set {
 		n, err := strconv.Atoi(raw)
 		if err != nil || strings.Trim(raw, "0123456789") != "" || n < engine.MinContextTokens || n > engine.MaxContextTokens {
 			return errors.New("ARCLET_CONTEXT_TOKENS must be a decimal integer in [8192, 262144]")
@@ -463,48 +484,57 @@ func databaseCommand(ctx context.Context, cmd string) error {
 		})
 		return err
 	}
-	client, name, err := providerCheck()
-	if err != nil {
-		return err
-	}
-	if raw, set := os.LookupEnv("ARCLET_MODEL_INPUT_PROFILE"); set {
-		fields, ok := engine.InputFields(json.RawMessage(raw))
-		var profile engine.InputProfile
-		if !ok || len(fields) != 6 || string(fields["version"]) != "1" ||
-			!engine.InputString(fields["endpoint"], &profile.Endpoint) || !engine.InputString(fields["model"], &profile.Model) ||
-			!engine.InputString(fields["wire"], &profile.Wire) || !inputBool(fields["image"], &profile.Image) ||
-			!inputBool(fields["text_file"], &profile.TextFile) {
-			return errors.New("invalid ARCLET_MODEL_INPUT_PROFILE")
-		}
-		profile.Version = engine.PartsVersion
-		if !profile.Matches(client.Endpoint, client.Model) {
-			return errors.New("invalid ARCLET_MODEL_INPUT_PROFILE target or wire")
-		}
-		if profile.Image || profile.TextFile {
-			client.InputProfile = &profile
-		}
-	}
-	var model engine.Model = client
-	if name != "" {
-		key, err := secrets.ReadKey(home)
+	e := &engine.Engine{Pool: pool, Runtime: newID(), Lim: engine.DefaultLimits}
+	var catalog modelCatalog
+	if named {
+		e.ModelRegistry, catalog, err = loadModelCatalog(ctx, pool, home)
 		if err != nil {
 			return err
 		}
-		defer clear(key)
-		if _, err := secrets.Resolve(ctx, pool, key, name, client.Endpoint, plaintextSecretAllowed()); err != nil {
+	} else {
+		client, name, err := providerCheck()
+		if err != nil {
 			return err
 		}
-		model = modelOpener(func(ctx context.Context, input json.RawMessage) (io.ReadCloser, error) {
-			token, err := secrets.Resolve(ctx, pool, key, name, client.Endpoint, plaintextSecretAllowed())
-			if err != nil {
-				return nil, err
+		if raw, set := os.LookupEnv("ARCLET_MODEL_INPUT_PROFILE"); set {
+			fields, ok := engine.InputFields(json.RawMessage(raw))
+			var profile engine.InputProfile
+			if !ok || len(fields) != 6 || string(fields["version"]) != "1" ||
+				!engine.InputString(fields["endpoint"], &profile.Endpoint) || !engine.InputString(fields["model"], &profile.Model) ||
+				!engine.InputString(fields["wire"], &profile.Wire) || !inputBool(fields["image"], &profile.Image) ||
+				!inputBool(fields["text_file"], &profile.TextFile) {
+				return errors.New("invalid ARCLET_MODEL_INPUT_PROFILE")
 			}
-			call := client
-			call.APIKey = token
-			return call.Open(ctx, input)
-		})
+			profile.Version = engine.PartsVersion
+			if !profile.Matches(client.Endpoint, client.Model) {
+				return errors.New("invalid ARCLET_MODEL_INPUT_PROFILE target or wire")
+			}
+			if profile.Image || profile.TextFile {
+				client.InputProfile = &profile
+			}
+		}
+		var model engine.Model = client
+		if name != "" {
+			key, err := secrets.ReadKey(home)
+			if err != nil {
+				return err
+			}
+			defer clear(key)
+			if _, err := secrets.Resolve(ctx, pool, key, name, client.Endpoint, plaintextSecretAllowed()); err != nil {
+				return err
+			}
+			model = modelOpener(func(ctx context.Context, input json.RawMessage) (io.ReadCloser, error) {
+				token, err := secrets.Resolve(ctx, pool, key, name, client.Endpoint, plaintextSecretAllowed())
+				if err != nil {
+					return nil, err
+				}
+				call := client
+				call.APIKey = token
+				return call.Open(ctx, input)
+			})
+		}
+		e.Model, e.ContextTokens, e.InputProfile = model, window, client.InputProfile
 	}
-	e := &engine.Engine{Pool: pool, Runtime: newID(), Lim: engine.DefaultLimits, Model: model, ContextTokens: window, InputProfile: client.InputProfile}
 	ws, enabled, err := workspacePolicy()
 	if err != nil {
 		return err
@@ -516,7 +546,7 @@ func databaseCommand(ctx context.Context, cmd string) error {
 		}
 		defer closeTools()
 	}
-	return serve(ctx, e)
+	return serveGateway(ctx, e, catalog, true)
 }
 
 // providerCheck validates the endpoint, model and credential settings shared by serve and doctor.
@@ -747,7 +777,11 @@ func lockGatewayHome(home string) (*os.File, error) {
 	return lock, nil
 }
 
-func serve(ctx context.Context, e *engine.Engine, messaging ...engine.MessagingTransport) (serveErr error) {
+func serve(ctx context.Context, e *engine.Engine, messaging ...engine.MessagingTransport) error {
+	return serveGateway(ctx, e, modelCatalog{}, false, messaging...)
+}
+
+func serveGateway(ctx context.Context, e *engine.Engine, catalog modelCatalog, bindTests bool, messaging ...engine.MessagingTransport) (serveErr error) {
 	var transport engine.MessagingTransport
 	switch len(messaging) {
 	case 0:
@@ -773,6 +807,14 @@ func serve(ctx context.Context, e *engine.Engine, messaging ...engine.MessagingT
 		return err
 	}
 	defer lock.Close()
+	if e.ModelRegistry != nil {
+		if err := e.CheckNamedModelDrain(ctx); err != nil {
+			if errors.Is(err, engine.ErrPinnedModelUnavailable) {
+				return errors.New("ARCLET_MODELS requires draining unsettled model-bearing tasks without a frozen model_selection")
+			}
+			return errors.New("cannot check ARCLET_MODELS drain")
+		}
+	}
 	if flag := os.Getenv("ARCLET_MEMORY_WRITE"); flag != "" && flag != "0" && flag != "1" {
 		return errors.New("ARCLET_MEMORY_WRITE must be 0 or 1")
 	}
@@ -782,6 +824,11 @@ func serve(ctx context.Context, e *engine.Engine, messaging ...engine.MessagingT
 	}
 	if err := e.BindStandingMemory(ctx, filepath.Dir(path), func() bool { return os.Getenv("ARCLET_MEMORY_WRITE") == "1" }); err != nil {
 		return err
+	}
+	if bindTests {
+		if err := registerRunTests(ctx, e, filepath.Dir(path)); err != nil {
+			return err
+		}
 	}
 	if recall == "1" {
 		if err := e.RegisterSessionRecall(filepath.Dir(path)); err != nil {
@@ -829,6 +876,11 @@ func serve(ctx context.Context, e *engine.Engine, messaging ...engine.MessagingT
 	for _, pattern := range []string{"GET /skills", "GET /skills/session/{session}", "PUT /skills/session/{session}"} {
 		mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) { serveSkills(w, r, e, filepath.Dir(path)) })
 	}
+	if len(catalog.Providers) != 0 {
+		for _, pattern := range []string{"GET /models", "GET /models/session/{session}", "PUT /models/session/{session}"} {
+			mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) { serveModels(w, r, e, catalog) })
+		}
+	}
 	for _, pattern := range []string{"GET /memory", "GET /memory/{id}", "DELETE /memory/{id}"} {
 		mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) { serveStandingMemory(w, r, e) })
 	}
@@ -850,6 +902,9 @@ func serve(ctx context.Context, e *engine.Engine, messaging ...engine.MessagingT
 		}
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("Cache-Control", "no-store")
+		if len(catalog.Providers) != 0 {
+			w.Header().Set(modelPickerHeader, "1")
+		}
 		_ = json.NewEncoder(w).Encode(hint)
 	})
 	mux.HandleFunc("POST /session/{session}", func(w http.ResponseWriter, r *http.Request) {
@@ -931,6 +986,11 @@ func serve(ctx context.Context, e *engine.Engine, messaging ...engine.MessagingT
 				writeInputRefusal(w, t.Request, refusal)
 			} else if errors.Is(err, engine.ErrSkillSnapshotInvalid) {
 				writeInputRefusal(w, t.Request, &engine.InputRefusal{Reason: engine.ErrSkillSnapshotInvalid.Error()})
+			} else if refusal, ok := modelChoiceRefusal(err); ok {
+				writeModelJSON(w, http.StatusUnprocessableEntity, struct {
+					Request string `json:"request"`
+					modelRefusal
+				}{t.Request, refusal})
 			} else if errors.Is(err, engine.ErrConflict) {
 				http.Error(w, "request conflict", http.StatusConflict)
 			} else {
@@ -1651,9 +1711,10 @@ func waitLivePoll(ctx context.Context) error {
 
 type liveTurn struct {
 	turn
-	Step    int  `json:"step"`
-	Attempt int  `json:"attempt"`
-	Retried bool `json:"retried,omitempty"`
+	Step    int               `json:"step"`
+	Attempt int               `json:"attempt"`
+	Retried bool              `json:"retried,omitempty"`
+	Tools   []engine.ToolCard `json:"tools,omitempty"`
 }
 
 func turnReadError(w http.ResponseWriter, r *http.Request, err error) {
@@ -1708,9 +1769,16 @@ func readLive(w http.ResponseWriter, r *http.Request, e *engine.Engine, editors 
 	// intervening task phases. Check the caller's attempt too: a poll can
 	// miss an entire retry if it completed and advanced the model step.
 	// Cursor offsets count Unicode code points, just like PostgreSQL text.
+	ctx := r.Context()
+	tx, err := e.Pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+	if err != nil {
+		turnReadError(w, r, err)
+		return
+	}
+	defer tx.Rollback(context.WithoutCancel(ctx))
 	var live liveTurn
 	var root int64
-	err = e.Pool.QueryRow(r.Context(), `SELECT t.id, s.request_id, `+turnPromptSQL+`, `+turnStateSQL+`,
+	err = tx.QueryRow(ctx, `SELECT t.id, s.request_id, `+turnPromptSQL+`, `+turnStateSQL+`,
 		coalesce((t.checkpoint->>'steps')::int, 0), coalesce(a.attempt_no, 0),
 		coalesce(a.attempt_no, 0) > $5 AND EXISTS (SELECT 1 FROM arclet_core.attempt p
 			WHERE p.task_id=t.id AND p.attempt_no=$5 AND p.state IN ('interrupted','drained')),
@@ -1722,12 +1790,28 @@ func readLive(w http.ResponseWriter, r *http.Request, e *engine.Engine, editors 
 		LEFT JOIN LATERAL (SELECT attempt_no, state FROM arclet_core.attempt
 			WHERE task_id=t.id ORDER BY attempt_no DESC LIMIT 1) a ON true
 		LEFT JOIN arclet_core.live l ON l.task_id=t.id AND l.attempt_no=a.attempt_no
-		WHERE s.session_id=$1 AND s.request_id=$2 AND t.kind IN ($3,$4)`,
+		WHERE s.session_id=$1 AND s.request_id=$2 AND t.session_id=s.session_id AND t.parent_id IS NULL AND t.kind IN ($3,$4)`,
 		session, request, engine.TurnKind, engine.MemoryKind, attempt, offset).
 		Scan(&root, &live.Request, &live.Prompt, &live.State, &live.Step, &live.Attempt, &live.Retried, &live.Text, &live.Error)
 	if err != nil {
 		turnReadError(w, r, err)
 		return
+	}
+	live.Tools, err = e.ReadToolCards(ctx, tx, session, request, root, os.Getenv("ARCLET_ACP_DIFFS") != "0")
+	if err == nil {
+		err = tx.Commit(ctx)
+	}
+	if err != nil {
+		turnReadError(w, r, err)
+		return
+	}
+	body, err := encodeToolCardLive(&live, holder != nil)
+	if err != nil {
+		turnReadError(w, r, err)
+		return
+	}
+	if len(live.Tools) != 0 {
+		w.Header().Set("Cache-Control", "no-store")
 	}
 	if holder != nil {
 		if live.terminal() || r.Context().Err() != nil || !editors.confirm(key, holder, root) {
@@ -1746,7 +1830,7 @@ func readLive(w http.ResponseWriter, r *http.Request, e *engine.Engine, editors 
 		}
 	}
 	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(live)
+	_, _ = w.Write(body)
 }
 
 func cancelTurn(ctx context.Context, client *http.Client, base, request string) (turn, error) {
@@ -1791,12 +1875,17 @@ func exchangeEditor(ctx context.Context, c *http.Client, method, endpoint string
 	}
 	defer resp.Body.Close()
 	if status != 0 && resp.StatusCode != status || status == 0 && resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusAccepted {
-		if t, ok := in.(*turn); ok && resp.StatusCode == http.StatusBadRequest {
+		if t, ok := in.(*turn); ok && (resp.StatusCode == http.StatusBadRequest || resp.StatusCode == http.StatusUnprocessableEntity) {
 			fields, valid := readInputReply(resp.Body)
-			var request, reason string
-			if valid && len(fields) == 2 && engine.InputString(fields["request"], &request) && request == t.Request &&
-				engine.InputString(fields["reason"], &reason) && reason == engine.ErrSkillSnapshotInvalid.Error() {
-				return &engine.InputRefusal{Reason: reason}
+			if valid {
+				if refusal := readModelAdmissionRefusal(fields, t.Request, resp.StatusCode); refusal != nil {
+					return refusal
+				}
+				var request, reason string
+				if resp.StatusCode == http.StatusBadRequest && len(fields) == 2 && engine.InputString(fields["request"], &request) && request == t.Request &&
+					engine.InputString(fields["reason"], &reason) && reason == engine.ErrSkillSnapshotInvalid.Error() {
+					return &engine.InputRefusal{Reason: reason}
+				}
 			}
 		}
 		return gatewayStatus(resp.StatusCode)

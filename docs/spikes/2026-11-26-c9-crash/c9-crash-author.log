@@ -1,0 +1,13 @@
+C9 author-preflight (not owner receipt)
+C9 crash pins=11 normalized-manifest=4df01fde6a74104be5582c2b8ad09344833e2a11ddd9d26d7d5d362f049cd9e5
+C9 crash mode=green prebuilt-binary-sha256=755c0955d6e5a99e573fb4f6088441d1c7461f9102d6d93d79980f46f9d7c627
+CONTROL PASS: read-file, paired provider reply, committed turn/outbox, no approval
+PASS: CONTROL
+EVIDENCE: crash-after-intent: one committed intent and live marker before SIGKILL; original leaf still present, populated=0, before restart
+EVIDENCE: crash-after-intent: one observed grandchild start marker, one job leaf, one durable interrupted result; tool reoffered
+PASS: crash-after-intent
+EVIDENCE: m1-storage-bound: three writes denied, /tmp readback OK at 268435456 bytes; devices usable
+PASS: m1-storage-bound
+PASS: signal-vs-exit
+FAIL: busy: PRODUCT: second call was not refused busy while first held; second start marker=True, job leaves before/after release=1/2
+author-preflight exit=1

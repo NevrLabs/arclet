@@ -1,0 +1,21 @@
+checkout unknown
+A9S2 transfer pins=109 normalized-manifest=65617e39c731d2e58a03924435c3f9b048c76c293538e5f8f253b12412f68853
+go version go1.26.11 darwin/arm64
+pg_ctl (PostgreSQL) 18.7
+waiting for server to start.... done
+server started
+e4873add5eb5eecafd73abf5227a4012cb359e67aed79aed63a01b6384b37334  gate.sh
+a21cf045419d036357a9e98b614006653277d91b392425dc2f93e142c6d87320  docs/spikes/2026-11-25-a9s2/model_picker_smoke.py
+04af827012b09ef79ee1b12cd2caa12973a154dd2dcc20af4c18acf03738e1bd  docs/plans/model-selector-design.md
+b07527d91188da3daa899b3473a535945e8d2e7ea8a66ecddfadb05196839565  docs/plans/model-selector-design-review.md
+e02dd9272fdf63abce2f506111d87b45aacc9ad7bfdbfd7917935d816acfd005  docs/plans/model-selector-impl-review.md
+10d2d2078daf1207d17f104b9dea4f711e51a79a6aea2282b865b707f3ef3657  docs/plans/preview-smoke.py
+CONTROL PASS: recorder-b-positive-probe
+CONTROL PASS: switch-turn-committed
+PASS: acp-model-picker-switch
+PASS: acp-config-options-shape
+PASS: api-and-cli
+PASS: config-refusals
+PASS: legacy-unchanged
+PASS: preflight-legacy-drain
+exit=0

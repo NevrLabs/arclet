@@ -25,11 +25,66 @@ type ModelTarget struct {
 }
 
 var (
+	ErrSessionNotFound        = errors.New("session not found")
 	ErrUnknownProvider        = errors.New("Unknown provider")
 	ErrUnknownModel           = errors.New("Unknown model for provider")
 	ErrPinnedModelUnavailable = errors.New("pinned_model_unavailable")
 	errModelRegistryDisabled  = errors.New("model registry unavailable")
 )
+
+// SessionModel reads the committed setting without creating a session. A saved
+// choice with no effective choice is no longer in the startup catalog.
+func (e *Engine) SessionModel(ctx context.Context, session string) (saved, effective *ModelChoice, err error) {
+	if e.ModelRegistry == nil {
+		return nil, nil, errModelRegistryDisabled
+	}
+	var provider, model *string
+	err = e.Pool.QueryRow(ctx, `SELECT m.provider_id, m.model_id FROM arclet_core.session s
+		LEFT JOIN arclet_core.session_model m ON m.session_id=s.id WHERE s.id=$1`, session).Scan(&provider, &model)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil, ErrSessionNotFound
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+	if provider == nil {
+		choice := e.ModelRegistry.Default()
+		return nil, &choice, nil
+	}
+	choice := ModelChoice{*provider, *model}
+	if _, err := e.ModelRegistry.Lookup(choice); err != nil {
+		if errors.Is(err, ErrUnknownProvider) || errors.Is(err, ErrUnknownModel) {
+			return &choice, nil, nil
+		}
+		return nil, nil, err
+	}
+	return &choice, &choice, nil
+}
+
+// CheckNamedModelDrain is a read-only preflight for an offline switch to named
+// routing. Children use their root's pin; trusted low-level model tasks have no
+// named route. Still allow structurally valid retired pins to fail at runtime.
+func (e *Engine) CheckNamedModelDrain(ctx context.Context) error {
+	rows, err := e.Pool.Query(ctx, `SELECT CASE WHEN t.kind=$1 THEN t.input->'model_selection'
+		WHEN t.kind IN ($2,$3) THEN root.input->'model_selection' END
+		FROM arclet_core.task t LEFT JOIN arclet_core.task root ON root.id=t.parent_id
+			AND root.session_id=t.session_id AND root.kind=$1 AND root.parent_id IS NULL
+		WHERE t.kind IN ($1,$2,$3,'model') AND t.state NOT IN ('done','faulted')`, TurnKind, compactKind, subagentKind)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var raw json.RawMessage
+		if err := rows.Scan(&raw); err != nil {
+			return err
+		}
+		if _, ok := parseModelSelection(raw); !ok {
+			return ErrPinnedModelUnavailable
+		}
+	}
+	return rows.Err()
+}
 
 // SetSessionModel commits a validated selection for future admissions only.
 func (e *Engine) SetSessionModel(ctx context.Context, session string, choice ModelChoice) error {
@@ -52,6 +107,9 @@ func (e *Engine) writeSessionModel(ctx context.Context, session string, choice *
 			}
 		}
 		if err := lockSessionAdmission(ctx, tx, session); err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return ErrSessionNotFound
+			}
 			return err
 		}
 		if choice == nil {
@@ -108,12 +166,8 @@ func (e *Engine) turnModel(input json.RawMessage) (Model, error) {
 	if raw == nil && e.ModelRegistry == nil {
 		return e.Model, nil
 	}
-	fields, ok := InputFields(raw)
-	var pin modelSelection
-	if e.ModelRegistry == nil || !ok || len(fields) != 5 || json.Unmarshal(fields["version"], &pin.Version) != nil || pin.Version != 1 ||
-		!InputString(fields["provider_id"], &pin.ProviderID) || pin.ProviderID == "" ||
-		!InputString(fields["model_id"], &pin.ModelID) || pin.ModelID == "" ||
-		!InputString(fields["wire"], &pin.Wire) || pin.Wire == "" || !InputString(fields["origin"], &pin.Origin) || pin.Origin == "" {
+	pin, ok := parseModelSelection(raw)
+	if e.ModelRegistry == nil || !ok {
 		return nil, ErrPinnedModelUnavailable
 	}
 	target, err := e.ModelRegistry.Lookup(ModelChoice{pin.ProviderID, pin.ModelID})
@@ -121,6 +175,16 @@ func (e *Engine) turnModel(input json.RawMessage) (Model, error) {
 		return nil, ErrPinnedModelUnavailable
 	}
 	return target.Opener, nil
+}
+
+func parseModelSelection(raw json.RawMessage) (modelSelection, bool) {
+	fields, ok := InputFields(raw)
+	var pin modelSelection
+	ok = ok && len(fields) == 5 && json.Unmarshal(fields["version"], &pin.Version) == nil && pin.Version == 1 &&
+		InputString(fields["provider_id"], &pin.ProviderID) && pin.ProviderID != "" &&
+		InputString(fields["model_id"], &pin.ModelID) && pin.ModelID != "" &&
+		InputString(fields["wire"], &pin.Wire) && pin.Wire != "" && InputString(fields["origin"], &pin.Origin) && pin.Origin != ""
+	return pin, ok
 }
 
 // Named models are text-only until the registry carries per-model profiles.

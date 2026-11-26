@@ -1,0 +1,8 @@
+C9 transfer pins=7 normalized-manifest=3f7ca1ff64c1b87ddaddfecfd4a81bed06ff223d737684be4e0900474a051daf
+C9 mode=green prebuilt-binary-sha256=a3f5bc26d31fe9a700a502008203e5be447a472bb4ca85cfe27131cc0f2e032f
+FAIL: allowlisted-exit: oracle not reached; setup/control failed: qualified doctor: exit=1, stderr chars=59
+FAIL: confinement: qualified doctor: exit=1, stderr chars=59
+FAIL: stop-kills-all: no live cgroup with a marked grandchild
+FAIL: limits: qualified run_tests offer count was not one
+FAIL: refuse-not-prompt: unknown-name: expected offered tool and a correlated argument refusal
+PASS: not-offered-when-missing

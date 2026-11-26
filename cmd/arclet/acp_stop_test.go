@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -105,7 +106,11 @@ func (g *acpFakeGateway) client(t *testing.T) *http.Client {
 			g.mu.Lock()
 			defer g.mu.Unlock()
 			next := map[string]any{"state": "running", "attempt": 1}
-			if len(g.live) > 0 {
+			if slices.Contains(g.cancels, path[2]) {
+				// Stop reads the terminal snapshot after the cancel receipt.
+				next = map[string]any{"state": "cancelled"}
+			} else if len(g.live) > 0 && slices.Contains(g.posts, path[2]) {
+				// Scripted rows belong to admitted turns, not history replay reads.
 				next, g.live = g.live[0], g.live[1:]
 			}
 			next["request"] = path[2]
