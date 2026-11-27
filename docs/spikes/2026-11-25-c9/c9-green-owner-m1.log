@@ -1,0 +1,9 @@
+C9 transfer pins=7 normalized-manifest=3f7ca1ff64c1b87ddaddfecfd4a81bed06ff223d737684be4e0900474a051daf
+C9 mode=green prebuilt-binary-sha256=755c0955d6e5a99e573fb4f6088441d1c7461f9102d6d93d79980f46f9d7c627
+CONTROL PASS: read-file, paired provider reply, committed turn/outbox, no approval
+PASS: allowlisted-exit
+PASS: confinement
+PASS: stop-kills-all
+PASS: limits
+PASS: refuse-not-prompt
+PASS: not-offered-when-missing

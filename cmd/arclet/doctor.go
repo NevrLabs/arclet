@@ -38,6 +38,10 @@ type check struct {
 func runDoctor(ctx context.Context, out io.Writer) error {
 	failed := false
 	for _, c := range doctorChecks(ctx) {
+		if c.err == errRunTestsOff {
+			fmt.Fprintf(out, "OFF   %s %s\n", c.name, c.info)
+			continue
+		}
 		if c.err != nil {
 			failed = true
 			fmt.Fprintf(out, "FAIL  %s: %v\n", c.name, c.err)
@@ -155,7 +159,11 @@ func doctorChecks(ctx context.Context) []check {
 	if home != "" {
 		add("gateway", "", gatewayCheck(path))
 	}
-	return cs
+	var runTestsDB *pgconn.Config
+	if cfg, err := pgxpool.ParseConfig(dsn); dsn != "" && err == nil {
+		runTestsDB = &cfg.ConnConfig.Config
+	}
+	return append(cs, runTestsDoctorChecks(home, runTestsDB)...)
 }
 
 // encodingCheck provides the separate encoding diagnostic; A7 owns readiness.

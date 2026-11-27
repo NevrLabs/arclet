@@ -612,7 +612,10 @@ def doctor_upgrade(binary, env, db, query, snapshot_schema):
             assert report['sessions'] == report['running_attempts'] == report['enabled_schedules'] == 1
             assert report['tasks'] == {'ready': 1, 'running': 1} and report['oldest_ready_seconds'] >= 0
             doctor, stderr = cli('doctor')
-            assert len(doctor.splitlines()) == 9 and all(line.startswith('OK    ') for line in doctor.splitlines())
+            # C9: an unconfigured run_tests reports exactly one OFF line (design §5); every other check is OK.
+            lines = doctor.splitlines()
+            ok = [line for line in lines if not line.startswith('OFF   run_tests/')]
+            assert len(ok) == 9 and len(lines) == 10 and all(line.startswith('OK    ') for line in ok)
             status, status_err = cli('status')
             assert 'tasks      ready 1, running 1' in status and 'attempts   1 running' in status
             for output in (raw, doctor + stderr, status + status_err):

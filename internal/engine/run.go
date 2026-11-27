@@ -492,6 +492,7 @@ type Tool struct {
 	WorkspaceKey   os.FileInfo                // protected identity from the read-only workspace registration
 	memory         bool                       // dedicated standing-memory child; no generic Run
 	write          *workspaceWrites
+	runTests       *runTestsRegistration
 }
 
 func (t Tool) replay() string {
@@ -503,6 +504,12 @@ func (t Tool) replay() string {
 
 // authority binds the registration to the declaration sent with the request.
 func (t Tool) authority() string {
+	if t.runTests != nil {
+		if t.Scope == "" || !t.runTests.qualified() {
+			return ""
+		}
+		return callDigest(string(mustJSON([]any{t.Version, t.replay(), t.Description, t.Schema, t.Scope, runTestsProfile})))
+	}
 	if t.write != nil {
 		if t.Schema == nil || !t.write.enabled() {
 			return ""
@@ -598,6 +605,9 @@ func (l *Lease) runTool(ctx context.Context, t *task) (Outcome, error) {
 		return l.runEditorTool(ctx, t)
 	}
 	tool, known := l.e.registeredTool(in.Tool)
+	if tool.runTests != nil {
+		return l.runTestsChild(ctx, t, in, tool)
+	}
 	mcp := tool.MCPValidate != nil
 	allowed := known && (t.parent == nil && !mcp && in.Tool != sessionRecallName || t.parent != nil && in.Authority != "" && in.Authority == tool.authority())
 	drain := func() (Outcome, error) { return Outcome{kind: outNoop}, l.drainAttempt(ctx, t, nil) }

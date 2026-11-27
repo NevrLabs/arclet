@@ -2553,8 +2553,450 @@ The soak gate for v0.2.0 is met. The release still waits on the WD hardening arm
 
 **Releasing v0.2.0:** commit on integration/w2 → PR to main → CI → merge → tag → MacBook build/sign → `gh release` → eternus upgrade.
 
+**v0.2.0 PR [#18](https://github.com/NevrLabs/arclet/pull/18):** commit `c2d9f21` on integration/w2 pushed; PR linked and watched. On green CI: merge, tag `v0.2.0`, MacBook build/sign (same recipe as v0.1.0), `gh release`, then the eternus upgrade (stop gateway → install → start; `serve` applies migrations 0013/0014 → doctor → real turn).
+
+**RELEASED v0.2.0.**
+- PR #18 merged as `f320dda`; CI green on `c2d9f21`.
+- Tag `v0.2.0`. MacBook build/sign from `git archive` (src `789f732e`), `SOURCE_DATE_EPOCH=1795630230`; signature verified with the published key; SHA256SUMS OK.
+
+| Artifact | SHA-256 prefix |
+|---|---|
+| darwin-arm64 | `e911b116` |
+| linux-amd64 | `ec70c0a2` |
+| linux-arm64 | `d4eec6cc` |
+| install.sh | `e6bfbe95` (unchanged) |
+
+- Release: https://github.com/NevrLabs/arclet/releases/tag/v0.2.0
+
+**eternus upgrade** (`eternus-upgrade-v0.2.0.log`):
+1. Stopped the gateway; checked 0 unsettled tasks and 0 pending intents.
+2. `pg_dump` saved to `~/.local/share/arclet/pre-v0.2.0.dump` (mode 0600).
+3. Verified install; `arclet.prev` retained.
+4. First start: the gateway REFUSED on the v12 schema, which is the correct fail-closed behavior.
+5. `arclet migrate --plan` / `migrate` applied 0013 and 0014.
+6. Restarted: doctor all OK, the golive history is intact, a real turn returned `pong`.
+
+**Owner slip:** the release notes said "migrations apply on start". Corrected via `gh release edit` to the explicit `arclet migrate` step.
+
+**Note:** eternus sets no `ARCLET_WORKSPACE`, so write-default is not active there.
+
+**Open:**
+- A9 slice 2 (CLI/ACP/TUI picker, startup config, legacy drain);
+- WD follow-ups: stage-file sweep, third-image arm, historical S4/O10 requalification;
+- version label (`(devel)`);
+- B2/B3 T3 desktop pilot (approved);
+- B6 needs a Discord bot token.
+
+**User (2026-11-25): "ok keep going then. you can use hermes/t3code/pi as the references for a lot of things. go".**
+- References are SOURCE ONLY: `~/work/hermes-upstream` (`a9c11cf1`), `~/repos/t3code` (`935818e4`), `~/repos/pi-mono` (`e459be6`, cloned at depth 1). Runtime `~/.hermes` stays off limits.
+- What the owner read: Hermes ACP `set_session_model` / `_build_model_state` (`provider:model` ids; refuses while busy; bad model = -32602); T3 `findModelConfigOption` (category `model`, select) and `configureSession` (applies the model via `set_config_option`); pi `models.json` provider shape.
+
+**Lanes dispatched:**
+1. `arclet-a9s2-model-picker-fixture-20261125-v1` (GPT, test-only) → `docs/spikes/2026-11-25-a9s2/`. Owner-decided contract:
+   - `ARCLET_MODELS` JSON file, mutually exclusive with `ARCLET_ENDPOINT`;
+   - named-mode preflight;
+   - `GET/PUT /models` (fixes m-a, 404);
+   - CLI `arclet model list|show|set|inherit`;
+   - ACP `configOptions` model select (category `model`, values `inherit` / `P:M`) alongside Skill.
+   - TUI `/model` is deferred.
+   - Oracle: "acp model picker switch must send the next prompt to origin B exactly once".
+2. `arclet-reference-parity-map-20261125-v1` (GPT, research) → `docs/plans/reference-parity-map.md`: capability matrix Hermes | pi | T3-expects | Arclet, ranked gaps, top 5 lanes.
+
+**Next:** RED for the model-picker fixture; then, from the parity map's top lanes, pick up to one more concurrent lane.
+
+**Parity map handed back.** `reference-parity-map.md` `b8f1559c8c928d19de1ac67dd780d0febc9cb7515f227705250104599b2546ff`, 82 lines; 21 Arclet hashes verified. Top 5 lanes:
+1. A9 slice 2 picker (in flight);
+2. ACP tool cards + edit diffs;
+3. packaged T3 pilot;
+4. C9 confined test runner;
+5. context meter + one reasoning option.
+
+**Dispatched (3 lanes now in flight):**
+- `arclet-acp-tool-cards-design-20261125-v1` (GPT design) → `acp-tool-cards-design.md`. It must name its shared hunks with the picker lane in acp.go.
+- `arclet-c9-test-runner-sandbox-design-20261125-v1` (GPT design) → `test-runner-sandbox-design.md`. Allowlisted `run_tests`, not a shell; Linux confinement from existing primitives; gate-host decision.
+
+Lane 3 (packaged T3 pilot) waits until the picker and tool cards land, so the pilot exercises them. Lane 5 follows.
+
+**C9 design handed back.** `test-runner-sandbox-design.md` `f87e02adb9d3f3a2190ead50228b2e8d10d3bcbc2cca94ce785876a6f1e6ca69`, 80 lines:
+- bwrap + cgroup v2;
+- an exact one-shot approval per call;
+- never auto-rerun;
+- gate on a disposable Linux instance on eternus.
+
+**Owner host probe (eternus = this host):**
+- `bwrap` NOT installed; `systemd-run` and `unshare` present.
+- cgroup v2 controllers include memory and pids.
+- `kernel.apparmor_restrict_unprivileged_userns=1`.
+- user@ `Delegate=no`.
+
+This means `sudo apt install bubblewrap` is a user-gated host change, plus Ubuntu's bwrap AppArmor profile.
+
+**Dispatched** `arclet-c9-test-runner-design-review-20261125-v1` (GLM Flash). It grades the primitives against these facts and the approval-per-call choice against the user's "only irreversibles prompt" policy.
+
+**Tool-cards design handed back.** `acp-tool-cards-design.md` `fcd9e9c83bdf26727465e9751284590c864a967d476bfe80807cb3bd6e1ad8e8`, 70 lines:
+- the live poll is extended with cards derived from durable tool-child state;
+- diffs come only from journal evidence;
+- it owns `streamTurn`/`replayTurn` in acp.go; `configOptions` is untouched (picker lane).
+
+**Dispatched** `arclet-acp-tool-cards-design-review-20261125-v1` (GLM Flash). Three lanes are in flight: picker fixture, C9 design review, tool-cards design review.
+
+**A9s2 picker fixture handed back.** `model_picker_smoke.py` `0cef4884`, `run-model-picker.sh` `e4873add`; 108 pins.
+- **Owner RED #1** `a9s2-red-owner.log` `f59a8785`: sole oracle FAIL (A=1, B=0); controls PASS; 5 GREEN-only SKIPs.
+- **OWNER FIXTURE REPAIR (disclosed):** removed the `PUT unknown-session {provider,model} → 404` assertion. It contradicted design :20 (a valid first set creates the session, as Skill does). GET and inherit-PUT of an unknown session still 404 and must not create it. Smoke → `a21cf045419d036357a9e98b614006653277d91b392425dc2f93e142c6d87320`.
+- **Authoritative RED** `a9s2-red-owner2.log` `a9f7eb1d4a443e85c1353ac7dca8538c9fa7ba5b47e0dfc4931d1b51bb647e92`: 108 pins, `2632e559…`; same sole oracle.
+- **Seams approved, with owner changes:** no `POST /session/{s}/open`; a model set creates the session; ACP `inherit` on a 404 session is a successful no-op. Named-mode discovery uses a header on input-capabilities.
+- **Dispatched** `arclet-a9s2-model-picker-impl-20261125-v1` (GPT). Allowlist: main.go, acp.go, new model.go, session_model.go. Expected GREEN: 109 pins.
+- **Order:** the tool-cards implementation (it also edits acp.go) waits until the picker is adopted.
+
+**Tool-cards design review: GO.** `acp-tool-cards-design-review.md`:
+- file `8a4d3c48`; trailer `56a5510c` (covers the bytes before the REPORT line, without its newline);
+- 0 Blockers, 0 Majors, 4 Minors.
+
+**Owner amendments, design v1.1** (`acp-tool-cards-design.md` → `f8d6d390b9b7459b8aac1185f158db0018e7ad76110f7b57e1c7243714b49d1d`):
+- m1: the display allowlist is REPLACED by diffs on by default for journaled edits, following the user's "useful out of the box" policy; opt out with `ARCLET_ACP_DIFFS=0`. Secret paths stay suppressed.
+- m2: read-only REPEATABLE READ transaction.
+- m3: the `stopResult` branch is covered.
+- m4: `line` must be ≥ 1.
+
+**Dispatched** `arclet-acp-tool-cards-fixture-20261125-v1` (GPT, test-only) → `docs/spikes/2026-11-25-cards/`.
+- The runner does not freeze picker-owned files; the owner rebinds after the picker is adopted.
+- Oracle: "acp must emit an edit tool_call with a journaled diff: got N, want 1".
+
+**Implementation order:** picker (in flight) → adopt → tool-cards rebind, RED, implementation.
+
+**A9s2 picker implementation handed back.** GREEN `a9s2-green-1.log` `309077c15834f7acab210afc4a7efedf57838246e257da1511157cf3efe4b039`:
+- 6/6 PASS + 2 controls, first attempt;
+- 109 pins, `65617e39…`.
+
+**Owner re-verified the bytes:** main.go `c784e98a`, acp.go `85c8da40`, model.go (new) `5ecc8147`, session_model.go `3c48a6bb`. skill.go and registry.go are unchanged; `--manifest` matches the receipt.
+
+**Launched:**
+- owner full sweep (`proc_356caeadd606`) → `a9s2-full.log`;
+- GLM implementation review `arclet-a9s2-model-picker-impl-review-20261125-v1` → `model-picker-impl-review.md`.
+
+**Builder note:** the config accepts `secret` OR `secret_name`. I asked the review whether that is over-built.
+
+**Then:** adopt → rebind the tool-cards fixture to the adopted acp.go/main.go.
+
+**A9s2 owner full sweep** `a9s2-full.log` `39fe6ed9a2c8fadb55fc28cc381a4a6f995b1afa390b914ab0c0e10fc9947ffb`: 473 PASS / 4 SKIP / 0 FAIL, 27 drills, exit 0 (equal to the baseline). The product bytes are unchanged since launch. Adoption waits on the GLM implementation review.
+
+**C9 design review: GO-with-amendments.** `test-runner-sandbox-design-review.md`: file `8caeebb5`, trailer `bc586be8`.
+- Major M1: the per-call approval contradicts the user's policy.
+- Host facts: without root nothing works; `apparmor_restrict` blocks raw unshare; `systemd-run --user --scope` cannot set limits. The reviewer's probe shows user@1000 `Delegate=yes`, and the owner re-check confirms it (the earlier "no" was the template).
+
+**Owner amendments, design v1.1** (`test-runner-sandbox-design.md` → `c7689d6c517651d50f3152a279dfb27beb68d0565cccb946a3cdcb3e3b50a9fd`):
+- A1: PROMPT-FREE when fully qualified; refuse, never prompt.
+- A2: host prerequisites named — bubblewrap plus the Ubuntu `bwrap-userns-restrict` profile (present), and the delegated cgroup parent.
+- A3: RLIMIT_CORE=0.
+- A4: seccomp deferred; doctor lines collapsed to 6.
+
+**USER DECISION SENT** `arclet-decision-c9-host-bubblewrap-20261125-v1` to the chief of staff: `sudo apt install bubblewrap` on eternus (candidate 0.11.1-1ubuntu0.3). Recommended APPROVE. Do not resend.
+
+**Dispatched** `arclet-c9-test-runner-fixture-20261125-v1` (GPT, test-only) → `docs/spikes/2026-11-25-c9/`.
+- Linux gate host = eternus with a disposable PG18; the linux/amd64 arclet binary is cross-built on the MacBook.
+- Without bwrap, the GREEN arms must fail closed as a named host-prerequisite failure.
+
+**Lanes in flight:** picker implementation review, tool-cards fixture, C9 fixture.
+
+**USER DECISION (Raisal via chief of staff, 2026-11-26): C9 bubblewrap APPROVED and installed** on eternus (`bubblewrap 0.11.1`, apt; rollback `sudo apt-get purge bubblewrap`). The chief thread did the install; Terminus did not.
+
+**Owner re-probe:**
+- As uid 1000: network blocked and read-only bind holds under `--unshare-net --unshare-pid`.
+- cgroup v2 user@1000 `subtree_control` = `cpu memory pids` (delegated).
+- Note for the fixture and implementation: a bare `--ro-bind / /` invocation lacks `/dev` and `/proc` (`/dev/null` "Permission denied"; empty `/proc/1/comm`). The product profile must add `--dev /dev --proc /proc`.
+
+**C9:** the host prerequisite is satisfied. The fixture is in flight and its GREEN arms can now run on eternus.
+
+**Tool-cards fixture handed back.**
+- Files: `tool_cards_smoke.py` `40fe5857`, `run-tool-cards.sh` `cbcb6e4f`.
+- `bash -n` and `py_compile` OK.
+- Provisional `--manifest`: 110 pins, `dd1178a6…`. It includes the picker's unadopted bytes, so it is NOT the RED basis.
+- Oracle at :435: "acp must emit an edit tool_call with a journaled diff: got 0, want 1". Seven GREEN-only arms.
+- Proposed added path: `cmd/arclet/toolcards.go` (GREEN 111 pins).
+- Live seam: GET `/live` → `tools:[{id:"arclet:<root>:<child>",title,kind,status,locations,diff?}]`.
+
+**HOLD:** owner RED runs after the picker is adopted (its acp.go and main.go are the pre-images), then the implementation is dispatched.
+
+**A9s2 picker implementation review: GO.** `model-picker-impl-review.md`: file `c5cd1b61`, trailer `c5284d2e`; 0 Blockers, 0 Majors.
+- m1: config takes `secret`/`secret_name`; this is forced by the fixture and leaks nothing.
+- m2: `ARCLET_CONTEXT_TOKENS` is ignored in named mode.
+- m3: no arm covers ACP inherit-first on a new session.
+- m-a is fixed (session_model.go:109).
+
+**A9 SLICE 2 ADOPTED.** Bytes: main.go `c784e98a`, acp.go `85c8da40`, model.go `5ecc8147`, session_model.go `3c48a6bb`. Evidence: GREEN `309077c1` and sweep `a9s2-full.log` `39fe6ed9` (473/4/0). Follow-ups m1–m3 are non-gating.
+
+**Tool-cards owner RED launched** on the adopted bytes:
+- 110 pins, `dd1178a69e3391bd5c57db883ea46f36d4d4b44684eee29cf70ddc77bb506af3`;
+- `cards-red-owner.log`, `proc_77cd1a5e8260`.
+
+**Tool-cards owner RED #1** `cards-red-owner.log` `24f69fbf`: FAIL composed setup with AttributeError, a fixture bug: `ACP.finish` read `child.stderr.tell()`, but Popen.stderr is None when stderr is a file.
+- OWNER FIXTURE REPAIR (disclosed, 3 lines): ACP keeps the stderr TemporaryFile and `finish` uses it.
+- Smoke `40fe5857` → `0ed8f6f2278bd8f9e5b11f6943b1312e534250b002f7e26ca176be20ff8798e1`.
+- Re-run `cards-red-owner2.log`: 110 pins, `09c7ef5c…`, `proc_cf45a0533f84`.
+
+**C9 fixture handed back:** `run_tests_smoke.py` `731bfb55`, `run-run-tests.sh` `14130ae8`.
+- 7 transfer pins, `43a1daf0…`; the binary is pinned separately.
+- Oracle :642: "run_tests must execute the allowlisted command and return its exit status: got tool not offered, want exit 1 with both markers".
+- Proposed surface: `ARCLET_RUN_TESTS` JSON `{cgroup_parent, templates:{name:{argv,allow_extra}}}`; tool `run_tests({name, extra?})`; files cmd/arclet/run_tests.go, internal/engine/run_tests{,_linux}.go.
+
+**C9 owner RED on eternus** (this host IS eternus; private dir `~/work/c9-gate`, never the live install):
+- linux/amd64 binary cross-built on the MacBook (GOTOOLCHAIN go1.26.11, CGO 0, trimpath) from the current tree, 102 source files, source digest `fa638c20…`;
+- binary `27aefbc6128962c317358dbf0787b25f55b8daba6950f5be89e6cc4865ae0ce6`;
+- `proc_0f623072573e`.
+
+**Tool-cards AUTHORITATIVE RED** `cards-red-owner2.log` `6791ef40a2625dc6b38ce3e1d281c837bce49fbd030c3c0ba67e570687313b66`:
+- 110 pins, `09c7ef5c…`;
+- composed controls PASS; sole FAIL composed-red `got 0, want 1`; 7 GREEN-only SKIPs.
+
+**DISPATCH FAILED** `arclet-acp-tool-cards-impl-20261126-v1`: `parent_not_active`; this notification turn owns no T3 run. Retry the same clientRequestId with the same brief on the next T3-owned turn.
+- Allowlist: acp.go, main.go (live payload only), new toolcards.go, optional new internal/engine/tool_cards.go.
+- Expected GREEN: 111 or 112 pins.
+- C9 implementation is serialized after tool-cards adoption (both will touch main.go and the engine tool registry).
+
+**C9 AUTHORITATIVE RED on eternus** `docs/spikes/2026-11-25-c9/c9-red-owner.log` `e12a9d48651e472e6c56910f62f2c08ebb213c4e128eff86fb894248a296967a` (stderr empty):
+- 7 pins, `43a1daf0…`; binary `27aefbc6…`;
+- CONTROL PASS; sole FAIL allowlisted-exit "got tool not offered"; 5 GREEN-only SKIPs.
+
+**C9 implementation** waits until tool-cards is adopted (serialized: main.go and the tool registry).
+
+**DISPATCHED (2026-11-26, owner turn)** `arclet-acp-tool-cards-impl-20261126-v1` (GPT high, shared checkout), admitted; child [Arclet ACP tool cards implementation (GPT)](t3-thread://v2/6799043e-270b-42b7-b647-a0d093fbe319/thread:delegated-task:command%3Amcp%3A6f545372-c05a-4bb8-8b26-8a59b7d14547%3Adelegate-task%3Aarclet-acp-tool-cards-impl-20261126-v1).
+- Pre-images re-bound from the current tree: acp.go `85c8da40`, main.go `c784e98a`, workspace_write.go `a921779f`, workspace_undo.go `ae38060a`; runner `--manifest` 110 / `09c7ef5c…` matches the authoritative RED.
+- Allowlist tightened vs. the failed attempt: NO new engine file (the frozen runner admits only `cmd/arclet/toolcards.go`), so the read-only projection goes into an existing workspace_*.go. Expected GREEN 111 pins. Builder may run ≤3 focused GREENs (`cards-green-<n>.log`); sweep owner-only.
+- C9 bubblewrap APPROVED and installed on eternus by the chief thread (bwrap 0.11.1, unprivileged smoke OK). C9 GREEN arms can now run; C9 implementation stays serialized after tool-cards adoption.
+
+**Tool-cards implementation handed back: focused GREEN** `cards-green-2.log` `088874163a90e159926fbaaf9750bc0cb424107f9ac5d265cd4cbb00916c8b15`.
+- 111 pins, `5d3df110…`; all 8 named arms PASS. `cards-green-1.log` `200d9e6a` is historical.
+- Owner re-verified: acp.go `ea733ea2`, main.go `555fc665`, toolcards.go (new) `56d0f76c`, workspace_undo.go `39b90e60` (`(*Engine).ReadToolCards` :486); workspace_write.go unchanged `a921779f`; `--manifest` matches the receipt.
+- Builder-flagged sweep risk: acp_editor_test.go:25 (Stop custody expects no GET after Cancel) and acp_stop_test.go:104 (load fake hands the next prompt's live response to the new replay GET). Both files are outside the allowlist.
+- **Launched:** owner full sweep `proc_d7a0b8a9012b` → `docs/spikes/2026-11-25-cards/cards-full.log` (porcelain `cards-full-porcelain.txt`); GLM review `arclet-acp-tool-cards-impl-review-20261126-v1` (`custom:9router:glm-flash`) → `acp-tool-cards-impl-review.md`, which also classifies the two test conflicts as fixture-only or contract regressions.
+- **Next:** sweep failures confined to those two tests + a review classifying them fixture-only → test-only migration lane (GPT, allowlist = those two test files), then re-sweep → adopt → C9 implementation.
+
+**Tool-cards owner full sweep** `cards-full.log` `eb0fa51b47c35f660a3d75cfb4878c868d0a1360ed7fbc6f8f4f094b3b736fa1`: 466 PASS / 4 SKIP / 7 FAIL (leaf+parent records), exit 1. All failures are in `cmd/arclet`; engine, importer, openai, secrets and tools are ok. The failures are confined to the 3 tests the builder flagged:
+- `TestACPEditorCustody/stop_before_ack`, `/stop_during_poll`: the fake sees an extra post-Cancel `get` (event order `admit,cancel` → `admit,cancel,get`).
+- `TestACPStopBeforeAdmissionAcknowledgment/admitted`, `/admission_unknown`: `acpFakeGateway` answers the post-Cancel GET with its default `running` row, so `streamTurn` returns "gateway did not return the confirmed Stop snapshot" → -32603 "Turn result unconfirmed" instead of `stopReason cancelled` (acp_stop_test.go:216).
+- `TestACPLoadReplayAndContinue`: the new replay GET (acp.go:883) pops the scripted `done` row meant for prompt 5 → pipe closed at acp_load_test.go:44.
+- Owner read: all three are fake-gateway scripts that predate the design's terminal-snapshot read (design §lifecycle, m3). Product question for the review: a post-Cancel GET failure now downgrades a confirmed cancel to "unconfirmed" (fail-closed). Hold the test-migration dispatch until the GLM review grades this.
+- **Next dispatch (owner turn, not this notification turn):** if the review says fixture-only → `arclet-acp-tool-cards-test-migration-20261126-v1` (GPT, test-only, allowlist acp_editor_test.go, acp_stop_test.go, acp_load_test.go; frozen product pins above) → owner re-sweep → adopt.
+
+**Tool-cards implementation review: GO** `acp-tool-cards-impl-review.md` file `f56301937be7937f665c2d33957ee16f4c39a5acace55d9b1c7d884980b12d91`, trailer `bdd3e481…` (verified); route `custom:9router:glm-flash`. 0 Blockers / 1 Major / 1 Minor.
+- Both sweep conflicts classified as test-fixture-only (the design v1.1 m3 terminal GET supersedes the old event orders; Stop custody contracts preserved).
+- Major (coverage, non-gating for adoption, gates the next RELEASE): design order 4's Stop-after-visible-card clause has no runtime evidence. Follow-up: a test-only coverage fixture with a `session/cancel` arm.
+- Minor: the package-global `replayedToolCards` sync.Map should be an `acpPilot` field. Non-gating follow-up.
+
+**OWNER TEST MIGRATION (disclosed, test-only; no builder round, as the review specified the edits):**
+- acp_stop_test.go → `d13595476adb74d5bac2eb5c0093f96c9b2901033a2c713f0baac725b2f22a8e`: in `acpFakeGateway`, a cancelled request's GET returns `state:cancelled`, and scripted `g.live` rows are consumed only by admitted requests (not history-replay reads); adds the `slices` import.
+- acp_editor_test.go → `361e29d4fc3d2bdc9f16486adbebddb4ec3c983ef99913e0b76573bb591579d6`: stop cases expect `admit,cancel,get` / `admit,poll,cancel,get`, and the stop GET returns `cancelled`.
+- acp_load_test.go is unchanged (fixed by the shared fake).
+- **UNVERIFIED:** gofmt and the re-sweep are blocked. The MacBook is unreachable: the talos transport (127.0.0.1:22291) and the dumbpipe route both time out at the SSH banner, and akasha/macbook route via talos. No infra action taken.
+- **Next:** when the MacBook route is back: MacBook gofmt -l of the two test files → owner full sweep `cards-full-2.log` → adopt on 0 FAIL → dispatch the C9 implementation.
+
+**Network outage cleared (2026-11-26).** fxcluster lost internet; talos (127.0.0.1:22291) and macbook answered again without any infra action. MacBook `gofmt -l` on both migrated test files: empty.
+
+**Tool-cards owner full sweep #2** `cards-full-2.log` `d44a9650d0452d3e95ff288c7311c43038710672e72021001b1ab707948fab15`: 473 PASS / 4 SKIP / 0 FAIL, 27/27 drills, all six packages ok, exit 0 (equal to the baseline). Porcelain at launch equals the current tree apart from the receipt itself.
+
+**LANE 2 SLICE 1 (ACP tool cards + edit diffs) ADOPTED.**
+- Bytes: acp.go `ea733ea2`, main.go `555fc665`, toolcards.go `56d0f76c`, workspace_undo.go `39b90e60`; test migration acp_stop_test.go `d1359547`, acp_editor_test.go `361e29d4`.
+- Evidence: RED `6791ef40`, GREEN `cards-green-2.log` `08887416` (8/8), review GO `f5630193`, sweep `d44a9650`.
+- **Release-gating follow-up (review Major):** a test-only Stop-after-visible-card coverage arm (design order 4) before the next release.
+- Non-gating: move `replayedToolCards` onto `acpPilot` (review Minor).
+- **C9 implementation unblocked** (it was serialized behind this lane).
+
+**DISPATCHED** `arclet-c9-run-tests-impl-20261126-v1` (GPT high, shared checkout), admitted; child [Arclet C9 run_tests sandbox implementation (GPT)](t3-thread://v2/6799043e-270b-42b7-b647-a0d093fbe319/thread:delegated-task:command%3Amcp%3A6f545372-c05a-4bb8-8b26-8a59b7d14547%3Adelegate-task%3Aarclet-c9-run-tests-impl-20261126-v1). Brief: /home/rpw/work/c9-impl-brief.txt.
+- Allowlist: new cmd/arclet/run_tests.go, internal/engine/run_tests.go, internal/engine/run_tests_linux.go; wiring hunks in main.go and doctor.go; engine.go/tools.go only with a named justification.
+- Gate host eternus: projection `~/work/c9-gate/proj` (7 pins `43a1daf0…`); cgroup parent `/sys/fs/cgroup/user.slice/user-1000.slice/user@1000.service` (owner probe: child mkdir + `+cpu +memory +pids` OK, removed); bwrap 0.11.1.
+- Linux binary built via MacBook `~/work/c9-build.sh` `7820ba58…` (copied from the owner scratch recipe). Builder may run ≤3 focused GREENs (`c9-green-<n>.log`); sweep owner-only. Then a GLM review → adopt.
+
+**C9 v1 STOPPED before editing** (0/3 GREENs used, no product bytes changed). The frozen smoke's terminal check (:480) passed every `session/update` to `preview-smoke.acp_text`, which accepts only `agent_message_chunk`. The adopted tool cards now emit a `read_file` card in the CONTROL turn, so GREEN would fail at the control before scoring run_tests. Valid stop: a fixture predating the lane-2 adoption.
+- **OWNER FIXTURE REPAIR (disclosed):** filter `tool_call`/`tool_call_update` frames out before `acp_text`; assert only their sessionId. Smoke `731bfb55` → `e3e731fc26f43b62775ef2b1e6180d7111f005f9b96ce7772832ce187f922947` (py_compile OK; copied into `~/work/c9-gate/proj`). Manifest 7 pins `43a1daf0…` → `3f7ca1ff64c1b87ddaddfecfd4a81bed06ff223d737684be4e0900474a051daf`.
+- **AUTHORITATIVE RED (rebound)** `c9-red-rebound.log` `bf738f795d76f77ff7fe9994270810db854fbea0f1795580d2a1d1767e48bdb7`: binary from the adopted tool-card tree `394b3ccae26832ad39fd158903bac32f05c3cabae41f4c4264fe95e87964d32b`; stderr empty; CONTROL PASS; sole FAIL allowlisted-exit "got tool not offered"; 5 GREEN-only SKIPs. `c9-red-owner.log` is historical.
+- **Lesson:** a lane adopting a new ACP frame kind invalidates sibling fixtures that assert text-only update streams. Grep `acp_text(` in pending fixtures at adoption.
+- **DISPATCHED** `arclet-c9-run-tests-impl-20261126-v2` (same brief with the repaired pins), child [v2](t3-thread://v2/6799043e-270b-42b7-b647-a0d093fbe319/thread:delegated-task:command%3Amcp%3A6f545372-c05a-4bb8-8b26-8a59b7d14547%3Adelegate-task%3Aarclet-c9-run-tests-impl-20261126-v2).
+
+**C9 v2 SCOPE STOP** (0 GREENs, no edits): the generic tool path cannot (a) withdraw the offer when qualification is lost (authority hashes static metadata, run.go:505) or (b) commit the resolved argv/profile/leaf identity before spawn (the generic intent stores model args at run.go:637; the intent row is immutable). Owner verified both against run.go/conversation.go/0001_baseline.sql. The builder's host probes (bwrap ns, NNP=1, RLIMIT_CORE 0, atomic cgroup placement, cgroup.kill → populated=0) are recorded as host evidence, not product evidence.
+- **OWNER AUTHORIZATION:** run.go (pre `ddb6c653`) added for C9-only hunks (a)+(b), each gated on a run_tests-only Tool field; conversation.go (pre `883250c4`) only for a run_tests arg-validation hunk if needed. No schema change; the owner sweep is the regression check for these shared files. Fail-closed minimum for crash-after-intent if the full design does not fit.
+- **DISPATCHED** `arclet-c9-run-tests-impl-20261126-v3` (brief /home/rpw/work/c9-impl-brief.txt `144ef82c0eaddf16b22beb0d84ef9b6447e6e761f6ba6c208b31d9e680ca76eb`), child [v3](t3-thread://v2/6799043e-270b-42b7-b647-a0d093fbe319/thread:delegated-task:command%3Amcp%3A6f545372-c05a-4bb8-8b26-8a59b7d14547%3Adelegate-task%3Aarclet-c9-run-tests-impl-20261126-v3).
+
+**C9 implementation handed back: focused GREEN** `c9-green-3.log` `5cdcec9607c0b4dc8545b05131cd4b0838a8316488673696233d154e7890cd07`.
+- 7 pins `3f7ca1ff…`; binary `a092a5ad588af5b7fb6edc4037960b036f31f35b949ae8102465bdaa2bbbd698`; stderr empty; CONTROL PASS + 6/6 PASS.
+- GREEN-1 `6079cde2` and GREEN-2 `08c0d045` are historical. GREEN-1 found that `cgroup.kill` before placement kills the next child pre-exec; the doctor probe now kills a live helper.
+- Owner re-verified the bytes: main.go `3b1b12fe`, doctor.go `4cf9051e`, run.go `1f2fc977`, new run_tests.go (cmd) `cdf90478`, engine/run_tests.go `e3d23c8a`, run_tests_linux.go `17d9ed82`. engine.go, tools.go and conversation.go are unchanged. **Owner rebuild of the current tree on the pinned toolchain reproduces binary `a092a5ad…` exactly**, so GREEN-3 binds to the current source.
+- **Builder disclosures:** seccomp deferred (v1.1); RLIMIT_CORE=0 does not suppress the host's piped core handler; the synthetic root is writable beyond the 256 MiB /tmp; crash-after-intent recovery is implemented but not exercised; `cleanup_unverified` is not surfaced on the Stop reply; signal-vs-exit, qualification drift and `busy` are not exercised.
+- **Launched:** owner full sweep `proc_01e2b2ceccd2` → `docs/spikes/2026-11-25-c9/c9-full.log` (porcelain `c9-full-porcelain.txt`); GLM review `arclet-c9-run-tests-impl-review-20261126-v1` (`custom:9router:glm-flash`) → `test-runner-sandbox-impl-review.md`, briefed to grade run.go gating, the writable-root bound, crash recovery and cleanup_unverified.
+- **Next:** sweep 0 FAIL + review GO → adopt; review Majors → fix round or coverage fixture per the delivery-chain rules.
+
+**C9 owner full sweep #1** `c9-full.log` `809932d92d3d8c9aed44f7758e0be4eac00e22635b0a68508be92cc70ee32d99`: go tests 473 PASS / 4 SKIP / 0 FAIL (all six packages ok), but the preview drill aborted at `preview-smoke.py:615` `doctor_upgrade`, which expected exactly 9 `OK` doctor lines. The candidate correctly adds `OFF   run_tests/config …` when unconfigured (design §5 "report OFF for a deliberate opt-out").
+- Classification: an expected observable change, not a regression.
+- **OWNER TEST MIGRATION (disclosed):** preview-smoke.py `10d2d207` → `0b4ef059c4e14194a206257121e345fdefefc977e758d9ab19316e713dfa265c`. It now requires exactly 10 lines: 9 `OK` plus exactly one `OFF   run_tests/` line. No other doctor-count site exists (grep).
+- Note: the C9 and tool-cards runners bind preview-smoke `10d2d207` only in RED mode, so their GREEN receipts stay valid.
+- **Re-sweep launched** `proc_d57e592b367a` → `c9-full-2.log`.
+
+**C9 owner full sweep #2** `c9-full-2.log` `79d62b3ed46f8497cbe2df90ac69173b5f8e4134914976bed070e5453848cf8d`: 473 PASS / 4 SKIP / 0 FAIL, all six packages ok, 27/27 drills, exit 0 (equal to the baseline). The candidate bytes are unchanged since launch; porcelain equals the tree apart from the receipt.
+- **Adoption waits only on the GLM implementation review** (`arclet-c9-run-tests-impl-review-20261126-v1`, in flight). On GO: adopt + update the backlog C9 row. Majors on the writable root, crash recovery or cleanup_unverified → fix round or coverage fixture per the rules.
+
+**C9 implementation review: GO** `test-runner-sandbox-impl-review.md` file `1694e3292b23efb48fbca2a3eace618af5408f72bb1625f6880c391e8227e112`, trailer `ed3a926f…` (verified); route `custom:9router:glm-flash`. 0 Blockers / 1 Major / 3 Minors. Every run.go hunk is gated on `Tool.runTests`; reverse-apply reproduces the pre-images.
+- **M1** (writable, unsized synthetic root beyond the 256 MiB /tmp; design §2) → **OWNER FIX**, not a design amendment.
+  - Host probe on eternus: bwrap's `/` AND `/dev` are each unsized writable tmpfs, and `/dev/x` and `/dev/shm/x` were writable too, which the review missed.
+  - Fix: `--remount-ro / --remount-ro /dev` after all mounts, so /tmp (exactly 268435456 B) is the only writable storage; /dev/null and /dev/urandom still work.
+  - The guest self-check now requires a read-only `/` (statfs ST_RDONLY) and `ro,` on the `/` and `/dev` mountinfo lines.
+  - run_tests_linux.go `17d9ed82` → `a552c7a15952eeb018b968d840730de0d9d0a2ffd623263746b8ba62714b2d49`; MacBook gofmt -l clean. Linux binary `755c0955d6e5a99e573fb4f6088441d1c7461f9102d6d93d79980f46f9d7c627`.
+- **m1** (doctor `config` line mislabeled on downstream stage failures): an attempted owner fix was REVERTED. The skip logic must follow qualifyRunTestsLinux's non-linear stage order (cgroup before bwrap). Left as a follow-up; run_tests.go stays `cdf90478`.
+- **m2** (`cleanup_unverified` not on the Stop reply) and **m3** (crash recovery unexercised): follow-ups for the next C9 coverage fixture; release-gating together with the tool-cards Stop arm.
+- Review note: the runner's red-mode preview pin must be rebound to `0b4ef059…` before any further C9 *RED* run (GREEN does not bind it). The projection `~/work/c9-gate/proj` still carries `10d2d207`, so its manifest stays `3f7ca1ff…`; the C9 smoke does not call `doctor_upgrade`.
+- **Owner GREEN on the M1 fix launched** `proc_36e5099a52ad` → `c9-green-owner-m1.log`. Then an owner full sweep on the final bytes → adopt.
+
+**Owner GREEN on the M1 fix** `c9-green-owner-m1.log` `50b516f20c457c464905458f6f6788189289613beccbed8e4e5d7f46d74519c0`: 7 pins `3f7ca1ff…`, binary `755c0955…`, stderr empty, CONTROL PASS + 6/6 PASS.
+**Owner full sweep #3** `c9-full-3.log` `16cd2f1fd393aceaf58eb31955ab7edc02220c41b21a72287b140bd869c69f56`: 473/4/0, six packages ok, 27/27 drills, exit 0; bytes unchanged since launch.
+
+**C9 SLICE 1 (`run_tests` sandbox) ADOPTED.**
+- Bytes: main.go `3b1b12fe`, doctor.go `4cf9051e`, run.go `1f2fc977`, cmd run_tests.go `cdf90478`, engine run_tests.go `e3d23c8a`, run_tests_linux.go `a552c7a1` (owner M1 fix); preview-smoke.py `0b4ef059` (owner test migration).
+- Evidence: RED `bf738f79`, GREEN `c9-green-3` `5cdcec96` + owner `c9-green-owner-m1` `50b516f2`, review GO `1694e329` (M1 fixed by the owner), sweep `16cd2f1f`.
+- The M1 fix is an owner edit after the review. Disclosed here: a 2-line bwrap argv addition plus a stricter guest self-check. The next C9 review re-grades it.
+- **Release-gating follow-ups:** a C9 coverage fixture for m2 (`cleanup_unverified` on the Stop reply) and m3 (crash-after-intent recovery), plus a re-grade of the M1 fix. Combine it with the tool-cards Stop-after-visible-card arm into one Stop/crash coverage lane.
+- Non-gating: m1 (doctor `config` mislabel; follow qualify's stage order); move `replayedToolCards` onto `acpPilot`; rebind the C9 runner's RED preview pin to `0b4ef059…` before any C9 RED.
+
+**Wave (user "ok continue", 2026-11-26): three disjoint lanes dispatched** (all test/doc-only, so no product write overlap):
+1. `arclet-cards-stop-coverage-fixture-20261126-v1` (GPT test) → `docs/spikes/2026-11-26-cards-stop/`: Stop-after-visible-card coverage (tool-cards review Major) on adopted bytes, green-only, external barrier. Brief `/home/rpw/work/brief-cards-stop.txt` `2add8da6`. Note: the donor runner's frozen 111-pin count is stale (tree is 114 after C9); the new runner enumerates the current set.
+2. `arclet-c9-crash-coverage-fixture-20261126-v1` (GPT test) → `docs/spikes/2026-11-26-c9-crash/`: crash-after-intent (m3), M1 storage-bound re-grade, signal-vs-exit, busy, on adopted binary `755c0955…`. Author may run one eternus preflight. Brief `9cb37f19`. m2 (`cleanup_unverified` on the Stop reply) is a product change; it follows this fixture.
+3. `arclet-context-reasoning-design-20261126-v1` (GPT design) → `docs/plans/context-reasoning-design.md`: parity lane 5 (context meter + one reasoning option, F3). Brief `13704121`.
+- **Next:** owner runs both coverage GREENs (MacBook for cards, eternus for C9) → compact GLM reviews closing the Majors. The design goes to a GLM design review. Then the packaged T3 pilot (parity lane 3, approved) and a release with tool cards + run_tests once the release-gating coverage closes.
+
+**C9 coverage fixture v1 handed back:** `c9_crash_smoke.py` `9d5d4a99`, `run-c9-crash.sh` `7cb74348`; 11 pins `4df01fde…`. Author-preflight `c9-crash-author.log` `29f6b1b5` on binary `755c0955`: CONTROL, **crash-after-intent** (one intent + live marker at SIGKILL, recovery empties the leaf, one `interrupted`, no relaunch, reoffered), **m1-storage-bound** (independent re-grade of the owner M1 fix) and **signal-vs-exit** PASS; `busy` FAIL.
+- **Owner disposition on `busy`: fixture premise error, NOT a product gap.** The arm put both calls in one model batch, which the engine runs serially per session (FIFO child order, fair-drive design :13/:38; batch loop conversation.go:1263), so the second never overlaps. "One foreground run per installation; refuse busy" can only bite across sessions (2 task workers).
+- **Re-dispatched** `arclet-c9-crash-coverage-fixture-20261126-v2` (same author): rewrite `busy` as cross-session (A holds, B is refused `busy` before A's release, with session-keyed provider batches) and run author-preflight-2. A cross-session failure would be a real product finding.
+- **v2 REFUSED by the GPT route's content filter** ("possible cybersecurity risk") with no files written: the fixture bytes are still `9d5d4a99`/`7cb74348`, there is no author-2 log, and no stray processes. Probable trigger: SIGKILL/sandbox/denial vocabulary in the brief. Per the delivery-chain rule (same family, reworded brief, new clientRequestId, not a model fallback): **re-dispatched** `arclet-c9-crash-coverage-fixture-20261126-v3`, with the same scope in plain integration-test terms.
+
+**Context/reasoning design handed back** `context-reasoning-design.md` `aba763cbf893ab7ae50ed6c7003d691e3a74b2ba641c4fff24436936c1aab9fc` (64 lines).
+- C1: ACP `usage_update` estimates (admitted + compacted, no cost).
+- C2: a `thought_level` select for operator-qualified `openai-chat` models, with a v2 pin carrying `reasoning_effort` + `max_completion_tokens`, and migration 0015 (`session_reasoning` + `context_estimated`).
+- RED: "ACP context pressure: missing usage_update for committed compaction".
+- **Owner concern for the review:** it looks over-built for one slice (a new table, a receipt kind, a mandatory output cap, stale-choice UI).
+- **Dispatched** `arclet-context-reasoning-design-review-20261126-v1` (GLM Flash, `custom:9router:glm-flash`) with conformance, user-intent and **simplicity** grades, plus an explicit question on splitting C1 (meter) and C2 (reasoning) into separate slices.
+
+**CREDENTIAL-EXPOSURE STOP (2026-11-26).** The `arclet-cards-stop-coverage-fixture-20261126-v1` child ended with "[Tool result redacted: real credential exposed]". The runtime redacted a tool result; the child did not repeat the value and its source is unconfirmed.
+- **Owner verification:**
+  - no product/checkout edits outside the lane (porcelain unchanged; product pins acp.go `ea733ea2`, main.go `3b1b12fe`, toolcards.go `56d0f76c`, workspace_undo.go `39b90e60`, run.go `1f2fc977`, run_tests_linux.go `a552c7a1`, preview-smoke `0b4ef059` intact);
+  - the lane's two files exist (`cards_stop_smoke.py`, `run-cards-stop.sh`);
+  - an owner pattern scan (names and positions only, no values) over those files and over cmd/, internal/, scripts/, the cards spike and preview-smoke found NO credential-shaped strings.
+  - The child transcript and ~/.hermes were not read.
+- **Treat the two cards-stop files as UNTRUSTED** (author-unverified manifest; the stop came mid-edit).
+- **Cancelled siblings briefed with the same header:** `arclet-c9-crash-coverage-fixture-20261126-v3` and `arclet-context-reasoning-design-review-20261126-v1`. Any artifacts they already wrote are untrusted and get overwritten on resume.
+- **New dispatches PAUSED** pending the user's decision (rotate keys if exposed, then resume/hold). On resume: re-dispatch all three with the deny-list header; the cards-stop author overwrites its files, and the C9 v3 brief stays in plain-test wording.
+
+**USER: "just resume. I'll rotate later."** Key rotation is recorded as an OPEN user follow-up; do not re-ask each tick. Resumed with a stricter brief header that adds OUTPUT HYGIENE: no env/printenv, no other processes' cmdlines, no shell history, ~/.ssh, ~/.config or *.env/*.key/*token*/*secret* files; filter logs to the needed lines.
+- `arclet-cards-stop-coverage-fixture-20261126-v2` (GPT, overwrites the untrusted drafts `0cd1f910`/`251edb28`), brief `/home/rpw/work/brief-cards-stop-v2.txt`.
+- `arclet-c9-crash-coverage-fixture-20261126-v4` (GPT, two-session busy, plain-test wording), brief `/home/rpw/work/brief-c9-crash-v3r.txt`. Fixture bytes still `9d5d4a99`/`7cb74348`.
+- `arclet-context-reasoning-design-review-20261126-v2` (GLM Flash; overwrites any partial report).
+
+**USER DECISION (2026-11-26): a secret + PII protector/redactor as a SEPARATE LAYER.** New backlog row SR-10. Design brief `/home/rpw/work/brief-redaction-design.txt`, covering:
+- a single internal/redact package;
+- exact known-secret matching from the secrets store, credential patterns, and PII including +62 phones and NIK/NPWP;
+- keyed-hash stable placeholders, fail-closed, streaming-safe, audit counts only;
+- default ON at every egress;
+- a RED oracle and a harness note.
+- **QUEUED, not dispatched:** three lanes are already in flight (cap 3). Dispatch `arclet-redaction-layer-design-20261126-v1` (GPT design) when the first of them hands back.
+
+**Context/reasoning design review: GO-with-amendments.** Report `context-reasoning-design-review.md` `f014c29bdf4478a6f1b39b0d74622435214b1c8c98724acb67d90b5823b90ec9`; owner recomputed the trailer self-digest `fe98fbff…` (matches).
+- Findings: 0 Blockers / 1 Major / 3 Minors.
+  - M1: C2 had no RED.
+  - m1: a stale backlog pin and F3 anchor.
+  - m2: `soak.py:194` migration range missing from sweep prep.
+  - m3: SDK union unread.
+- Citations: 37 verified / 0 stale.
+- Reviewer ruled the table, the estimate receipt and the mandatory output cap are the minimum, so nothing else was cut.
+- **Owner applied amendments v1.1 to the design** (now `1c30e6fdd4db7d60224e0b602779b539d21260c97582d8662069779323bad557`, 75 lines):
+  - A1 split: **C1 meter** (RED order 1, migration 0015) first, then **C2 reasoning** (own RED: missing `thought_level` select for a qualified model, plus a forced-set refusal probe; migration 0016).
+  - m1 rebind and m2 sweep prep folded in; m3 deferred to implementation bind.
+- **Next for this lane:** author the C1 RED fixture.
+- **Dispatched** `arclet-redaction-layer-design-20261126-v1` (GPT) into the freed slot.
+
+**C9 coverage fixture v4 handed back (two-session busy).**
+- Files: `c9_crash_smoke.py` `9fea774f2366d74d35346d4b7dd473b586373ed5724c79f7fbb69a2cb025e789` (only the `busy` case changed); runner unchanged at `7cb74348`.
+- Manifest: 11 pins `f7999e53303210989281d27bccb09de434c0ee98b673358fdb1ac6f100574c72` (owner re-ran `--manifest`: matches).
+- Author-preflight-2 `c9-crash-author-2.log` `1f875c0a…`: **5/5 PASS**.
+- busy evidence: A's child is running with its leaf populated while B's turn is running with run_tests offered. Before A is released, B is done with an exact `{"error":"busy"}` child and follow-up, 1 leaf created and no `second` marker. A then completes, with one leaf ever and none left.
+- **The engine's busy guard works across sessions: no product change.**
+- **Owner receipt** started on eternus, using the adopted binary `755c0955` → `c9-crash-owner.log`.
+- **Owner receipt PASS:**
+  - `c9-crash-owner.log` `1f875c0a59ae92d39e2a6788ed57d61255172b86c39ba877573807c875a9f9bd` is 5/5 PASS (CONTROL, crash-after-intent, m1-storage-bound, signal-vs-exit, busy), exit 0.
+  - It is byte-identical to author-2 because the output is deterministic with no timestamps or pids.
+  - It closes review m3 (crash recovery exercised) and re-grades M1 and busy. Review m2 (`cleanup_unverified` on the Stop reply) is still open.
+- **Next (queued):** compact GLM coverage review `arclet-c9-coverage-review-20261126-v1` → `docs/plans/c9-coverage-review.md`.
+  - The dispatch attempt from a gateway-notification turn was refused (`parent_not_active`).
+  - Dispatch it on the next active turn; the brief text is unchanged from that attempt.
+  - **Dispatched** `arclet-c9-coverage-review-20261126-v1` (GLM Flash), brief `/home/rpw/work/brief-c9-coverage-review.txt`.
+
+**Cards-stop fixture v2 handed back** (it overwrote the untrusted drafts).
+- Files: `cards_stop_smoke.py` `3e0ba709e9e35c9db758fec4fa005ef9e1fdfe6d629397c6ce80590728eddea0`, `run-cards-stop.sh` `1b1e949d3ad8c8bbb4d945ff4c776298eac4959d3573a2a5f5c03a10f205fb22`.
+- Manifest: 119 pins `e377e75b6b596de3eb5849d13aa114d9975e528b432aed2980402aaa3e1927b2` (owner re-ran `--manifest`: matches).
+- **Barrier:** an external PG `ACCESS EXCLUSIVE` lock on `arclet_core.intent`, proven by `pg_blocking_pids` against the gateway's pre-intent edit SELECT before Stop. No product hook.
+- Arms: stop-active-card (review Major, order 4), stop-after-settled-card, reload-after-stop, composed-control.
+- **Owner GREEN started** on the MacBook through `scripts/macbook-gate.py` (green-only, no RED by design) → `cards-stop-green-owner.log`.
+- **Owner GREEN #1 FAIL (fixture defect)**, `cards-stop-green-owner-1.log` `ea91a477…` (renamed from `-owner.log`).
+  - Result: composed-control PASS; stop-active-card and stop-after-settled-card FAIL with "before … Stop: invalid JSON"; reload-after-stop NOT REACHED.
+  - Root cause: `CUSTODY` selected `ARRAY(SELECT jsonb_build_object…)`, which psql prints as a Postgres `jsonb[]` literal (`{"{…}"}`), not JSON. It is the only SQL→JSON decode in the fixture.
+  - **Owner fix** (small, test-only): wrap it as `to_jsonb(ARRAY(…))`. Fixture now `39e5c2c6170e2ff134a306d23acffaeff8a2e6b32d75a873ff652db61258a331`; manifest 119 pins `c2fc4de0ea54898b4f3a5d177a2cc993760225b1d3e464c50271b4f19df532f4`.
+  - Owner GREEN #2 started → `cards-stop-green-owner-2.log`.
+- **Owner GREEN #2** `cards-stop-green-owner-2.log` `68d0da66…`: composed-control and **stop-after-settled-card PASS**; stop-active-card FAIL "before active Stop: child attempts: got 0, want 1"; reload NOT REACHED.
+  - Root cause, a fixture race: the card is projected as soon as the child row exists, but pick commits the attempt row later (engine.go:1089-1092). The custody read ran before pick committed.
+  - **Owner fix** (test-only, no assertion loosened): wait for the exact blocked edit SELECT (which proves the attempt is committed and the edit is held) BEFORE reading custody.
+  - Fixture now `4b95369a81a3d30de336a8b8b4c3f340ad3156a13b890231c0633f4eda2920af`; manifest `4cc850043e2d1ac2b9dc6871406860ebdae26c3fc972db6d5a2da989b588dcb9`.
+  - Owner GREEN #3 started → `cards-stop-green-owner-3.log`.
+- **Owner GREEN #3 PASS:** `cards-stop-green-owner-3.log` `9cd67dfe94eeecb2b71cec0af96490861a837b7b5d1131b9f7272b7ce3bee4bf` is 4/4 (composed-control, stop-active-card, reload-after-stop, stop-after-settled-card), exit 0, on adopted bytes with no product change.
+  - This closes the tool-cards review Major (Stop after a visible card). Remaining non-gating Minor: move `replayedToolCards` onto `acpPilot`.
+- **Next (queued; notification turns cannot dispatch):** compact GLM review `arclet-cards-stop-coverage-review-20261126-v1`, brief `/home/rpw/work/brief-cards-stop-review.txt`. Then the C1 meter RED fixture when a lane frees.
+  - **Dispatched** `arclet-cards-stop-coverage-review-20261126-v1` (GLM Flash).
+
+**SR-10 redaction design handed back:** `redaction-layer-design.md` `421e10a039162fe0a17aa7a32ab72e1decaaaa4412962fa64a02c603b01645a4` (77 lines).
+- **Layer:** one `internal/redact` package exposing `Protect(ctx, surface, payload)`.
+- **Slice 1** (default ON): protect fresh tool results before durable state and the model. Detects exact stored-secret values, high-confidence credential shapes, and email/phone.
+- **Placeholders:** HMAC-tagged `[REDACTED:<class>:<24hex>]`. Fails closed with `redaction_unavailable`.
+- **Product allowlist:** redact.go, secrets/store.go, main.go, engine.go, run.go.
+- **RED:** `FAIL: stored secret reached provider request body`.
+- **Dispatched** `arclet-redaction-layer-design-review-20261126-v1` (GLM Flash), brief `/home/rpw/work/brief-redaction-design-review.txt`. It covers security bypass paths, user intent, and simplicity: HMAC tag vs plain, PII opt-out, budgets as gates, whether email/phone belong in slice 1, and secrets-store API reuse.
+
+**Lanes in flight (3/3):** the c9-coverage review, the cards-stop coverage review, and the redaction design review. Next, when a lane frees: the C1 meter RED fixture.
+
+**C9 coverage review GO** `c9-coverage-review.md` `4afdfdbaa5aee091c4d683c5a20fd3744019e95ba69b25a5bc7435ab53c2057c`, 0/0/0. Owner recomputed the trailer self-digest `d5caa7a1…` (matches).
+- **Closed:** m3 (crash recovery) and M1 (storage bound: both the remount and the guest check, with behavioural proof). The busy rule is exercised for the first time, and the owner's premise-error disposition is confirmed.
+- **Still open, non-gating:** m2 (`cleanup_unverified` on the Stop reply) and m1 (doctor mislabel).
+- **C9 coverage fixture ADOPTED:** `c9_crash_smoke.py` `9fea774f`, `run-c9-crash.sh` `7cb74348`, owner receipt `c9-crash-owner.log` `1f875c0a`.
+- **C9 surface is now release-ready** from a coverage standpoint; m2 is a UX follow-up, not a safety gap.
+
+**Dispatched** `arclet-c1-meter-red-fixture-20261126-v1` (GPT), brief `/home/rpw/work/brief-c1-meter-red.txt`.
+- Output: two test-only files under `docs/spikes/2026-11-26-c1-meter/`.
+- RED = design order 1 verbatim, with compaction proven by independent SQL + SSE.
+- GREEN-only arms for order 2.
+- One author RED preflight on the MacBook.
+
+**Hermes host bounce (~22:07 WIB)** failed all three in-flight lanes as "outcome unknown". Owner checked the disk:
+- **cards-stop coverage review had actually COMPLETED:** `cards-stop-coverage-review.md` `c9b5df05116dbf3b931ba6e729842c5df120a3c8ebaee441ab8453ab5647eb30`, STATUS COMPLETE. Owner recomputed the trailer self-digest `08cc0c6f…` (matches). Verdict **GO**, 0 Blockers / 0 Majors / 2 Minors:
+  - no reload arm after a settled-written Stop (covered elsewhere);
+  - the disclosed 0.55 s sample delay.
+  - It confirms both owner test-only fixes loosened nothing, and closes the tool-cards §7 Major.
+  - **Cards-stop coverage fixture ADOPTED:** `cards_stop_smoke.py` `4b95369a`, `run-cards-stop.sh` `1b1e949d`, receipt `cards-stop-green-owner-3.log` `9cd67dfe`.
+- **Redaction design review** and **C1 meter RED fixture** had left no files. Re-dispatched them unchanged as `arclet-redaction-layer-design-review-20261126-v2` and `arclet-c1-meter-red-fixture-20261126-v2`.
+
+**Both coverage fixtures are now adopted, so the T3 desktop pilot (parity lane 3, user-approved) is unblocked.** Release candidate: tool cards + run_tests. Open non-gating follow-ups: C9 m2 (`cleanup_unverified` on Stop), C9 m1 (doctor label), and `replayedToolCards` → `acpPilot`.
+
 ## Continuation rules
 
 T3 task `scheduled-task:command:mcp:73486457-b49d-465f-bdf2-011b1e211cfe:schedule-task:arclet-delivery-continuation-20261121-v1` is bound to this owner thread on a 30-minute interval. T3 can queue the tick behind an active turn; reconcile ownership again when it actually runs. Disable this exact task if the user stops or the work is accepted; do not create another schedule. Delegate completion events are primary; the timer advances eligible work without polling. First tick dispatched at `2026-11-21T19:01:51.003Z` (02:01 WIB Nov 22) and queued owner run `run:thread:4f6778d8-ef10-408b-b9a9-33aad90ef87e:ordinal:86`. The initial queue readback had `startedAt:null`; the same run ID subsequently started at `2026-11-21T19:33:58.171Z` after earlier turns cleared. That continuation verified and recorded the worker's existing T8 RED receipt above. No manual trigger or schedule change.
 
 Start on the earliest actionable, unowned step. Reconcile exact source/head, delegate IDs, receipts and surviving jobs before doing any side-effecting work. Keep two or three disjoint lanes at most; GPT/GLM Flash only, builder and reviewer on different families, no fallback. Docs first; use `scripts/macbook-gate.py` under the existing shared MacBook lock, never heavy gates on Terminus. Do not poll active delegates or use this schedule to wait on PRs; use native completion or PR watches where requested. Record the next concrete action and its inputs here. No routine pings; when an actual human decision is needed, send one deduplicated decision with recommended option and exact scope to [Terminus chief of staff](t3-thread://v2/6799043e-270b-42b7-b647-a0d093fbe319/85c7c89a-4012-4d2e-9707-30efa9d448f3), and keep independent work moving. Never send a credential in a message. Respect the latest stop or changed scope. No live data/config/probes for parity, no reading `~/.hermes`, no deploy/cutover, no secret access, and no unapproved publication.
+
+**v0.3.0 release candidate (owner, 2026-11-26).** The user said "continue". Scope = everything adopted since v0.2.0:
+- A9 slice 2 (model picker);
+- ACP tool cards;
+- C9 `run_tests` slice 1;
+- both coverage fixtures.
+
+Release gates, using the v0.2.0 recipe (checkpoint :2548):
+- **sweep:** 473/4/0, 27/27 on the final product bytes (`c9-full-3.log`; nothing in product changed since);
+- **coverage:** cards-stop and C9 crash both adopted with GO;
+- **E5 crash soak** on this tree, ×2 seeds: launched `proc_d54859350435` → `e5-continuous-seed66-v030rc.log`, then `…seed7-v030rc.log`;
+- **still to do:** credential scan of changed paths, then commit/PR → CI → merge → tag → MacBook build/sign → `gh release` → eternus upgrade (no migrations, since the schema is still v14).
+
+Pilot B2 runs against the released binary after this.
+- **E5 seed 66 PASS:** `e5-continuous-seed66-v030rc.log` `90d05f66674f0bb53381b0c3e7d94f2f60bea0978085fd19c5402c9d0d888b0a`. 201 kills / 201 restarts, 241 admissions, 0 faulted, 27 reconciled, max reconcile 709.9 ms (v14 baseline was 464.8 ms; still under the E5 1 s bar).
+- Seed 7 did not start: the chain used bash `PIPESTATUS`, but the terminal shell is zsh. Re-launched standalone as `proc_9ebf648d10a2` → `e5-continuous-seed7-v030rc.log`.
+- Credential scan of the 68 changed paths: 0 hits, no file over 2 MB.

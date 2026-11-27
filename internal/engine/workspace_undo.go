@@ -8,7 +8,10 @@ import (
 	"os"
 	"path"
 	"reflect"
+	"regexp"
+	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 	"golang.org/x/sys/unix"
@@ -455,4 +458,229 @@ func (e *Engine) restoreWorkspaceWrite(ctx context.Context, w *workspaceWrites, 
 		return errors.New("workspace undo filesystem effect unconfirmed; retry with the same operation key")
 	}
 	return durable("restored", u.restoreStage)
+}
+
+// ToolCard is display metadata, not an approval descriptor or a tool result.
+type ToolCard struct {
+	ID        string             `json:"id"`
+	Title     string             `json:"title"`
+	Kind      string             `json:"kind"`
+	Status    string             `json:"status"`
+	Locations []ToolCardLocation `json:"locations"`
+	Diff      *ToolCardDiff      `json:"diff,omitempty"`
+}
+
+type ToolCardLocation struct {
+	Path string `json:"path"`
+	Line int64  `json:"line,omitempty"`
+}
+
+type ToolCardDiff struct {
+	Path    string  `json:"path"`
+	OldText *string `json:"oldText"`
+	NewText string  `json:"newText"`
+}
+
+// ReadToolCards projects the direct children of the exact submission. The
+// caller reads the live root in the same read-only repeatable-read transaction.
+func (e *Engine) ReadToolCards(ctx context.Context, tx pgx.Tx, session, request string, root int64, diffs bool) ([]ToolCard, error) {
+	const limit = MaxToolSteps * maxStepCalls
+	rows, err := tx.Query(ctx, `SELECT c.id, c.state, coalesce(a.state,''), c.input, c.result
+		FROM arclet_core.submission s JOIN arclet_core.task c ON c.parent_id=s.task_id AND c.session_id=s.session_id
+		LEFT JOIN LATERAL (SELECT state FROM arclet_core.attempt WHERE task_id=c.id ORDER BY attempt_no DESC LIMIT 1) a ON true
+		WHERE s.session_id=$1 AND s.request_id=$2 AND s.task_id=$3 AND c.kind='tool'
+		ORDER BY c.id LIMIT $4`, session, request, root, limit+1)
+	if err != nil {
+		return nil, err
+	}
+	type child struct {
+		id             int64
+		state, attempt string
+		input, result  json.RawMessage
+	}
+	// Close the rows before looking up journal proof on this same connection.
+	children, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (child, error) {
+		var c child
+		err := row.Scan(&c.id, &c.state, &c.attempt, &c.input, &c.result)
+		return c, err
+	})
+	if err != nil {
+		return nil, err
+	}
+	if len(children) > limit {
+		return nil, errors.New("tool card child limit exceeded")
+	}
+	var cards []ToolCard
+	for _, c := range children {
+		var in toolInput
+		if json.Unmarshal(c.input, &in) != nil {
+			continue
+		}
+		card := ToolCard{ID: fmt.Sprintf("arclet:%d:%d", root, c.id), Locations: []ToolCardLocation{}, Status: "pending"}
+		switch in.Tool {
+		case "edit_file":
+			card.Title, card.Kind = "Edit file", "edit"
+		case "read_file":
+			card.Title, card.Kind = "Read file", "read"
+		default:
+			continue // Slice 1: no editor, relay, or other tool cards.
+		}
+		result, success := toolCardResult(in.Tool, c.result)
+		switch {
+		case c.state == "faulted" || c.state == "done" && (c.attempt != "done" || !success):
+			card.Status = "failed"
+		case c.state == "done":
+			card.Status = "completed"
+		case c.state == "running" && c.attempt == "running":
+			card.Status = "in_progress"
+		}
+		tool := e.Tools[in.Tool]
+		if tool.Scope != "" && in.Authority != "" && in.Authority == tool.authority() && tool.MCPValidate == nil {
+			if in.Tool == "read_file" {
+				if loc, ok := toolCardReadLocation(in.Args); ok {
+					card.Locations = append(card.Locations, loc)
+				}
+			} else if args, code := decodeWorkspaceArgs(in.Tool, string(in.Args)); code == "" && toolCardSafePath(args.path) {
+				loc := ToolCardLocation{Path: args.path}
+				if card.Status == "completed" && result == "written" {
+					card.Diff, loc.Line, err = e.toolCardEdit(ctx, tx, session, c.id, in, tool, args, diffs)
+					if err != nil {
+						return nil, err
+					}
+				}
+				card.Locations = append(card.Locations, loc)
+			}
+		}
+		cards = append(cards, card)
+	}
+	return cards, nil
+}
+
+func toolCardResult(tool string, raw json.RawMessage) (status string, success bool) {
+	fields, ok := InputFields(raw)
+	if !ok {
+		return "", false
+	}
+	if tool == "edit_file" {
+		ok := len(fields) == 1 && InputString(fields["status"], &status)
+		return status, ok && (status == "written" || status == "unchanged")
+	}
+	// The built-in read's success envelope is distinct from every error,
+	// cancellation, interruption, and omitted-result envelope.
+	var result struct {
+		Content   *string `json:"content"`
+		Start     *int64  `json:"start_line"`
+		End       *int64  `json:"end_line"`
+		Total     *int64  `json:"total_lines"`
+		Truncated *bool   `json:"truncated"`
+	}
+	return "", len(fields) == 5 && json.Unmarshal(raw, &result) == nil && result.Content != nil &&
+		result.Start != nil && result.End != nil && result.Total != nil && result.Truncated != nil &&
+		*result.Start >= 1 && *result.End >= *result.Start-1 && *result.Total >= *result.End
+}
+
+func toolCardReadLocation(raw json.RawMessage) (ToolCardLocation, bool) {
+	var label string
+	var line, count int64
+	fields, ok := InputFields(raw)
+	if !ok {
+		return ToolCardLocation{}, false
+	}
+	for name, value := range fields {
+		switch name {
+		case "path":
+			if !InputString(value, &label) {
+				return ToolCardLocation{}, false
+			}
+		case "start_line":
+			if json.Unmarshal(value, &line) != nil || line < 0 {
+				return ToolCardLocation{}, false
+			}
+		case "max_lines":
+			if json.Unmarshal(value, &count) != nil || count < 0 || count > 2000 {
+				return ToolCardLocation{}, false
+			}
+		default:
+			return ToolCardLocation{}, false
+		}
+	}
+	label, ok = workspacePath(label)
+	return ToolCardLocation{Path: label, Line: max(1, line)}, ok && toolCardSafePath(label)
+}
+
+func (e *Engine) toolCardEdit(ctx context.Context, tx pgx.Tx, session string, child int64, in toolInput, tool Tool, args workspaceArgs, diffs bool) (*ToolCardDiff, int64, error) {
+	if tool.write == nil || e.standing == nil {
+		return nil, 0, nil
+	}
+	// An expired settled row may still be present until the next write prunes
+	// it. Apply the journal's retention window here without mutating it.
+	var retained bool
+	err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM arclet_core.intent i
+		JOIN arclet_core.workspace_undo u USING (op_key)
+		WHERE i.task_id=$1 AND u.install_scope=$2 AND u.root_scope=$3
+		AND (u.disposition='restoring' OR (u.disposition IN ('applied','restored')
+			AND u.settled_at >= transaction_timestamp() - interval '30 days')))`, child, e.standing.scope, tool.write.scope).Scan(&retained)
+	if err != nil || !retained {
+		return nil, 0, err
+	}
+	u, err := readAutoIntent(ctx, tx, child)
+	if errors.Is(err, pgx.ErrNoRows) || errors.Is(err, errUndoRefused) {
+		return nil, 0, nil
+	}
+	if err != nil {
+		return nil, 0, err
+	}
+	if u.key != fmt.Sprintf("%s:%d", session, child) || u.install != e.standing.scope || u.scope != tool.write.scope ||
+		u.path != args.path || u.tool != in.Tool || u.version != tool.Version || u.postStamp == nil || u.applyStage == nil ||
+		!strings.HasPrefix(*u.postStamp, *u.applyStage+":") ||
+		(u.disposition != "applied" && u.disposition != "restoring" && u.disposition != "restored") {
+		return nil, 0, nil
+	}
+	plan, ok := u.plan()
+	if !ok || plan.Authority != in.Authority || !reflect.DeepEqual(args.fingerprints(in.Tool), plan.Args) {
+		return nil, 0, nil
+	}
+	before := string(u.before)
+	post, code := args.output(in.Tool, plan.Pre, before)
+	if code != "" || int64(len(post)) != plan.Post.Length || callDigest(post) != u.postHash || post == before {
+		return nil, 0, nil
+	}
+	var first int
+	for first < min(len(before), len(post)) && before[first] == post[first] {
+		first++
+	}
+	line := int64(strings.Count(before[:first], "\n")) + 1
+	if !diffs || !toolCardSafeText(before) || !toolCardSafeText(post) {
+		return nil, line, nil
+	}
+	return &ToolCardDiff{Path: plan.Path, OldText: &before, NewText: post}, line, nil
+}
+
+// This is a conservative display filter, not a guarantee that arbitrary
+// workspace text contains no credentials. Suppress both sides on any match.
+var toolCardCredential = regexp.MustCompile(`(?im)-----BEGIN [A-Z ]*PRIVATE KEY-----|\b(?:sk-(?:proj-)?[a-z0-9_-]{16,}|gh[pousr]_[a-z0-9]{16,}|github_pat_[a-z0-9_]{16,}|xox[baprs]-[a-z0-9-]{12,}|(?:AKIA|ASIA)[A-Z0-9]{16})\b|\bbearer[ 	]+\S+|\b(?:api[_-]?key|access[_-]?token|client[_-]?secret|password|secret|token)["']?[ 	]*[:=][ 	]*\S+|://[^/\s:@]+:[^/\s@]+@`)
+
+func toolCardSafeText(s string) bool {
+	return len(s) <= 4<<10 && utf8.ValidString(s) && !toolCardCredential.MatchString(s) &&
+		strings.IndexFunc(s, func(r rune) bool { return r != '\n' && r != '\r' && r != '	' && unsafeReviewRune(r) }) < 0
+}
+
+func toolCardSafePath(label string) bool {
+	if !toolCardSafeText(label) || strings.IndexFunc(label, unsafeReviewRune) >= 0 {
+		return false
+	}
+	for part := range strings.SplitSeq(strings.ToLower(label), "/") {
+		if strings.HasPrefix(part, ".env") || strings.HasPrefix(part, "id_") || strings.Contains(part, "credential") || strings.Contains(part, "secret") {
+			return false
+		}
+		switch part {
+		case ".ssh", ".gnupg", ".aws", ".kube", ".docker", ".netrc", ".npmrc", ".pypirc", ".git-credentials", "key", "keys", "token", "tokens", "auth.json":
+			return false
+		}
+		switch path.Ext(part) {
+		case ".pem", ".key", ".p12", ".pfx", ".jks", ".keystore", ".kdbx":
+			return false
+		}
+	}
+	return true
 }

@@ -1,0 +1,14 @@
+C9 crash pins=11 normalized-manifest=f7999e53303210989281d27bccb09de434c0ee98b673358fdb1ac6f100574c72
+C9 crash mode=green prebuilt-binary-sha256=755c0955d6e5a99e573fb4f6088441d1c7461f9102d6d93d79980f46f9d7c627
+CONTROL PASS: read-file, paired provider reply, committed turn/outbox, no approval
+PASS: CONTROL
+EVIDENCE: crash-after-intent: one committed intent and live marker before SIGKILL; original leaf still present, populated=0, before restart
+EVIDENCE: crash-after-intent: one observed grandchild start marker, one job leaf, one durable interrupted result; tool reoffered
+PASS: crash-after-intent
+EVIDENCE: m1-storage-bound: three writes denied, /tmp readback OK at 268435456 bytes; devices usable
+PASS: m1-storage-bound
+PASS: signal-vs-exit
+EVIDENCE: busy: A c9-coverage/original child=2 running, leaf populated; B c9-busy-b/busy-b turn=3 running at first model request (run_tests offered=True)
+EVIDENCE: busy: before A release, B state=done, exact busy child=True, exact busy follow-up=True, job leaves created=1, second start marker=False
+EVIDENCE: busy: A completed after release; one job leaf ever created, none remain
+PASS: busy

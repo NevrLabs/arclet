@@ -1,0 +1,16 @@
+checkout c2d9f21bbf37890dd9ecb6da65ef23dee9fe5247 (with uncommitted changes)
+CARDS-STOP transfer pins=119 normalized-manifest=4cc850043e2d1ac2b9dc6871406860ebdae26c3fc972db6d5a2da989b588dcb9
+EVIDENCE: toolchain go1.26.11; pg_ctl (PostgreSQL) 18.7
+1b1e949d3ad8c8bbb4d945ff4c776298eac4959d3573a2a5f5c03a10f205fb22  gate.sh
+4b95369a81a3d30de336a8b8b4c3f340ad3156a13b890231c0633f4eda2920af  docs/spikes/2026-11-26-cards-stop/cards_stop_smoke.py
+f8d6d390b9b7459b8aac1185f158db0018e7ad76110f7b57e1c7243714b49d1d  docs/plans/acp-tool-cards-design.md
+f56301937be7937f665c2d33957ee16f4c39a5acace55d9b1c7d884980b12d91  docs/plans/acp-tool-cards-impl-review.md
+0ed8f6f2278bd8f9e5b11f6943b1312e534250b002f7e26ca176be20ff8798e1  docs/spikes/2026-11-25-cards/tool_cards_smoke.py
+a21cf045419d036357a9e98b614006653277d91b392425dc2f93e142c6d87320  docs/spikes/2026-11-25-a9s2/model_picker_smoke.py
+0b4ef059c4e14194a206257121e345fdefefc977e758d9ab19316e713dfa265c  docs/plans/preview-smoke.py
+PASS: composed-control
+EVIDENCE: stop-active-card: exact edit SELECT blocked before Stop; original child cancelled before unlock
+PASS: stop-active-card
+PASS: reload-after-stop
+PASS: stop-after-settled-card
+exit=0

@@ -1,0 +1,23 @@
+checkout unknown
+TOOL-CARDS transfer pins=110 normalized-manifest=09c7ef5c9b77e276957a3aff02e9cc3f5e028a5bb69488ce77b306ddb84293b8
+go version go1.26.11 darwin/arm64
+pg_ctl (PostgreSQL) 18.7
+waiting for server to start.... done
+server started
+cbcb6e4fb88569a700bd62cca58222ace1fa7a0c9cb815373f2e744393a406d0  gate.sh
+0ed8f6f2278bd8f9e5b11f6943b1312e534250b002f7e26ca176be20ff8798e1  docs/spikes/2026-11-25-cards/tool_cards_smoke.py
+f8d6d390b9b7459b8aac1185f158db0018e7ad76110f7b57e1c7243714b49d1d  docs/plans/acp-tool-cards-design.md
+8a4d3c4862e68922aa896db5bc421a76a5fbaeeb3443d1a174f0aa6df1050543  docs/plans/acp-tool-cards-design-review.md
+a21cf045419d036357a9e98b614006653277d91b392425dc2f93e142c6d87320  docs/spikes/2026-11-25-a9s2/model_picker_smoke.py
+e4873add5eb5eecafd73abf5227a4012cb359e67aed79aed63a01b6384b37334  docs/spikes/2026-11-25-a9s2/run-model-picker.sh
+10d2d2078daf1207d17f104b9dea4f711e51a79a6aea2282b865b707f3ef3657  docs/plans/preview-smoke.py
+PASS: composed controls (committed child results, one applied intent/undo, exact bytes, no permission, end_turn)
+FAIL: composed-red: acp must emit an edit tool_call with a journaled diff: got 0, want 1
+SKIP: edit-card-wire: GREEN-only tool card assertion
+SKIP: read-card: GREEN-only tool card assertion
+SKIP: diffs-opt-out: GREEN-only tool card assertion
+SKIP: failed-tool-card: GREEN-only tool card assertion
+SKIP: load-replay: GREEN-only tool card assertion
+SKIP: oversize-diff-bounded: GREEN-only tool card assertion
+SKIP: secret-path-suppressed: GREEN-only tool card assertion
+exit=1
