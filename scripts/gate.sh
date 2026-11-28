@@ -15,9 +15,14 @@ WS=$1
 PGB=$2
 shift 2
 HASH="sha256sum"; command -v shasum >/dev/null 2>&1 && HASH="shasum -a 256"
-# Use a patched toolchain for both the scan and the binaries it gates.
-export GOTOOLCHAIN=go1.26.11
 cd "$WS"
+# Use the exact toolchain for both the scan and the binaries it gates.
+GOTOOLCHAIN=$(awk '$1 == "toolchain" { n++; if (NF == 2 && $2 ~ /^go1\.[0-9]+\.[0-9]+$/) v=$2 }
+    END { if (n != 1 || !v) exit 1; print v }' go.mod) || {
+    printf '%s\n' 'gate: expected one exact toolchain directive in go.mod' >&2
+    exit 1
+}
+export GOTOOLCHAIN
 tmp=${TMPDIR:-/tmp}
 D=$(mktemp -d "${tmp%/}/apg.XXXXXX")
 cleanup() { if "$PGB/pg_ctl" -D "$D/data" -m fast -w stop >/dev/null 2>&1 || [[ ! -f "$D/data/postmaster.pid" ]]; then rm -rf "$D"; fi; }

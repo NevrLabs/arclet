@@ -40,7 +40,10 @@ case $(uname -s) in
 esac
 export TZ=UTC0 COPYFILE_DISABLE=1
 unset GZIP TAR_OPTIONS SSH_AUTH_SOCK SSH_AGENT_PID
-export GOTOOLCHAIN=go1.26.11 GOENV=off GOWORK=off GOFLAGS='' GOEXPERIMENT='' GOTELEMETRY=off
+GOTOOLCHAIN=$(awk '$1 == "toolchain" { n++; if (NF == 2 && $2 ~ /^go1\.[0-9]+\.[0-9]+$/) v=$2 }
+    END { if (n != 1 || !v) exit 1; print v }' go.mod) ||
+    fail 'expected one exact toolchain directive in go.mod'
+export GOTOOLCHAIN GOENV=off GOWORK=off GOFLAGS='' GOEXPERIMENT='' GOTELEMETRY=off
 export GOPROXY=off CGO_ENABLED=0 GOAMD64=v1 GOARM64=v8.0
 
 # ponytail: use a fresh, private output directory per invocation; no shared
