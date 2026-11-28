@@ -1,8 +1,10 @@
 # arclet
 
-Arclet is a Go agent runtime with PostgreSQL-backed sessions. The local preview runs one OpenAI-compatible text model through a terminal client. Accepted turns survive a gateway restart; interrupted model calls may be retried, not resumed mid-stream.
+Arclet is a Go agent runtime with PostgreSQL-backed sessions and OpenAI-compatible model support. Accepted turns survive a gateway restart; interrupted model calls may be retried, not resumed mid-stream.
 
-**Status:** local preview, not a release. A dedicated PostgreSQL 18 database is required. Self-updates, host tools, managed PostgreSQL, web, and ACP are not wired in. See the [verification receipts](docs/spikes/2026-11-19-local-preview/README.md).
+Install a [signed release](https://github.com/NevrLabs/arclet/releases) using the [installation and verification guide](docs/install.md), or build the local preview below. Arclet requires a dedicated PostgreSQL 18 database. It does not provision PostgreSQL or update itself.
+
+The gateway serves CLI and TUI clients over a private Unix socket. For an external ACP client, configure `arclet acp` as its stdio command after starting the gateway. Use the same `ARCLET_HOME` for both. This is the adapter entry point, not a claim of packaged desktop acceptance.
 
 ## Run the local chat preview
 
@@ -16,7 +18,7 @@ Arclet is a Go agent runtime with PostgreSQL-backed sessions. The local preview 
 
    For a hosted provider, have your secret manager pipe the key to `./arclet secrets set provider --origin https://api.example.com`, substituting your endpoint's scheme, host and port (no path or query). Set `ARCLET_PROVIDER_SECRET=provider`. Do not pass the key as an argument or type it into chat. `arclet secrets list` shows the stored bindings. Rotate a key with `set` at the same origin; use a new name for a different origin. A loopback model can run without a credential name. A stored key over HTTP requires a literal loopback address and `ARCLET_ALLOW_PLAINTEXT_SECRET=1` both when storing and when serving. Loopback HTTP does not authenticate the listening OS user.
 
-   To upgrade an existing install, stop the old gateways and back up the database and `keys/secret.key` from `ARCLET_HOME` separately. Run `arclet migrate --plan`, then `arclet migrate`. Existing keys are listed as `unbound` and cannot be used until you pipe a fresh key to `arclet secrets rebind NAME --origin URL`. Rebind the names you use before starting a new gateway; do not run an older binary against schema v12.
+   To upgrade an existing install, stop all Arclet writers and back up the database and `keys/secret.key` from `ARCLET_HOME` separately. Review `arclet migrate --plan`, then run `arclet migrate`. If `arclet secrets list` reports a required key as `unbound`, pipe a fresh key to `arclet secrets rebind NAME --origin URL` before starting the gateway. Do not start an older binary unless it supports the migrated schema.
 
    ```sh
    ./arclet serve
