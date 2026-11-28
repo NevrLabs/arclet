@@ -6,7 +6,6 @@ import (
 	"io"
 	"iter"
 	"net/http"
-	"net/url"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -122,20 +121,19 @@ func (m *tuiModel) loadPage(after string) tea.Cmd {
 	p.busy, p.status = true, "Loading sessions..."
 	return func() tea.Msg {
 		msg := tuiPage{picker: p, after: after}
-		msg.err = exchange(p.ctx, client, http.MethodGet, "http://arclet/sessions?after="+url.QueryEscape(after), nil, &msg.ids)
+		msg.ids, msg.err = fetchSessionPage(p.ctx, client, after)
 		if msg.err == nil {
 			seen := map[string]bool{after: true}
-			if len(msg.ids) > engine.SessionPageSize {
-				msg.err = fmt.Errorf("gateway returned too many sessions")
-			} else {
-				for _, id := range msg.ids {
-					if !validID(id) || seen[id] {
-						msg.err = fmt.Errorf("gateway returned an invalid or repeated session ID")
-						break
-					}
-					seen[id] = true
+			for _, id := range msg.ids {
+				if seen[id] {
+					msg.err = errInvalidSessionID
+					break
 				}
+				seen[id] = true
 			}
+		}
+		if msg.err == errInvalidSessionID {
+			msg.err = fmt.Errorf("gateway returned an invalid or repeated session ID")
 		}
 		return msg
 	}

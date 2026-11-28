@@ -253,17 +253,9 @@ func listSessions(ctx context.Context, after string, out io.Writer) error {
 		return err
 	}
 	defer client.CloseIdleConnections()
-	var ids []string
-	if err := exchange(ctx, client, http.MethodGet, "http://arclet/sessions?after="+url.QueryEscape(after), nil, &ids); err != nil {
+	ids, err := fetchSessionPage(ctx, client, after)
+	if err != nil {
 		return err
-	}
-	if len(ids) > engine.SessionPageSize {
-		return errors.New("gateway returned too many sessions")
-	}
-	for _, id := range ids {
-		if !validID(id) {
-			return errors.New("gateway returned an invalid session ID")
-		}
 	}
 	for _, id := range ids {
 		if _, err := fmt.Fprintln(out, id); err != nil {
@@ -271,6 +263,24 @@ func listSessions(ctx context.Context, after string, out io.Writer) error {
 		}
 	}
 	return nil
+}
+
+var errInvalidSessionID = errors.New("gateway returned an invalid session ID")
+
+func fetchSessionPage(ctx context.Context, client *http.Client, after string) ([]string, error) {
+	var ids []string
+	if err := exchange(ctx, client, http.MethodGet, "http://arclet/sessions?after="+url.QueryEscape(after), nil, &ids); err != nil {
+		return nil, err
+	}
+	if len(ids) > engine.SessionPageSize {
+		return nil, errors.New("gateway returned too many sessions")
+	}
+	for _, id := range ids {
+		if !validID(id) {
+			return nil, errInvalidSessionID
+		}
+	}
+	return ids, nil
 }
 
 func newID() string {

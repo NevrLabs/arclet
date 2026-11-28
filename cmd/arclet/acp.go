@@ -16,6 +16,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -909,21 +910,8 @@ func (a *acpPilot) listSessions(ctx context.Context, params json.RawMessage) (an
 	if req.Cursor != nil {
 		after = *req.Cursor
 	}
-	read := func(after string) ([]string, error) {
-		var ids []string
-		err := exchange(ctx, a.client, http.MethodGet, "http://arclet/sessions?after="+url.QueryEscape(after), nil, &ids)
-		if len(ids) > engine.SessionPageSize {
-			return nil, errors.New("invalid session list")
-		}
-		for _, id := range ids {
-			if !validID(id) || id == after {
-				return nil, errors.New("invalid session ID")
-			}
-		}
-		return ids, err
-	}
-	ids, err := read(after)
-	if err != nil {
+	ids, err := fetchSessionPage(ctx, a.client, after)
+	if err != nil || slices.Contains(ids, after) {
 		return nil, acp.NewInternalError("Cannot list gateway sessions")
 	}
 	result := acp.ListSessionsResponse{Sessions: make([]acp.SessionInfo, 0, len(ids))}
@@ -932,8 +920,8 @@ func (a *acpPilot) listSessions(ctx context.Context, params json.RawMessage) (an
 	}
 	if len(ids) == engine.SessionPageSize {
 		last := ids[len(ids)-1]
-		next, err := read(last)
-		if err != nil {
+		next, err := fetchSessionPage(ctx, a.client, last)
+		if err != nil || slices.Contains(next, last) {
 			return nil, acp.NewInternalError("Cannot list gateway sessions")
 		}
 		if len(next) != 0 {
