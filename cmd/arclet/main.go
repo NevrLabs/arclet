@@ -1467,8 +1467,6 @@ func readTurns(w http.ResponseWriter, r *http.Request, e *engine.Engine, one boo
 	_ = json.NewEncoder(w).Encode(turns)
 }
 
-const historyPageSize = 8
-
 const compactedHistoryView = "compacted"
 
 type historyPage struct {
@@ -1514,96 +1512,44 @@ func readHistoryPage(w http.ResponseWriter, r *http.Request, e *engine.Engine) {
 		http.Error(w, "invalid session or history cursor", http.StatusBadRequest)
 		return
 	}
-	var exists bool
-	if err := e.Pool.QueryRow(r.Context(), `SELECT EXISTS (SELECT 1 FROM arclet_core.session WHERE id=$1)`, session).Scan(&exists); err != nil {
-		http.Error(w, "cannot read session", http.StatusServiceUnavailable)
-		return
-	}
-	if !exists {
-		http.NotFound(w, r)
-		return
-	}
-	page := historyPage{Turns: make([]turn, 0, historyPageSize)}
-	read := e.Pool.Query
-	var tx pgx.Tx
-	var archive, coveredNative []int64
-	if compacted {
-		ctx, cancel := context.WithTimeout(r.Context(), e.Lim.TxTimeout)
-		defer cancel()
-		r = r.WithContext(ctx)
-		tx, err = e.Pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
-		if err != nil {
-			http.Error(w, "cannot read compacted history", http.StatusServiceUnavailable)
-			return
-		}
-		defer tx.Rollback(context.WithoutCancel(ctx))
-		var revision int64
-		revision, page.Summary, archive, coveredNative, err = engine.ReadCompactedHistory(r.Context(), tx, session, pin)
-		if err != nil {
-			http.Error(w, "cannot verify compacted history", http.StatusServiceUnavailable)
-			return
-		}
-		page.Revision = &revision
-		if pin != nil {
-			page.Summary = ""
-		}
-		read = tx.Query
-	}
-	rows, err := read(r.Context(), `
-		(SELECT false AS native, source_id AS id, 'hermes:' || source_id, '', 'done', 'Hermes ' || role || ': ' || body, '', NULL::jsonb
-		 FROM arclet_core.hermes_message WHERE session_id=$1 AND NOT $2::bool AND source_id>$3
-		 AND NOT coalesce(source_id=ANY($7::bigint[]), false)
-		 ORDER BY source_id LIMIT $6)
-		UNION ALL
-		(SELECT true, t.id, s.request_id, `+turnPromptSQL+`, `+turnStateSQL+`, `+turnTextSQL+`,
-		        left(coalesce(t.result->>'error', ''), 65536), `+engine.StructuredTurnSQL+`
-		 FROM arclet_core.task t JOIN arclet_core.submission s ON s.session_id=t.session_id AND s.task_id=t.id
-		 WHERE t.session_id=$1 AND t.kind IN ($4, $5) AND t.id>CASE WHEN $2 THEN $3 ELSE 0 END
-		 AND NOT coalesce(t.id=ANY($8::bigint[]), false)
-		 ORDER BY t.id LIMIT $6)
-		ORDER BY native, id LIMIT $6`, session, native, after, engine.TurnKind, engine.MemoryKind, historyPageSize+1, archive, coveredNative)
+	result, err := e.ReadHistoryPage(r.Context(), session, compacted, engine.HistoryCursor{Native: native, ID: after, Revision: pin})
 	if err != nil {
-		http.Error(w, "cannot read session", http.StatusServiceUnavailable)
+		switch {
+		case errors.Is(err, engine.ErrSessionNotFound):
+			http.NotFound(w, r)
+		case errors.Is(err, engine.ErrHistorySnapshotOpen):
+			http.Error(w, "cannot read compacted history", http.StatusServiceUnavailable)
+		case errors.Is(err, engine.ErrHistorySnapshotVerify):
+			http.Error(w, "cannot verify compacted history", http.StatusServiceUnavailable)
+		case errors.Is(err, engine.ErrHistorySnapshotCommit):
+			http.Error(w, "cannot confirm compacted history", http.StatusServiceUnavailable)
+		default:
+			http.Error(w, "cannot read session", http.StatusServiceUnavailable)
+		}
 		return
 	}
-	var cursor string
-	var t turn
-	var structured json.RawMessage
-	_, err = pgx.ForEachRow(rows, []any{&native, &after, &t.Request, &t.Prompt, &t.State, &t.Text, &t.Error, &structured}, func() error {
-		if len(page.Turns) == historyPageSize {
-			page.NextCursor = cursor
-			return nil
-		}
+	page := historyPage{Turns: make([]turn, len(result.Turns)), Revision: result.Revision, Summary: result.Summary}
+	if result.Next.ID != 0 {
 		kind := "archive"
-		if native {
+		if result.Next.Native {
 			kind = "native"
 		}
-		cursor = kind + ":" + strconv.FormatInt(after, 10)
-		if page.Revision != nil {
-			cursor = fmt.Sprintf("context:%d:%s", *page.Revision, cursor)
+		page.NextCursor = kind + ":" + strconv.FormatInt(result.Next.ID, 10)
+		if result.Next.Revision != nil {
+			page.NextCursor = fmt.Sprintf("context:%d:%s", *result.Next.Revision, page.NextCursor)
 		}
-		t.Parts, t.PartsVersion = nil, nil
-		if structured != nil {
-			parts, err := engine.ReadInputParts(structured)
-			if err != nil {
-				return err
-			}
-			t.Parts, err = json.Marshal(parts)
-			if err != nil {
-				return err
-			}
-			t.Prompt, t.PartsVersion = "", json.RawMessage("1")
-		}
-		page.Turns = append(page.Turns, t)
-		return nil
-	})
-	if err != nil {
-		http.Error(w, "cannot read session", http.StatusServiceUnavailable)
-		return
 	}
-	if tx != nil && tx.Commit(r.Context()) != nil {
-		http.Error(w, "cannot confirm compacted history", http.StatusServiceUnavailable)
-		return
+	for i, row := range result.Turns {
+		t := turn{Request: row.Request, Prompt: row.Prompt, State: row.State, Text: row.Text, Error: row.Error}
+		if row.Parts != nil {
+			t.Parts, err = json.Marshal(row.Parts)
+			if err != nil {
+				http.Error(w, "cannot read session", http.StatusServiceUnavailable)
+				return
+			}
+			t.PartsVersion = json.RawMessage(strconv.Itoa(engine.PartsVersion))
+		}
+		page.Turns[i] = t
 	}
 	body, err := json.Marshal(page)
 	if err != nil || len(body)+1 >= gatewayBodyLimit {

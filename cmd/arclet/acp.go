@@ -779,8 +779,8 @@ func (a *acpPilot) loadSession(ctx context.Context, params json.RawMessage) (any
 		}
 		_, native, id, _ := historyCursorForView(cursor, compacted)
 		nextRevision, nextNative, nextID, valid := historyCursorForView(page.NextCursor, compacted)
-		if page.Turns == nil || len(page.Turns) > historyPageSize || !valid || (page.NextCursor != "" &&
-			(len(page.Turns) != historyPageSize || native && !nextNative || native == nextNative && nextID <= id)) {
+		if page.Turns == nil || len(page.Turns) > engine.HistoryPageSize || !valid || (page.NextCursor != "" &&
+			(len(page.Turns) != engine.HistoryPageSize || native && !nextNative || native == nextNative && nextID <= id)) {
 			return nil, acp.NewInternalError("Invalid session history page")
 		}
 		if compacted {

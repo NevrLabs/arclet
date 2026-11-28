@@ -36,7 +36,7 @@ func TestSocketPathUsesCleanHome(t *testing.T) {
 // Migrated read handlers don't access the pool directly. Other handlers
 // still use it while their own read projections are migrated.
 func TestReadHandlersDoNotAccessPool(t *testing.T) {
-	remaining := map[string]bool{"readSessions": true, "readTurns": true}
+	remaining := map[string]bool{"readSessions": true, "readTurns": true, "readHistoryPage": true}
 	fset := token.NewFileSet()
 	file, err := parser.ParseFile(fset, "main.go", nil, parser.SkipObjectResolution)
 	if err != nil {
@@ -50,7 +50,8 @@ func TestReadHandlersDoNotAccessPool(t *testing.T) {
 		ast.Inspect(fn.Body, func(n ast.Node) bool {
 			if sel, ok := n.(*ast.SelectorExpr); ok {
 				pkg, _ := sel.X.(*ast.Ident)
-				if sel.Sel.Name == "Pool" || (pkg != nil && pkg.Name == "pgx") {
+				if sel.Sel.Name == "Pool" || (pkg != nil &&
+					(pkg.Name == "pgx" || pkg.Name == "engine" && sel.Sel.Name == "Connect")) {
 					t.Errorf("%s: %s must not access PostgreSQL from HTTP", fset.Position(sel.Pos()), fn.Name.Name)
 				}
 			}

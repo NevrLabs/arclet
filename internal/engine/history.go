@@ -2,6 +2,9 @@ package engine
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
 	"slices"
 	"strconv"
 	"strings"
@@ -73,4 +76,116 @@ func (e *Engine) ReadHistory(ctx context.Context, session, request string) ([]Hi
 		slices.Reverse(turns)
 	}
 	return turns, err
+}
+
+// HistoryPageSize is the number of turns returned before a continuation.
+const HistoryPageSize = 8
+
+var (
+	ErrHistorySnapshotOpen   = errors.New("open history snapshot")
+	ErrHistorySnapshotVerify = errors.New("verify history snapshot")
+	ErrHistorySnapshotCommit = errors.New("commit history snapshot")
+)
+
+// HistoryCursor is an exclusive archive/native key. Its zero value starts at
+// the beginning. Revision is optional and only used for compacted reads.
+type HistoryCursor struct {
+	Native   bool
+	ID       int64
+	Revision *int64
+}
+
+type HistoryPageTurn struct {
+	HistoryTurn
+	Parts []InputPart
+}
+
+type HistoryPage struct {
+	Turns    []HistoryPageTurn
+	Next     HistoryCursor
+	Revision *int64
+	Summary  string
+}
+
+// ReadHistoryPage reads archive rows before native turns. Compacted pages
+// verify their coverage and read uncovered turns in one committed snapshot.
+func (e *Engine) ReadHistoryPage(ctx context.Context, session string, compacted bool, after HistoryCursor) (HistoryPage, error) {
+	var exists bool
+	if err := e.Pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM arclet_core.session WHERE id=$1)`, session).Scan(&exists); err != nil {
+		return HistoryPage{}, err
+	}
+	if !exists {
+		return HistoryPage{}, ErrSessionNotFound
+	}
+	page := HistoryPage{Turns: make([]HistoryPageTurn, 0, HistoryPageSize)}
+	read := e.Pool.Query
+	var tx pgx.Tx
+	var archive, coveredNative []int64
+	if compacted {
+		readCtx, cancel := context.WithTimeout(ctx, e.Lim.TxTimeout)
+		defer cancel()
+		ctx = readCtx
+		var err error
+		tx, err = e.Pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+		if err != nil {
+			return HistoryPage{}, fmt.Errorf("%w: %w", ErrHistorySnapshotOpen, err)
+		}
+		defer tx.Rollback(context.WithoutCancel(ctx))
+		var revision int64
+		revision, page.Summary, archive, coveredNative, err = ReadCompactedHistory(ctx, tx, session, after.Revision)
+		if err != nil {
+			return HistoryPage{}, fmt.Errorf("%w: %w", ErrHistorySnapshotVerify, err)
+		}
+		page.Revision = &revision
+		if after.Revision != nil {
+			page.Summary = ""
+		}
+		read = tx.Query
+	}
+	rows, err := read(ctx, `
+		(SELECT false AS native, source_id AS id, '`+hermesRequestPrefix+`' || source_id, '', 'done', 'Hermes ' || role || ': ' || body, '', NULL::jsonb
+		 FROM arclet_core.hermes_message WHERE session_id=$1 AND NOT $2::bool AND source_id>$3
+		 AND NOT coalesce(source_id=ANY($7::bigint[]), false)
+		 ORDER BY source_id LIMIT $6)
+		UNION ALL
+		(SELECT true, t.id, s.request_id, `+turnPromptSQL+`, `+turnStateSQL+`, `+turnTextSQL+`,
+		        left(coalesce(t.result->>'error', ''), 65536), `+structuredTurnSQL+`
+		 FROM arclet_core.task t JOIN arclet_core.submission s ON s.session_id=t.session_id AND s.task_id=t.id
+		 WHERE t.session_id=$1 AND t.kind IN ($4, $5) AND t.id>CASE WHEN $2 THEN $3 ELSE 0 END
+		 AND NOT coalesce(t.id=ANY($8::bigint[]), false)
+		 ORDER BY t.id LIMIT $6)
+		ORDER BY native, id LIMIT $6`, session, after.Native, after.ID, TurnKind, MemoryKind, HistoryPageSize+1, archive, coveredNative)
+	if err != nil {
+		return HistoryPage{}, err
+	}
+	var key, last HistoryCursor
+	var t HistoryPageTurn
+	var structured json.RawMessage
+	_, err = pgx.ForEachRow(rows, []any{&key.Native, &key.ID, &t.Request, &t.Prompt, &t.State, &t.Text, &t.Error, &structured}, func() error {
+		if len(page.Turns) == HistoryPageSize {
+			page.Next = last
+			page.Next.Revision = page.Revision
+			return nil
+		}
+		last = key
+		t.Parts = nil
+		if structured != nil {
+			parts, err := readInputParts(structured)
+			if err != nil {
+				return err
+			}
+			t.Prompt, t.Parts = "", parts
+		}
+		page.Turns = append(page.Turns, t)
+		return nil
+	})
+	if err != nil {
+		return HistoryPage{}, err
+	}
+	if tx != nil {
+		if err := tx.Commit(ctx); err != nil {
+			return HistoryPage{}, fmt.Errorf("%w: %w", ErrHistorySnapshotCommit, err)
+		}
+	}
+	return page, nil
 }

@@ -11,6 +11,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/NevrLabs/arclet/internal/engine"
 )
 
 func TestACPLoadReplayAndContinue(t *testing.T) {
@@ -112,11 +114,11 @@ func TestACPLoadPartialReplayRequiresReconnect(t *testing.T) {
 	g := &acpFakeGateway{}
 	// The fixture serves page one but returns 404 for the continuation.
 	row := `{"request":"old","prompt":"saved prompt","state":"done"}`
-	page := `{"turns":[` + strings.Repeat(row+",", historyPageSize-1) + row + `],"nextCursor":"native:8"}`
+	page := `{"turns":[` + strings.Repeat(row+",", engine.HistoryPageSize-1) + row + `],"nextCursor":"native:8"}`
 	p, _ := startACP(t, ctx, acpHistoryGateway(t, g, "partial", page))
 	p.load(3, "partial")
 	frames := p.until(3)
-	if len(frames) != 1+historyPageSize || !bytes.Contains(frames[0], []byte(`"code":-32603`)) ||
+	if len(frames) != 1+engine.HistoryPageSize || !bytes.Contains(frames[0], []byte(`"code":-32603`)) ||
 		!bytes.Contains(frames[0], []byte(`reopen on a fresh connection`)) {
 		t.Fatalf("want partial replay then internal error, got %q", frames)
 	}
@@ -139,7 +141,7 @@ func TestACPLoadRejectsOversizedHistoryPage(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	row := `{"request":"old","prompt":"saved prompt","state":"done"}`
-	page := `{"turns":[` + strings.Repeat(row+",", historyPageSize) + row + `]}`
+	page := `{"turns":[` + strings.Repeat(row+",", engine.HistoryPageSize) + row + `]}`
 	p, _ := startACP(t, ctx, acpHistoryGateway(t, &acpFakeGateway{}, "oversized", page))
 	p.load(3, "oversized")
 	if frames := p.until(3); len(frames) != 1 || !bytes.Contains(frames[0], []byte(`"code":-32603`)) ||

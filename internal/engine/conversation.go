@@ -809,9 +809,9 @@ func (p historyPair) checkRoute(profile *InputProfile) *InputRefusal {
 
 // Only fetch the stored envelope for native structured turns. Check for any
 // marker so a corrupt half-envelope cannot be replayed as plain captions.
-const StructuredTurnSQL = `CASE WHEN input ?| ARRAY['parts_version','parts','input_route'] THEN input-ARRAY['memory_snapshot','skill_snapshot','skill','model_selection'] END`
+const structuredTurnSQL = `CASE WHEN input ?| ARRAY['parts_version','parts','input_route'] THEN input-ARRAY['memory_snapshot','skill_snapshot','skill','model_selection'] END`
 
-func ReadInputParts(raw json.RawMessage) ([]InputPart, error) {
+func readInputParts(raw json.RawMessage) ([]InputPart, error) {
 	in, found, refusal := decodePartsTurn(raw, true)
 	if refusal != nil {
 		return nil, refusal
@@ -861,7 +861,7 @@ func historyPairs(ctx context.Context, q contextQuery, session string, root, arc
 			SELECT 'archive' AS kind, source_id AS first_id, next_id AS last_id, body AS prompt, answer, NULL::jsonb AS structured
 			FROM archive WHERE source_id>$3 AND role='user' AND next_role='assistant'
 			UNION ALL
-			SELECT 'native', id, id, coalesce(input->>'prompt', input #>> '{}'), result->>'text', `+StructuredTurnSQL+`
+			SELECT 'native', id, id, coalesce(input->>'prompt', input #>> '{}'), result->>'text', `+structuredTurnSQL+`
 			FROM arclet_core.task WHERE session_id=$1 AND id>$4 AND id<$2 AND kind='turn'
 			AND parent_id IS NULL AND state='done' AND result->>'text' IS NOT NULL
 		) AS pairs ORDER BY kind COLLATE "C", first_id LIMIT $5`, session, root, archiveAfter, nativeAfter, limit)
