@@ -88,6 +88,22 @@ func (l *Lease) runMemory(ctx context.Context, t *task) error {
 	return l.finish(ctx, t, Done(out), nil)
 }
 
+// SessionPageSize is the fixed session discovery page size.
+const SessionPageSize = 50
+
+// ListSessions returns the next page of discoverable session IDs, regardless
+// of work or lease state. An empty after starts at the first page.
+func (e *Engine) ListSessions(ctx context.Context, after string) ([]string, error) {
+	rows, err := e.Pool.Query(ctx, `SELECT id FROM arclet_core.session
+		WHERE id > $1 AND length(id) BETWEEN 1 AND 64
+		AND id COLLATE "C" !~ '[^A-Za-z0-9_-]'
+		ORDER BY id LIMIT $2`, after, SessionPageSize)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[string])
+}
+
 // ReadySessions finds work the gateway can claim, including interrupted work
 // whose old lease is no longer valid. Acquire still decides ownership.
 func (e *Engine) ReadySessions(ctx context.Context) ([]string, error) {

@@ -912,7 +912,7 @@ func (a *acpPilot) listSessions(ctx context.Context, params json.RawMessage) (an
 	read := func(after string) ([]string, error) {
 		var ids []string
 		err := exchange(ctx, a.client, http.MethodGet, "http://arclet/sessions?after="+url.QueryEscape(after), nil, &ids)
-		if len(ids) > sessionPageSize {
+		if len(ids) > engine.SessionPageSize {
 			return nil, errors.New("invalid session list")
 		}
 		for _, id := range ids {
@@ -930,7 +930,7 @@ func (a *acpPilot) listSessions(ctx context.Context, params json.RawMessage) (an
 	for _, id := range ids {
 		result.Sessions = append(result.Sessions, acp.SessionInfo{SessionId: acp.SessionId(id), Cwd: cwd})
 	}
-	if len(ids) == sessionPageSize {
+	if len(ids) == engine.SessionPageSize {
 		last := ids[len(ids)-1]
 		next, err := read(last)
 		if err != nil {

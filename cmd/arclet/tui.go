@@ -125,7 +125,7 @@ func (m *tuiModel) loadPage(after string) tea.Cmd {
 		msg.err = exchange(p.ctx, client, http.MethodGet, "http://arclet/sessions?after="+url.QueryEscape(after), nil, &msg.ids)
 		if msg.err == nil {
 			seen := map[string]bool{after: true}
-			if len(msg.ids) > sessionPageSize {
+			if len(msg.ids) > engine.SessionPageSize {
 				msg.err = fmt.Errorf("gateway returned too many sessions")
 			} else {
 				for _, id := range msg.ids {
@@ -162,7 +162,7 @@ func (m *tuiModel) pickerKey(key tea.KeyMsg) tea.Cmd {
 		id := newID()
 		return m.readHistory("http://arclet/session/"+id, id, true)
 	case "pgdown":
-		if len(p.ids) == sessionPageSize {
+		if len(p.ids) == engine.SessionPageSize {
 			return m.loadPage(p.ids[len(p.ids)-1])
 		}
 	case "up":

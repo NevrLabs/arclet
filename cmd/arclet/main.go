@@ -247,8 +247,6 @@ func gatewayClient() (*http.Client, error) {
 	return &http.Client{Timeout: 10 * time.Second, Transport: &unixGatewayTransport{transport}}, nil
 }
 
-const sessionPageSize = 50
-
 func listSessions(ctx context.Context, after string, out io.Writer) error {
 	client, err := gatewayClient()
 	if err != nil {
@@ -259,7 +257,7 @@ func listSessions(ctx context.Context, after string, out io.Writer) error {
 	if err := exchange(ctx, client, http.MethodGet, "http://arclet/sessions?after="+url.QueryEscape(after), nil, &ids); err != nil {
 		return err
 	}
-	if len(ids) > sessionPageSize {
+	if len(ids) > engine.SessionPageSize {
 		return errors.New("gateway returned too many sessions")
 	}
 	for _, id := range ids {
@@ -1427,15 +1425,7 @@ func readSessions(w http.ResponseWriter, r *http.Request, e *engine.Engine) {
 		http.Error(w, "invalid session cursor", http.StatusBadRequest)
 		return
 	}
-	rows, err := e.Pool.Query(r.Context(), `SELECT id FROM arclet_core.session
-		WHERE id > $1 AND length(id) BETWEEN 1 AND 64
-		AND id COLLATE "C" !~ '[^A-Za-z0-9_-]'
-		ORDER BY id LIMIT $2`, after, sessionPageSize)
-	if err != nil {
-		http.Error(w, "cannot list sessions", http.StatusServiceUnavailable)
-		return
-	}
-	ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	ids, err := e.ListSessions(r.Context(), after)
 	if err != nil {
 		http.Error(w, "cannot list sessions", http.StatusServiceUnavailable)
 		return

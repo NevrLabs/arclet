@@ -1,9 +1,16 @@
 package main
 
 import (
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/NevrLabs/arclet/internal/engine"
 )
 
 func TestSocketPathUsesCleanHome(t *testing.T) {
@@ -24,4 +31,53 @@ func TestSocketPathUsesCleanHome(t *testing.T) {
 	if got, err := socketPath(false); err == nil || got != "" {
 		t.Fatal("socketPath accepted a non-private home")
 	}
+}
+
+// Discovery SQL belongs to the engine. Other handlers still use the pool
+// while their own read projections are migrated.
+func TestSessionDiscoveryHandlerDoesNotAccessPool(t *testing.T) {
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, "main.go", nil, parser.SkipObjectResolution)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, decl := range file.Decls {
+		fn, ok := decl.(*ast.FuncDecl)
+		if !ok || fn.Recv != nil || fn.Name.Name != "readSessions" {
+			continue
+		}
+		ast.Inspect(fn.Body, func(n ast.Node) bool {
+			if sel, ok := n.(*ast.SelectorExpr); ok && sel.Sel.Name == "Pool" {
+				t.Errorf("%s: session discovery must not access the database pool from HTTP", fset.Position(sel.Pos()))
+			}
+			return true
+		})
+		return
+	}
+	t.Fatal("session discovery handler moved; update this ownership check")
+}
+
+func TestSessionDiscoveryHTTP(t *testing.T) {
+	dsn := doctorTestDB(t, true)
+	pool, err := engine.Connect(t.Context(), dsn, engine.DefaultLimits)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	e := &engine.Engine{Pool: pool}
+	check := func(query string, wantStatus int, wantBody string) {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		readSessions(rec, httptest.NewRequest(http.MethodGet, "/sessions"+query, nil), e)
+		if rec.Code != wantStatus || rec.Body.String() != wantBody {
+			t.Fatalf("GET /sessions%s: got %d %q, want %d %q", query, rec.Code, rec.Body.String(), wantStatus, wantBody)
+		}
+		if wantStatus == http.StatusOK && rec.Header().Get("Content-Type") != "application/json" {
+			t.Fatal("session page is not JSON")
+		}
+	}
+	check("", http.StatusOK, "[]\n")
+	pool.Close()
+	check("?after=bad%2Fcursor", http.StatusBadRequest, "invalid session cursor\n")
+	check("", http.StatusServiceUnavailable, "cannot list sessions\n")
 }
