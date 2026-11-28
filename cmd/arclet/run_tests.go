@@ -9,7 +9,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
-func runTestsSockets(cfg *pgconn.Config) []string {
+func postgresSocketDirs(cfg *pgconn.Config) []string {
 	var paths []string
 	add := func(host string, port uint16) {
 		if network, _ := pgconn.NetworkAddress(host, port); network == "unix" {
@@ -25,14 +25,14 @@ func runTestsSockets(cfg *pgconn.Config) []string {
 
 func registerRunTests(ctx context.Context, e *engine.Engine, home string) error {
 	cfg := e.Pool.Config().ConnConfig
-	return e.RegisterRunTests(ctx, os.Getenv("ARCLET_RUN_TESTS"), os.Getenv("ARCLET_WORKSPACE"), home, runTestsSockets(&cfg.Config))
+	return e.RegisterRunTests(ctx, os.Getenv("ARCLET_RUN_TESTS"), os.Getenv("ARCLET_WORKSPACE"), home, postgresSocketDirs(&cfg.Config))
 }
 
 func runTestsDoctorChecks(home string, cfg *pgconn.Config) []check {
 	file := os.Getenv("ARCLET_RUN_TESTS")
 	var sockets []string
 	if cfg != nil {
-		sockets = runTestsSockets(cfg)
+		sockets = postgresSocketDirs(cfg)
 	} else {
 		home = "" // A configured runner must protect the actual PG socket paths.
 	}

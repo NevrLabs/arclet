@@ -11,7 +11,6 @@ import (
 
 	"github.com/NevrLabs/arclet/internal/engine"
 	"github.com/NevrLabs/arclet/internal/tools"
-	"github.com/jackc/pgx/v5/pgconn"
 )
 
 func workspaceWritesEnabled() bool {
@@ -29,17 +28,7 @@ func workspacePolicy() (root string, enabled bool, err error) {
 
 func configureWorkspace(e *engine.Engine, home, root string, enabled bool) (func(), error) {
 	cfg := e.Pool.Config().ConnConfig
-	var sockets []string
-	addSocket := func(host string, port uint16) {
-		if network, _ := pgconn.NetworkAddress(host, port); network == "unix" {
-			sockets = append(sockets, host)
-		}
-	}
-	addSocket(cfg.Host, cfg.Port)
-	for _, fallback := range cfg.Fallbacks {
-		addSocket(fallback.Host, fallback.Port)
-	}
-	set, closeRoot, err := tools.ReadOnly(root, home, sockets...)
+	set, closeRoot, err := tools.ReadOnly(root, home, postgresSocketDirs(&cfg.Config)...)
 	if err != nil {
 		return nil, err
 	}
