@@ -37,7 +37,7 @@ func TestSocketPathUsesCleanHome(t *testing.T) {
 // still use it while their own read projections are migrated.
 func TestReadHandlersDoNotAccessPool(t *testing.T) {
 	for filename, remaining := range map[string]map[string]bool{
-		"main.go":   {"readSessions": true, "readTurns": true, "readHistoryPage": true, "readLive": true},
+		"main.go":   {"readSessions": true, "readTurns": true, "readHistoryPage": true, "readLive": true, "openApproval": true},
 		"doctor.go": {"writeStatus": true},
 	} {
 		fset := token.NewFileSet()

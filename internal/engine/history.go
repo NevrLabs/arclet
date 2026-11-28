@@ -110,8 +110,8 @@ type HistoryPage struct {
 // ReadHistoryPage reads archive rows before native turns. Compacted pages
 // verify their coverage and read uncovered turns in one committed snapshot.
 func (e *Engine) ReadHistoryPage(ctx context.Context, session string, compacted bool, after HistoryCursor) (HistoryPage, error) {
-	var exists bool
-	if err := e.Pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM arclet_core.session WHERE id=$1)`, session).Scan(&exists); err != nil {
+	exists, err := e.SessionExists(ctx, session)
+	if err != nil {
 		return HistoryPage{}, err
 	}
 	if !exists {
@@ -125,7 +125,6 @@ func (e *Engine) ReadHistoryPage(ctx context.Context, session string, compacted 
 		readCtx, cancel := context.WithTimeout(ctx, e.Lim.TxTimeout)
 		defer cancel()
 		ctx = readCtx
-		var err error
 		tx, err = e.Pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
 		if err != nil {
 			return HistoryPage{}, fmt.Errorf("%w: %w", ErrHistorySnapshotOpen, err)

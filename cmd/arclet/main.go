@@ -1177,8 +1177,8 @@ func openApproval(w http.ResponseWriter, r *http.Request, e *engine.Engine) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
 	defer cancel()
-	var found bool
-	if err := e.Pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM arclet_core.session WHERE id=$1)`, session).Scan(&found); err != nil {
+	found, err := e.SessionExists(ctx, session)
+	if err != nil {
 		http.Error(w, "approval open unconfirmed", http.StatusServiceUnavailable)
 		return
 	}

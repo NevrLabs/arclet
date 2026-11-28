@@ -104,6 +104,14 @@ func (e *Engine) ListSessions(ctx context.Context, after string) ([]string, erro
 	return pgx.CollectRows(rows, pgx.RowTo[string])
 }
 
+// SessionExists reports whether the exact session row exists. It does not
+// apply discovery filters or authorize actions on the session.
+func (e *Engine) SessionExists(ctx context.Context, session string) (bool, error) {
+	var exists bool
+	err := e.Pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM arclet_core.session WHERE id=$1)`, session).Scan(&exists)
+	return exists, err
+}
+
 // ReadySessions finds work the gateway can claim, including interrupted work
 // whose old lease is no longer valid. Acquire still decides ownership.
 func (e *Engine) ReadySessions(ctx context.Context) ([]string, error) {
