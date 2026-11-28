@@ -51,7 +51,7 @@ func newDefinition(kind string, payload any) DefinitionCandidate {
 
 func NewTextDefinition(kind, source, selector, text string) (DefinitionCandidate, bool) {
 	if !(memoryKind(kind) || kind == "soul" || kind == "skill") || !ValidDefinitionSource(source) ||
-		(kind == "skill" && !validScheduleName(selector)) || (kind != "skill" && selector != kind) ||
+		(kind == "skill" && ValidateSkillName(selector) != nil) || (kind != "skill" && selector != kind) ||
 		len(text) > 8<<10 || !utf8.ValidString(text) || strings.TrimSpace(text) == "" || strings.ContainsRune(text, 0) {
 		return DefinitionCandidate{}, false
 	}

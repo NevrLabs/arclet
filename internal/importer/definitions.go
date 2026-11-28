@@ -221,7 +221,8 @@ func (s *DefinitionsSnapshot) readSkills(ctx context.Context, root *os.File, sou
 	}
 	seen := make(map[string]bool)
 	for _, name := range names {
-		if strings.Trim(name, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-") != "" {
+		nameErr := engine.ValidateSkillName(name)
+		if nameErr != nil && nameErr != engine.ErrSkillNameTooLong {
 			s.Skipped++
 			continue
 		}
@@ -237,7 +238,7 @@ func (s *DefinitionsSnapshot) readSkills(ctx context.Context, root *os.File, sou
 			s.Skipped++
 			continue
 		}
-		if len(name) > 64 {
+		if nameErr == engine.ErrSkillNameTooLong {
 			return definitionLimit
 		}
 		key := strings.ToLower(name)

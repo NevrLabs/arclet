@@ -11,7 +11,23 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-var ErrSkillSnapshotInvalid = errors.New("skill_snapshot_invalid")
+var (
+	ErrSkillSnapshotInvalid = errors.New("skill_snapshot_invalid")
+	ErrSkillNameTooLong     = errors.New("skill name exceeds 64 bytes")
+	errInvalidSkillName     = errors.New("invalid skill name")
+)
+
+// ValidateSkillName checks the case-sensitive catalog name. ErrSkillNameTooLong
+// applies only to names whose bytes all belong to the allowed alphabet.
+func ValidateSkillName(name string) error {
+	if name == "" || strings.Trim(name, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-") != "" {
+		return errInvalidSkillName
+	}
+	if len(name) > 64 {
+		return ErrSkillNameTooLong
+	}
+	return nil
+}
 
 // SessionSkillValue returns the committed selection, without exposing its body.
 func (e *Engine) SessionSkillValue(ctx context.Context, session string) (string, error) {
@@ -28,7 +44,7 @@ func (e *Engine) SessionSkillValue(ctx context.Context, session string) (string,
 	if name == nil {
 		return "off", nil
 	}
-	if !validScheduleName(*name) {
+	if ValidateSkillName(*name) != nil {
 		return "", ErrSkillSnapshotInvalid
 	}
 	return "skill:" + *name, nil
@@ -52,7 +68,7 @@ func (e *Engine) SetSessionSkill(ctx context.Context, session, value string, bod
 			return putSessionSkill(ctx, tx, session, nil, nil)
 		}
 		name, named := strings.CutPrefix(value, "skill:")
-		if !named || !validScheduleName(name) {
+		if !named || ValidateSkillName(name) != nil {
 			return ErrSkillSnapshotInvalid
 		}
 		if !refresh {
@@ -115,7 +131,7 @@ func freezeSkill(ctx context.Context, tx pgx.Tx, session string, in *storedTurn)
 	if name == nil && body == nil {
 		return nil, nil
 	}
-	if name == nil || body == nil || !validScheduleName(*name) || !validSkillBody(*body) {
+	if name == nil || body == nil || ValidateSkillName(*name) != nil || !validSkillBody(*body) {
 		return nil, ErrSkillSnapshotInvalid
 	}
 	p := skillPin{1, *name, *body}
@@ -136,7 +152,7 @@ func checkedSkillSnapshot(input json.RawMessage) (skillSnapshot, bool) {
 		return p, true // legacy, inherit, or off at admission
 	}
 	ok := fields["skill"] == nil && len(raw) <= 6*MaxSkillBytes+256 && json.Unmarshal(raw, &p) == nil &&
-		p.Version == 1 && validScheduleName(p.Name) && validSkillBody(p.Body) &&
+		p.Version == 1 && ValidateSkillName(p.Name) == nil && validSkillBody(p.Body) &&
 		p.Digest == p.digest() && equalWriteJSON(raw, mustJSON(p))
 	return p, ok
 }

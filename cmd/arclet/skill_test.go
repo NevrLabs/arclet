@@ -3,11 +3,58 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/NevrLabs/arclet/internal/engine"
 )
+
+func TestSkillNameBoundaries(t *testing.T) {
+	home := t.TempDir()
+	root := filepath.Join(home, "skills")
+	if err := os.Mkdir(root, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name  string
+		valid bool
+	}{
+		{"A_z-09", true},
+		{strings.Repeat("A", 64), true},
+		{strings.Repeat("A", 65), false},
+		{"", false},
+		{"a.b", false},
+		{"a/b", false},
+		{"café", false},
+	} {
+		if got := skillValueOK("skill:" + tc.name); got != tc.valid {
+			t.Errorf("selection name %q: got %t, want %t", tc.name, got, tc.valid)
+		}
+		if _, got := engine.NewTextDefinition("skill", "00000000-0000-4000-8000-000000000001", tc.name, "# Skill"); got != tc.valid {
+			t.Errorf("definition selector %q: got %t, want %t", tc.name, got, tc.valid)
+		}
+		if tc.name != "" && !strings.Contains(tc.name, "/") {
+			dir := filepath.Join(root, tc.name)
+			if err := os.Mkdir(dir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(dir, "SKILL.md"), []byte("---\n---\n# Skill\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		_, err := readSkill(root, tc.name)
+		if tc.valid && err != nil || !tc.valid && (err == nil || err.Error() != "invalid skill name") {
+			t.Errorf("skill file name %q: unexpected error %v", tc.name, err)
+		}
+		view, _, _ := scanSkills(home, "")
+		if got := slices.ContainsFunc(view.Skills, func(s skillEntry) bool { return s.Name == tc.name }); got != tc.valid || view.CatalogError != "" {
+			t.Errorf("catalog name %q: got %t, want %t (catalog error %q)", tc.name, got, tc.valid, view.CatalogError)
+		}
+	}
+}
 
 func TestReadSkill(t *testing.T) {
 	const name = "Demo_1"

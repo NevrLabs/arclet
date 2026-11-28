@@ -21,7 +21,7 @@ import (
 )
 
 func readSkill(dir, name string) (string, error) {
-	if !validID(name) {
+	if engine.ValidateSkillName(name) != nil {
 		return "", errors.New("invalid skill name")
 	}
 	if dir == "" {
@@ -123,7 +123,7 @@ type skillUpdate struct {
 
 func skillValueOK(value string) bool {
 	name, named := strings.CutPrefix(value, "skill:")
-	return value == "off" || value == "inherit" || named && validID(name)
+	return value == "off" || value == "inherit" || named && engine.ValidateSkillName(name) == nil
 }
 
 // Check the descriptor, not a pathname looked up before open.
@@ -224,7 +224,7 @@ func scanSkills(home, wanted string) (skillView, *string, bool) {
 	found := false
 	for _, name := range names {
 		found = found || name == wanted
-		if !validID(name) {
+		if engine.ValidateSkillName(name) != nil {
 			continue
 		}
 		description, text, ok := catalogEntry(root, name)
@@ -382,7 +382,7 @@ func runSkill(ctx context.Context, args []string, out io.Writer) error {
 		case "inherit":
 			update = &skillUpdate{Value: "inherit"}
 		case "set":
-			if !validID(args[2]) {
+			if engine.ValidateSkillName(args[2]) != nil {
 				return errors.New(skillInvalid)
 			}
 			update = &skillUpdate{Value: "skill:" + args[2], Refresh: true}
