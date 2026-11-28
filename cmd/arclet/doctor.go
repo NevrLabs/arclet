@@ -101,12 +101,14 @@ func doctorChecks(ctx context.Context) []check {
 	// ARCLET_DSN: set, parseable, and described by transport type only.
 	dsn := os.Getenv("ARCLET_DSN")
 	var pool *pgxpool.Pool
+	var databaseConfig *pgconn.Config
 	if dsn == "" {
 		add("ARCLET_DSN", "", errors.New("not set; set ARCLET_DSN to a dedicated PostgreSQL 18 database"))
-	} else if _, err := pgxpool.ParseConfig(dsn); err != nil {
+	} else if cfg, parseErr := pgxpool.ParseConfig(dsn); parseErr != nil {
 		add("ARCLET_DSN", "", errors.New("cannot parse ARCLET_DSN; supply a valid PostgreSQL connection string"))
 	} else {
-		add("ARCLET_DSN", dsnKind(dsn), nil)
+		databaseConfig = &cfg.ConnConfig.Config
+		add("ARCLET_DSN", dsnKind(databaseConfig), nil)
 		pool, err = engine.Connect(ctx, dsn, engine.DefaultLimits)
 		switch {
 		case errors.Is(err, engine.ErrInsecureTransport):
@@ -159,11 +161,7 @@ func doctorChecks(ctx context.Context) []check {
 	if home != "" {
 		add("gateway", "", gatewayCheck(path))
 	}
-	var runTestsDB *pgconn.Config
-	if cfg, err := pgxpool.ParseConfig(dsn); dsn != "" && err == nil {
-		runTestsDB = &cfg.ConnConfig.Config
-	}
-	return append(cs, runTestsDoctorChecks(home, runTestsDB)...)
+	return append(cs, runTestsDoctorChecks(home, databaseConfig)...)
 }
 
 // encodingCheck provides the separate encoding diagnostic; A7 owns readiness.
@@ -199,13 +197,8 @@ func gatewayCheck(path string) error {
 	return nil
 }
 
-// dsnKind classifies a DSN for display without echoing any of its text.
-func dsnKind(dsn string) string {
-	cfg, err := pgxpool.ParseConfig(dsn)
-	if err != nil {
-		return "unparseable"
-	}
-	c := cfg.ConnConfig
+// dsnKind classifies the configured primary transport without revealing the endpoint.
+func dsnKind(c *pgconn.Config) string {
 	network, _ := pgconn.NetworkAddress(c.Host, c.Port)
 	ip, isIP := netip.ParseAddr(c.Host)
 	switch {

@@ -197,8 +197,30 @@ func TestDoctorDSN(t *testing.T) {
 		{"postgres://arclet@db.example.com:5432/db?sslmode=disable", "remote TCP, no TLS"},
 	} {
 		// Test transport labels without dialing the remote fixtures.
-		if got := dsnKind(tc.dsn); got != tc.kind {
+		cfg, err := pgxpool.ParseConfig(tc.dsn)
+		if err != nil {
+			t.Fatalf("cannot parse fixture for DSN label %q", tc.kind)
+		}
+		if got := dsnKind(&cfg.ConnConfig.Config); got != tc.kind {
 			t.Fatalf("unexpected DSN label; want %q without endpoint details", tc.kind)
+		}
+	}
+}
+
+func TestDoctorDSNReportsRejectedFallbackSeparately(t *testing.T) {
+	pinDoctorEnv(t, doctorHome(t))
+	t.Setenv("ARCLET_RUN_TESTS", "")
+	t.Setenv("ARCLET_DSN", "host=127.0.0.1,db.example.test dbname=arclet user=arclet sslmode=disable")
+	cs := doctorChecks(t.Context())
+	if c := findCheck(t, cs, "ARCLET_DSN"); c.err != nil || c.info != "loopback TCP" {
+		t.Fatal("doctor must report the parsed primary separately from a rejected fallback")
+	}
+	if c := findCheck(t, cs, "database"); !errors.Is(c.err, engine.ErrInsecureTransport) {
+		t.Fatal("database check did not report the fallback transport refusal")
+	}
+	for _, name := range []string{"server encoding", "schema"} {
+		if c := findCheck(t, cs, name); !errors.Is(c.err, errSkipped) {
+			t.Fatalf("%s check was not skipped after the transport refusal", name)
 		}
 	}
 }
