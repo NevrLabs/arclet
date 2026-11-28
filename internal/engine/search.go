@@ -127,20 +127,15 @@ func searchHistoryScoped(ctx context.Context, pool *pgxpool.Pool, scope, query, 
 			return err
 		}
 		inspection := &searchSchemaTx{Tx: tx}
-		state, err := inspectSchema(ctx, inspection)
-		if err != nil {
+		if err := requireCurrentSchema(ctx, inspection); err != nil {
 			if searchStatementTimedOut(inspection.rowErr) || (inspection.rows != nil && searchStatementTimedOut(inspection.rows.Err())) {
 				return ErrSearchTimeout
 			}
 			readinessErr = err
 			return err
 		}
-		if !state.ledger || state.version != len(migrations) {
-			readinessErr = errors.New("Arclet schema is not ready; run arclet migrate --plan, then arclet migrate (or arclet init for a new install)")
-			return readinessErr
-		}
 		var bound bool
-		err = tx.QueryRow(ctx, `SELECT scope = decode($1, 'hex') FROM arclet_core.standing_memory WHERE singleton`, scope).Scan(&bound)
+		err := tx.QueryRow(ctx, `SELECT scope = decode($1, 'hex') FROM arclet_core.standing_memory WHERE singleton`, scope).Scan(&bound)
 		if errors.Is(err, pgx.ErrNoRows) || (err == nil && !bound) {
 			return errMemoryScope
 		}

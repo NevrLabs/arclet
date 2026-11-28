@@ -147,17 +147,21 @@ func verifyCurrentCatalog(ctx context.Context, tx pgx.Tx) error {
 	return nil
 }
 
+func requireCurrentSchema(ctx context.Context, tx pgx.Tx) error {
+	s, err := inspectSchema(ctx, tx)
+	if err != nil {
+		return err
+	}
+	if !s.ledger || s.version != len(migrations) {
+		return errors.New("Arclet schema is not ready; run arclet migrate --plan, then arclet migrate (or arclet init for a new install)")
+	}
+	return nil
+}
+
 // SchemaReady is a read-only snapshot for serve and doctor. It never upgrades.
 func SchemaReady(ctx context.Context, pool *pgxpool.Pool) error {
 	return pgx.BeginTxFunc(ctx, pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
-		s, err := inspectSchema(ctx, tx)
-		if err != nil {
-			return err
-		}
-		if !s.ledger || s.version != len(migrations) {
-			return errors.New("Arclet schema is not ready; run arclet migrate --plan, then arclet migrate (or arclet init for a new install)")
-		}
-		return nil
+		return requireCurrentSchema(ctx, tx)
 	})
 }
 
