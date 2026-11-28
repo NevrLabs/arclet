@@ -36,31 +36,35 @@ func TestSocketPathUsesCleanHome(t *testing.T) {
 // Migrated read handlers don't access the pool directly. Other handlers
 // still use it while their own read projections are migrated.
 func TestReadHandlersDoNotAccessPool(t *testing.T) {
-	remaining := map[string]bool{"readSessions": true, "readTurns": true, "readHistoryPage": true, "readLive": true}
-	fset := token.NewFileSet()
-	file, err := parser.ParseFile(fset, "main.go", nil, parser.SkipObjectResolution)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, decl := range file.Decls {
-		fn, ok := decl.(*ast.FuncDecl)
-		if !ok || fn.Recv != nil || !remaining[fn.Name.Name] {
-			continue
+	for filename, remaining := range map[string]map[string]bool{
+		"main.go":   {"readSessions": true, "readTurns": true, "readHistoryPage": true, "readLive": true},
+		"doctor.go": {"writeStatus": true},
+	} {
+		fset := token.NewFileSet()
+		file, err := parser.ParseFile(fset, filename, nil, parser.SkipObjectResolution)
+		if err != nil {
+			t.Fatal(err)
 		}
-		ast.Inspect(fn.Body, func(n ast.Node) bool {
-			if sel, ok := n.(*ast.SelectorExpr); ok {
-				pkg, _ := sel.X.(*ast.Ident)
-				if sel.Sel.Name == "Pool" || (pkg != nil &&
-					(pkg.Name == "pgx" || pkg.Name == "engine" && sel.Sel.Name == "Connect")) {
-					t.Errorf("%s: %s must not access PostgreSQL from HTTP", fset.Position(sel.Pos()), fn.Name.Name)
-				}
+		for _, decl := range file.Decls {
+			fn, ok := decl.(*ast.FuncDecl)
+			if !ok || fn.Recv != nil || !remaining[fn.Name.Name] {
+				continue
 			}
-			return true
-		})
-		delete(remaining, fn.Name.Name)
-	}
-	if len(remaining) != 0 {
-		t.Fatalf("read handlers moved; update the ownership check for %v", remaining)
+			ast.Inspect(fn.Body, func(n ast.Node) bool {
+				if sel, ok := n.(*ast.SelectorExpr); ok {
+					pkg, _ := sel.X.(*ast.Ident)
+					if sel.Sel.Name == "Pool" || (pkg != nil &&
+						(pkg.Name == "pgx" || pkg.Name == "engine" && sel.Sel.Name == "Connect")) {
+						t.Errorf("%s: %s must not access PostgreSQL from HTTP", fset.Position(sel.Pos()), fn.Name.Name)
+					}
+				}
+				return true
+			})
+			delete(remaining, fn.Name.Name)
+		}
+		if len(remaining) != 0 {
+			t.Fatalf("read handlers moved in %s; update the ownership check for %v", filename, remaining)
+		}
 	}
 }
 

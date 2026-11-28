@@ -8,7 +8,6 @@ package main
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -227,53 +226,23 @@ type statusReport struct {
 	NextSchedule     string         `json:"next_schedule,omitempty"` // RFC3339, UTC
 }
 
-var taskStates = [...]string{"ready", "running", "sleeping", "waiting", "done", "faulted"}
-
-var statusSQL = func() string {
-	filters := make([]string, len(taskStates))
-	for i, state := range taskStates {
-		filters[i] = fmt.Sprintf("count(*) FILTER (WHERE state = '%s')", state)
-	}
-	return `SELECT
-  (SELECT count(*) FROM arclet_core.session),
-  (SELECT count(*) FROM arclet_core.attempt WHERE state = 'running'),
-  (SELECT coalesce(extract(epoch FROM clock_timestamp() - min(created_at)), -1)
-     FROM arclet_core.task WHERE state = 'ready'),
-  (SELECT count(*) FROM arclet_core.schedule WHERE enabled),
-  (SELECT min(next_run_at) FROM arclet_core.schedule WHERE enabled),
-  ` + strings.Join(filters, ", ") + `
-  FROM arclet_core.task`
-}()
-
 func writeStatus(w http.ResponseWriter, r *http.Request, e *engine.Engine, start time.Time) {
-	var sessions, attempts, schedules int
-	var oldestReady float64
-	var next sql.NullTime
-	var counts [len(taskStates)]int
-	dest := []any{&sessions, &attempts, &oldestReady, &schedules, &next}
-	for i := range counts {
-		dest = append(dest, &counts[i])
-	}
-	if err := e.Pool.QueryRow(r.Context(), statusSQL).Scan(dest...); err != nil {
+	status, err := e.ReadStatus(r.Context())
+	if err != nil {
 		http.Error(w, "cannot read status", http.StatusServiceUnavailable)
 		return
 	}
 	rep := statusReport{
 		Runtime:          e.Runtime,
 		UptimeSeconds:    time.Since(start).Seconds(),
-		Sessions:         sessions,
-		Tasks:            map[string]int{},
-		OldestReadySecs:  oldestReady,
-		RunningAttempts:  attempts,
-		EnabledSchedules: schedules,
+		Sessions:         status.Sessions,
+		Tasks:            status.Tasks,
+		OldestReadySecs:  status.OldestReadySecs,
+		RunningAttempts:  status.RunningAttempts,
+		EnabledSchedules: status.EnabledSchedules,
 	}
-	for i, state := range taskStates {
-		if counts[i] > 0 {
-			rep.Tasks[state] = counts[i]
-		}
-	}
-	if next.Valid {
-		rep.NextSchedule = next.Time.UTC().Format(time.RFC3339)
+	if status.NextSchedule != nil {
+		rep.NextSchedule = status.NextSchedule.UTC().Format(time.RFC3339)
 	}
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(rep)
@@ -289,6 +258,7 @@ func runStatus(ctx context.Context, client *http.Client, out io.Writer) error {
 }
 
 func printStatus(out io.Writer, rep statusReport) {
+	taskStates := engine.StatusTaskStates()
 	states := make([]string, 0, len(taskStates))
 	for _, state := range taskStates {
 		if n := rep.Tasks[state]; n > 0 {
