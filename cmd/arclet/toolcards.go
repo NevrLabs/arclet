@@ -6,7 +6,6 @@ import (
 	"errors"
 	"net/http"
 	"reflect"
-	"sync"
 
 	"github.com/NevrLabs/arclet/internal/engine"
 	acp "github.com/coder/acp-go-sdk"
@@ -32,15 +31,6 @@ func encodeToolCardLive(live *liveTurn, editor bool) ([]byte, error) {
 
 type acpToolCards map[string]engine.ToolCard
 
-// Only unsettled history snapshots need a handoff. The existing approval
-// recovery runs after the load response; it consumes the exact request once.
-var replayedToolCards sync.Map // acpCardHandoff -> acpToolCards
-
-type acpCardHandoff struct {
-	pilot *acpPilot
-	ref   acpTurnRef
-}
-
 func (a *acpPilot) replayToolCards(ctx context.Context, ref acpTurnRef, active bool) error {
 	base := "http://arclet/session/" + string(ref.Session)
 	var live liveTurn
@@ -62,14 +52,10 @@ func (a *acpPilot) replayToolCards(ctx context.Context, ref acpTurnRef, active b
 	}
 	if active {
 		a.mu.Lock()
-		state := a.sessions[ref.Session]
-		recoverable := state != nil && state.loading && state.request == ref.Request
-		a.mu.Unlock()
-		if recoverable {
-			key := acpCardHandoff{a, ref}
-			replayedToolCards.Store(key, cards)
-			context.AfterFunc(a.ctx, func() { replayedToolCards.Delete(key) })
+		if state := a.sessions[ref.Session]; a.ctx.Err() == nil && state != nil && state.loading && state.request == ref.Request {
+			state.replayedCards = cards
 		}
+		a.mu.Unlock()
 	}
 	return nil
 }

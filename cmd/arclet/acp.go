@@ -74,6 +74,7 @@ type acpSession struct {
 	editorOffered     bool // usable only after loading clears on the open response write
 	editorToken       string
 	stopEditor        context.CancelFunc
+	replayedCards     acpToolCards // pending handoff for request, guarded by acpPilot.mu
 }
 
 type acpStopResult struct {
@@ -118,6 +119,7 @@ func (a *acpPilot) closeConnection(diagnostic io.Writer) {
 	a.mu.Lock()
 	var turns []pending
 	for session, state := range a.sessions {
+		state.replayedCards = nil
 		state.editorOffered = false
 		if state.stopEditor != nil {
 			state.stopEditor()
@@ -388,6 +390,7 @@ func (s *acpStreams) Write(p []byte) (int, error) {
 		if terminal || refused {
 			if state := s.pilot.sessions[ref.Session]; state != nil && state.request == ref.Request && (!refused || state.refused) {
 				state.request, state.posted, state.stopped, state.stopEditor, state.editorToken = "", nil, nil, nil, ""
+				state.replayedCards = nil
 			}
 		} else if state := s.pilot.sessions[loaded]; state != nil && state.loading {
 			state.loading = false
@@ -1300,9 +1303,14 @@ func (a *acpPilot) streamTurn(ctx context.Context, ref acpTurnRef, base string, 
 	}
 	session, request := ref.Session, ref.Request
 	update := func(u acp.SessionUpdate) error { return a.sessionUpdate(ctx, session, u) }
-	cards := make(acpToolCards)
-	if recovered, ok := replayedToolCards.LoadAndDelete(acpCardHandoff{a, ref}); ok {
-		cards = recovered.(acpToolCards)
+	a.mu.Lock()
+	var cards acpToolCards
+	if state := a.sessions[session]; state != nil && state.request == request {
+		cards, state.replayedCards = state.replayedCards, nil
+	}
+	a.mu.Unlock()
+	if cards == nil {
+		cards = make(acpToolCards)
 	}
 	var cursor liveCursor
 	for {
@@ -1443,6 +1451,7 @@ func (a *acpPilot) recoverApproval(ref acpTurnRef) {
 	a.mu.Lock()
 	if a.ctx.Err() == nil && state.request == ref.Request {
 		state.request, state.posted, state.stopped, state.stopApproval, state.recoveredApproval = "", nil, nil, nil, false
+		state.replayedCards = nil
 	}
 	a.mu.Unlock()
 }
