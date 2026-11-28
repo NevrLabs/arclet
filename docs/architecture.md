@@ -4,13 +4,15 @@ Source baseline: `e0fd3b1fa0bb5c0b79f33eaee1612561e7d5b1e2` (same tree as `v0.3.
 
 ## Adopted governance changes
 
-The diagram and census below describe the release baseline. On the governance branch at `413e0fcc63d7b9ed154f780623e9d86904471eb0`:
+The diagram and census below describe the release baseline. On the governance branch at `f9806760edbd7ced70a0b8686362e65d1f1e195d`:
 
 - [Session discovery](adr/0004-session-discovery-ownership.md), [recent and exact history](adr/0005-recent-history-ownership.md), [paged history](adr/0007-paged-history-ownership.md), and [live turn snapshots](adr/0008-live-turn-snapshot-ownership.md) moved their PostgreSQL reads into the engine. HTTP still owns validation, status, encoding, and editor handoff. The [handler guard](../cmd/arclet/main_test.go) checks direct pool/pgx access and `engine.Connect` in those handlers; it is not a transitive dependency check.
+- [Exact session existence](adr/0015-session-existence-ownership.md) is one engine lookup shared by approval open and paged history. The HTTP adapter still owns peer checks and connection binding; row presence grants no authority. The direct-access guard also covers `openApproval`.
 - [CLI, TUI and ACP share session-page fetching](adr/0010-session-page-client.md), while retaining distinct duplicate and continuation rules. Doctor remains a separate reachability probe.
 - [Schema readiness](adr/0011-schema-readiness-ownership.md) and search share the current-ledger rule. Each keeps its own read transaction; search checks readiness inside the same snapshot as its results.
 - [Skill names](adr/0009-skill-name-ownership.md) share one engine validator across catalog, selection, replay and import. Schedule names and issued migrations are unchanged.
 - [Doctor DSN inspection](adr/0012-doctor-dsn-inspection.md) parses the configured database address once for its transport label and socket diagnostics. The engine still owns connection policy and pool construction.
+- [Configured PostgreSQL socket enumeration](adr/0016-postgres-socket-inventory.md) is shared by workspace setup, doctor, and `run_tests`. Each retains its own configuration source and protection decisions.
 - [ACP replayed tool cards](adr/0014-acp-card-handoff-ownership.md) are kept on the connection-local request reservation and handed to the exact live stream once. Card presentation still does not authorize execution.
 - [Runtime status](adr/0013-status-projection-ownership.md) now reads its counts and next enabled schedule through `Engine.ReadStatus` in one statement. HTTP and CLI keep their output contracts, and the direct-access guard now includes `writeStatus`.
 - [The exact Go toolchain pin](adr/0006-exact-go-toolchain.md) now comes from `go.mod` for CI, the gate and release builds. Frozen fixtures keep their historical pins; those that scrape the old export must be rebound before a current-tree run.
