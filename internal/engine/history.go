@@ -189,3 +189,62 @@ func (e *Engine) ReadHistoryPage(ctx context.Context, session string, compacted 
 	}
 	return page, nil
 }
+
+var ErrLiveTurnNotFound = errors.New("live turn not found")
+
+// LiveTurn is one committed observation of a root turn and its tool cards.
+type LiveTurn struct {
+	HistoryTurn
+	Root    int64
+	Step    int
+	Attempt int
+	Retried bool
+	Tools   []ToolCard
+}
+
+// ReadLiveTurn reads the root and its cards in one read-only snapshot. The
+// caller supplies validated attempt and offset values; offsets count runes.
+func (e *Engine) ReadLiveTurn(ctx context.Context, session, request string, attempt, offset int, diffs bool) (LiveTurn, error) {
+	// Avoid mixing an old live row with a new task state. The checkpoint
+	// counts completed tool-requesting model steps, not intervening phases.
+	// A poll can miss an entire retry if it completed and advanced the step.
+	tx, err := e.Pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+	if err != nil {
+		return LiveTurn{}, liveTurnReadError(err)
+	}
+	defer tx.Rollback(context.WithoutCancel(ctx))
+	var live LiveTurn
+	err = tx.QueryRow(ctx, `SELECT t.id, s.request_id, `+turnPromptSQL+`, `+turnStateSQL+`,
+		coalesce((t.checkpoint->>'steps')::int, 0), coalesce(a.attempt_no, 0),
+		coalesce(a.attempt_no, 0) > $5 AND EXISTS (SELECT 1 FROM arclet_core.attempt p
+			WHERE p.task_id=t.id AND p.attempt_no=$5 AND p.state IN ('interrupted','drained')),
+		CASE WHEN t.state IN ('done','faulted') THEN `+turnTextSQL+`
+		WHEN t.state='running' AND a.state='running' AND ($5=0 OR a.attempt_no=$5) THEN
+			coalesce(substr(l.text, $6::int+1, least(4096, 65536-$6::int)), '')
+		ELSE '' END, coalesce(t.result->>'error', '')
+		FROM arclet_core.submission s JOIN arclet_core.task t ON t.id=s.task_id
+		LEFT JOIN LATERAL (SELECT attempt_no, state FROM arclet_core.attempt
+			WHERE task_id=t.id ORDER BY attempt_no DESC LIMIT 1) a ON true
+		LEFT JOIN arclet_core.live l ON l.task_id=t.id AND l.attempt_no=a.attempt_no
+		WHERE s.session_id=$1 AND s.request_id=$2 AND t.session_id=s.session_id AND t.parent_id IS NULL AND t.kind IN ($3,$4)`,
+		session, request, TurnKind, MemoryKind, attempt, offset).
+		Scan(&live.Root, &live.Request, &live.Prompt, &live.State, &live.Step, &live.Attempt, &live.Retried, &live.Text, &live.Error)
+	if err != nil {
+		return LiveTurn{}, liveTurnReadError(err)
+	}
+	live.Tools, err = e.readToolCards(ctx, tx, session, request, live.Root, diffs)
+	if err == nil {
+		err = tx.Commit(ctx)
+	}
+	if err != nil {
+		return LiveTurn{}, liveTurnReadError(err)
+	}
+	return live, nil
+}
+
+func liveTurnReadError(err error) error {
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrLiveTurnNotFound
+	}
+	return err
+}

@@ -481,9 +481,8 @@ type ToolCardDiff struct {
 	NewText string  `json:"newText"`
 }
 
-// ReadToolCards projects the direct children of the exact submission. The
-// caller reads the live root in the same read-only repeatable-read transaction.
-func (e *Engine) ReadToolCards(ctx context.Context, tx pgx.Tx, session, request string, root int64, diffs bool) ([]ToolCard, error) {
+// readToolCards projects direct children using the live root's snapshot.
+func (e *Engine) readToolCards(ctx context.Context, tx pgx.Tx, session, request string, root int64, diffs bool) ([]ToolCard, error) {
 	const limit = MaxToolSteps * maxStepCalls
 	rows, err := tx.Query(ctx, `SELECT c.id, c.state, coalesce(a.state,''), c.input, c.result
 		FROM arclet_core.submission s JOIN arclet_core.task c ON c.parent_id=s.task_id AND c.session_id=s.session_id

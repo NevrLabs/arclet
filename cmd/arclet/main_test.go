@@ -36,7 +36,7 @@ func TestSocketPathUsesCleanHome(t *testing.T) {
 // Migrated read handlers don't access the pool directly. Other handlers
 // still use it while their own read projections are migrated.
 func TestReadHandlersDoNotAccessPool(t *testing.T) {
-	remaining := map[string]bool{"readSessions": true, "readTurns": true, "readHistoryPage": true}
+	remaining := map[string]bool{"readSessions": true, "readTurns": true, "readHistoryPage": true, "readLive": true}
 	fset := token.NewFileSet()
 	file, err := parser.ParseFile(fset, "main.go", nil, parser.SkipObjectResolution)
 	if err != nil {
