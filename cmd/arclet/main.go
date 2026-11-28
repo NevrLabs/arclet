@@ -1446,30 +1446,23 @@ func readTurns(w http.ResponseWriter, r *http.Request, e *engine.Engine, one boo
 		http.Error(w, "invalid identifier", http.StatusBadRequest)
 		return
 	}
-	rows, err := historyRows(r.Context(), e, session, request)
+	records, err := e.ReadHistory(r.Context(), session, request)
 	if err != nil {
 		http.Error(w, "cannot read session", http.StatusServiceUnavailable)
 		return
 	}
-	turns, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (turn, error) {
-		var t turn
-		return t, row.Scan(&t.Request, &t.Prompt, &t.State, &t.Text, &t.Error)
-	})
-	if err != nil {
-		http.Error(w, "cannot read session", http.StatusServiceUnavailable)
-		return
-	}
-	if one && len(turns) == 0 {
+	if one && len(records) == 0 {
 		http.NotFound(w, r)
 		return
+	}
+	turns := make([]turn, len(records))
+	for i, row := range records {
+		turns[i] = turn{Request: row.Request, Prompt: row.Prompt, State: row.State, Text: row.Text, Error: row.Error}
 	}
 	w.Header().Set("Content-Type", "application/json")
 	if one {
 		_ = json.NewEncoder(w).Encode(turns[0])
 		return
-	}
-	for i, j := 0, len(turns)-1; i < j; i, j = i+1, j-1 {
-		turns[i], turns[j] = turns[j], turns[i]
 	}
 	_ = json.NewEncoder(w).Encode(turns)
 }

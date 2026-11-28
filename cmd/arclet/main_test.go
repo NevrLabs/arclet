@@ -33,9 +33,10 @@ func TestSocketPathUsesCleanHome(t *testing.T) {
 	}
 }
 
-// Discovery SQL belongs to the engine. Other handlers still use the pool
-// while their own read projections are migrated.
-func TestSessionDiscoveryHandlerDoesNotAccessPool(t *testing.T) {
+// Migrated read handlers don't access the pool directly. Other handlers
+// still use it while their own read projections are migrated.
+func TestReadHandlersDoNotAccessPool(t *testing.T) {
+	remaining := map[string]bool{"readSessions": true, "readTurns": true}
 	fset := token.NewFileSet()
 	file, err := parser.ParseFile(fset, "main.go", nil, parser.SkipObjectResolution)
 	if err != nil {
@@ -43,18 +44,23 @@ func TestSessionDiscoveryHandlerDoesNotAccessPool(t *testing.T) {
 	}
 	for _, decl := range file.Decls {
 		fn, ok := decl.(*ast.FuncDecl)
-		if !ok || fn.Recv != nil || fn.Name.Name != "readSessions" {
+		if !ok || fn.Recv != nil || !remaining[fn.Name.Name] {
 			continue
 		}
 		ast.Inspect(fn.Body, func(n ast.Node) bool {
-			if sel, ok := n.(*ast.SelectorExpr); ok && sel.Sel.Name == "Pool" {
-				t.Errorf("%s: session discovery must not access the database pool from HTTP", fset.Position(sel.Pos()))
+			if sel, ok := n.(*ast.SelectorExpr); ok {
+				pkg, _ := sel.X.(*ast.Ident)
+				if sel.Sel.Name == "Pool" || (pkg != nil && pkg.Name == "pgx") {
+					t.Errorf("%s: %s must not access PostgreSQL from HTTP", fset.Position(sel.Pos()), fn.Name.Name)
+				}
 			}
 			return true
 		})
-		return
+		delete(remaining, fn.Name.Name)
 	}
-	t.Fatal("session discovery handler moved; update this ownership check")
+	if len(remaining) != 0 {
+		t.Fatalf("read handlers moved; update the ownership check for %v", remaining)
+	}
 }
 
 func TestSessionDiscoveryHTTP(t *testing.T) {
