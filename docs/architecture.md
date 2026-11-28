@@ -2,6 +2,13 @@
 
 Source baseline: `e0fd3b1fa0bb5c0b79f33eaee1612561e7d5b1e2` (same tree as `v0.3.0`). This maps shipping code, not live settings or the full design in [ADR 0001](adr/0001-arclet-core.md). See [governance progress and task pool](plans/architecture-governance.md) for deltas. Managed PostgreSQL, web, keeper and hosted Stellarc are not part of this source baseline. The external vault design is a separate, uncommitted lane; don't fold it into a cleanup.
 
+## Adopted governance changes
+
+The diagram and census below describe the release baseline. On the governance branch at `d30e5806c62b8f93a1f8f621f3db06a567e0d70c`:
+
+- [Session discovery](adr/0004-session-discovery-ownership.md), [recent and exact history](adr/0005-recent-history-ownership.md), and [paged history](adr/0007-paged-history-ownership.md) moved their PostgreSQL reads into the engine. HTTP still owns validation, status and encoding. The [handler guard](../cmd/arclet/main_test.go) checks direct pool/pgx access and `engine.Connect` in the three migrated handlers; it is not a transitive dependency check. The live snapshot is not adopted at this revision.
+- [The exact Go toolchain pin](adr/0006-exact-go-toolchain.md) now comes from `go.mod` for CI, the gate and release builds. Frozen fixtures keep their historical pins; those that scrape the old export must be rebound before a current-tree run.
+
 ## Runtime and package dependencies
 
 ```mermaid
