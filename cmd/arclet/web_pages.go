@@ -5,6 +5,7 @@ import (
 	_ "embed"
 	"html/template"
 	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 )
@@ -16,6 +17,8 @@ var webPageTemplate = template.Must(template.New("web").Parse(webPageSource))
 
 type webPage struct {
 	Title, Session      string
+	After, Next         string
+	Path                string
 	Sessions            []string
 	Turns               []turn
 	Settings            bool
@@ -30,16 +33,22 @@ func newWebPages(gateway *http.Client) http.Handler {
 	mux := http.NewServeMux()
 	page := func(w http.ResponseWriter, r *http.Request) {
 		const base = "http://arclet"
-		v := webPage{Title: "Chats", Session: r.PathValue("session"), Settings: r.URL.Path == "/settings"}
+		v := webPage{Title: "Chats", Path: r.URL.Path, Session: r.PathValue("session"), Settings: r.URL.Path == "/settings"}
 		if v.Session != "" && !validID(v.Session) {
 			http.Error(w, "Invalid session", http.StatusBadRequest)
+			return
+		}
+		query, err := url.ParseQuery(r.URL.RawQuery)
+		v.After = query.Get("after")
+		if err != nil || len(query["after"]) > 1 || (v.After != "" && !validID(v.After)) {
+			http.Error(w, "Invalid chat cursor", http.StatusBadRequest)
 			return
 		}
 		unavailable := func() { http.Error(w, "Gateway unavailable", http.StatusServiceUnavailable) }
 		read := func(path string, out any) error {
 			return exchange(r.Context(), &client, http.MethodGet, base+path, nil, out)
 		}
-		err := read("/sessions?after=", &v.Sessions)
+		err = read("/sessions?after="+url.QueryEscape(v.After), &v.Sessions)
 		v.ChatListUnavailable = err != nil || len(v.Sessions) > sessionPageSize || slices.ContainsFunc(v.Sessions, func(id string) bool { return !validID(id) })
 		if v.ChatListUnavailable {
 			if !v.Settings {
@@ -47,6 +56,8 @@ func newWebPages(gateway *http.Client) http.Handler {
 				return
 			}
 			v.Sessions = nil
+		} else if len(v.Sessions) == sessionPageSize {
+			v.Next = v.Sessions[len(v.Sessions)-1]
 		}
 		if v.Settings {
 			v.Title = "Settings"

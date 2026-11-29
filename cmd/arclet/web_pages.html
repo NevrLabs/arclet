@@ -65,8 +65,10 @@ a { color: var(--accent); }
     <a class="brand" href="/"><span class="mark"><svg class="icon" aria-hidden="true"><use href="#logo"/></svg></span>Arclet</a>
     <nav aria-label="Chat history"><p class="nav-title">Chats</p>
       <div class="thread-list">
-        {{range .Sessions}}<a class="nav-link" href="/chat/{{.}}" {{if eq . $.Session}}aria-current="page"{{end}}><svg class="icon" aria-hidden="true"><use href="#chat"/></svg><span>{{.}}</span></a>{{else}}<p class="note">{{if $.ChatListUnavailable}}Chat list unavailable.{{else}}No chats yet.{{end}}</p>{{end}}
+        {{range .Sessions}}<a class="nav-link" href="/chat/{{.}}{{if $.After}}?after={{$.After}}{{end}}" {{if eq . $.Session}}aria-current="page"{{end}}><svg class="icon" aria-hidden="true"><use href="#chat"/></svg><span>{{.}}</span></a>{{else}}<p class="note">{{if $.ChatListUnavailable}}Chat list unavailable.{{else if $.After}}No more chats.{{else}}No chats yet.{{end}}</p>{{end}}
       </div>
+      {{if .After}}<a class="nav-link" href="{{.Path}}">First page</a>{{end}}
+      {{if .Next}}<a class="nav-link" href="{{.Path}}?after={{.Next}}">More chats</a>{{end}}
     </nav>
     <div class="rail-bottom"><a class="nav-link" href="/settings" {{if .Settings}}aria-current="page"{{end}}><svg class="icon" aria-hidden="true"><use href="#sliders"/></svg>Settings</a></div>
   </aside>

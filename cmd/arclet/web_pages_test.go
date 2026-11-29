@@ -1,6 +1,8 @@
 package main
 
 import (
+	"bytes"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -105,6 +107,53 @@ func TestWebPagesSettingsWithoutHistory(t *testing.T) {
 				t.Fatalf("settings did not isolate the failed history read; calls %v", calls)
 			}
 		})
+	}
+}
+
+func TestWebPagesChatPagination(t *testing.T) {
+	var calls []string
+	client := &http.Client{Transport: webFixtureTransport(func(r *http.Request) (*http.Response, error) {
+		path := r.Method + " " + r.URL.RequestURI()
+		calls = append(calls, path)
+		var ids []string
+		switch path {
+		case "GET /sessions?after=":
+			for i := 1; i <= sessionPageSize; i++ {
+				ids = append(ids, fmt.Sprintf("chat-%02d", i))
+			}
+		case "GET /sessions?after=chat-50":
+			ids = []string{"chat-51"}
+		default:
+			return nil, fmt.Errorf("unexpected gateway call %s", path)
+		}
+		body, err := json.Marshal(ids)
+		if err != nil {
+			return nil, err
+		}
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(bytes.NewReader(body))}, nil
+	})}
+	h := newWebPages(client)
+	get := func(path string, status int) string {
+		t.Helper()
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil))
+		if w.Code != status {
+			t.Errorf("%s: HTTP %d, want %d", path, w.Code, status)
+		}
+		return w.Body.String()
+	}
+	first := get("/", http.StatusOK)
+	if !strings.Contains(first, `href="/?after=chat-50"`) || strings.Contains(first, `/chat/chat-51`) {
+		t.Error("first page did not offer the next cursor")
+	}
+	second := get("/?after=chat-50", http.StatusOK)
+	if !strings.Contains(second, `href="/chat/chat-51?after=chat-50"`) || !strings.Contains(second, ">First page</a>") || strings.Contains(second, ">More chats</a>") {
+		t.Error("last page did not render the extra chat and a way back")
+	}
+	get("/?after=not.valid", http.StatusBadRequest)
+	get("/?after=chat-50&after=chat-49", http.StatusBadRequest)
+	if !slices.Equal(calls, []string{"GET /sessions?after=", "GET /sessions?after=chat-50"}) {
+		t.Errorf("unexpected gateway reads: %v", calls)
 	}
 }
 
