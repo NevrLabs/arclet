@@ -156,23 +156,39 @@ func doctorChecks(ctx context.Context) []check {
 		}
 	}
 
-	// Provider endpoint/model and the plaintext-secret rule (shared with serve).
-	client, name, err := providerCheck()
-	info := ""
-	if err == nil {
-		info = "model " + client.Model
-	}
-	add("provider", info, err)
+	if named, err := namedModelMode(); named {
+		if err == nil && home == "" {
+			err = errSkipped
+		}
+		if err == nil {
+			_, _, err = loadModelCatalog(ctx, pool, home)
+		}
+		if err != nil {
+			add("provider", "", err)
+			add("provider secret", "", errSkipped)
+		} else {
+			add("provider", "named catalog", nil)
+			add("provider secret", "checked with named catalog", nil)
+		}
+	} else {
+		// Legacy endpoint, model and plaintext-secret rules are shared with serve.
+		client, name, err := providerCheck()
+		info := ""
+		if err == nil {
+			info = "model " + client.Model
+		}
+		add("provider", info, err)
 
-	// The stored provider secret must match this endpoint and decrypt.
-	switch {
-	case err != nil || (name != "" && (pool == nil || key == nil)):
-		add("provider secret", "", errSkipped)
-	case name == "":
-		add("provider secret", "not set", nil)
-	default:
-		_, err := secrets.Resolve(ctx, pool, key, name, client.Endpoint, plaintextSecretAllowed())
-		add("provider secret", name+" bound", err)
+		// The stored provider secret must match this endpoint and decrypt.
+		switch {
+		case err != nil || (name != "" && (pool == nil || key == nil)):
+			add("provider secret", "", errSkipped)
+		case name == "":
+			add("provider secret", "not set", nil)
+		default:
+			_, err := secrets.Resolve(ctx, pool, key, name, client.Endpoint, plaintextSecretAllowed())
+			add("provider secret", name+" bound", err)
+		}
 	}
 
 	// Gateway: socket present and answering GET /sessions.

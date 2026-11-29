@@ -87,6 +87,18 @@ func decodeModelPair(raw json.RawMessage) (modelPair, bool) {
 	return pair, ok
 }
 
+func namedModelMode() (bool, error) {
+	if _, named := os.LookupEnv("ARCLET_MODELS"); !named {
+		return false, nil
+	}
+	for _, name := range []string{"ARCLET_ENDPOINT", "ARCLET_MODEL", "ARCLET_PROVIDER_SECRET"} {
+		if _, set := os.LookupEnv(name); set {
+			return true, errors.New("ARCLET_MODELS is mutually exclusive with ARCLET_ENDPOINT, ARCLET_MODEL, and ARCLET_PROVIDER_SECRET")
+		}
+	}
+	return true, nil
+}
+
 func loadModelCatalog(ctx context.Context, pool *pgxpool.Pool, home string) (engine.ModelRegistry, modelCatalog, error) {
 	var catalog modelCatalog
 	path := os.Getenv("ARCLET_MODELS")
