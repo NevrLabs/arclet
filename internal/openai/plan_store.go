@@ -27,13 +27,14 @@ var (
 )
 
 type planRecord struct {
-	Version  int       `json:"version"`
-	HostID   string    `json:"host_id"`
-	ClientID string    `json:"client_id,omitempty"`
-	Subject  string    `json:"subject,omitempty"`
-	Access   string    `json:"access_token,omitempty"`
-	Refresh  string    `json:"refresh_token,omitempty"`
-	Expires  time.Time `json:"expires"`
+	Version        int       `json:"version"`
+	HostID         string    `json:"host_id"`
+	ClientID       string    `json:"client_id,omitempty"`
+	Subject        string    `json:"subject,omitempty"`
+	Access         string    `json:"access_token,omitempty"`
+	Refresh        string    `json:"refresh_token,omitempty"`
+	Expires        time.Time `json:"expires"`
+	RenewalPending bool      `json:"renewal_pending,omitempty"`
 }
 
 // A planStore is usable only inside withPlanStore, while its lock is held.
@@ -120,11 +121,17 @@ func (r planRecord) valid() bool {
 	if r.Version != 1 || !validPlanToken(r.HostID) || len(r.HostID) > 128 {
 		return false
 	}
+	empty := r.Access == "" && r.Refresh == "" && r.Expires.IsZero()
 	if r.ClientID == "" {
-		return r.Subject == "" && r.Access == "" && r.Refresh == "" && r.Expires.IsZero()
+		return !r.RenewalPending && r.Subject == "" && empty
 	}
-	return validPlanClientID(r.ClientID) && strings.TrimSpace(r.Subject) != "" && !strings.ContainsRune(r.Subject, 0) &&
-		validPlanToken(r.Access) && validPlanToken(r.Refresh) && !r.Expires.IsZero()
+	if !validPlanClientID(r.ClientID) || strings.TrimSpace(r.Subject) == "" || strings.ContainsRune(r.Subject, 0) {
+		return false
+	}
+	if r.RenewalPending {
+		return empty
+	}
+	return validPlanToken(r.Access) && validPlanToken(r.Refresh) && !r.Expires.IsZero()
 }
 
 func (s *planStore) saveGrant(clientID string, grant planGrant) error {
@@ -137,6 +144,7 @@ func (s *planStore) saveGrant(clientID string, grant planGrant) error {
 	next := s.record
 	next.ClientID, next.Subject = clientID, grant.subject
 	next.Access, next.Refresh, next.Expires = grant.access, grant.refresh, grant.expires.UTC()
+	next.RenewalPending = false
 	return s.replace(next)
 }
 
