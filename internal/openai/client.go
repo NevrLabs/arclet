@@ -171,6 +171,17 @@ func (c Client) Open(ctx context.Context, input json.RawMessage) (io.ReadCloser,
 		return nil, badInput
 	}
 
+	if err := engine.RecheckModelContext(ctx, in.Messages, in.Tools); err != nil {
+		return nil, err
+	}
+	s, err := c.openSSE(ctx, u, payload)
+	if err != nil {
+		return nil, err
+	}
+	return s, nil
+}
+
+func (c Client) openSSE(ctx context.Context, u secrets.ProviderEndpoint, payload []byte) (*stream, error) {
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, u.URL(), bytes.NewReader(payload))
 	if err != nil {
@@ -181,10 +192,6 @@ func (c Client) Open(ctx context.Context, input json.RawMessage) (io.ReadCloser,
 	req.Header.Set("Accept", "text/event-stream")
 	if c.APIKey != "" {
 		req.Header.Set("Authorization", "Bearer "+c.APIKey)
-	}
-	if err := engine.RecheckModelContext(ctx, in.Messages, in.Tools); err != nil {
-		cancel()
-		return nil, err
 	}
 	resp, err := httpClient.Do(req)
 	if err != nil {
@@ -227,6 +234,7 @@ type stream struct {
 	terminal     error
 	calls        []ToolCall
 	finishReason string
+	decode       func([]byte) (string, error)
 }
 
 // FinishedText reports a normal text finish after Read returned EOF. A
@@ -318,7 +326,11 @@ func (s *stream) next() (string, error) {
 				return "", errors.New("openai: provider error")
 			}
 			if len(data) != 0 {
-				return s.decodeEvent(data[:len(data)-1])
+				data = data[:len(data)-1]
+				if s.decode != nil {
+					return s.decode(data)
+				}
+				return s.decodeEvent(data)
 			}
 			size, event = 0, ""
 			continue

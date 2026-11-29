@@ -75,21 +75,29 @@ func NewModelRegistry(ctx context.Context, pool *pgxpool.Pool, key []byte, allow
 	// Own the key bytes; the operator may clear its startup buffer.
 	ownedKey := slices.Clone(key)
 	for _, p := range providers {
-		if !validNamedID(p.ID) || p.Wire != "openai-chat" || r.providers[p.ID] != nil || len(p.Models) < 1 || len(p.Models) > remaining {
+		if !validNamedID(p.ID) || r.providers[p.ID] != nil || len(p.Models) < 1 || len(p.Models) > remaining {
+			return nil, badCatalog
+		}
+		var path string
+		switch p.Wire {
+		case "openai-chat":
+			path = "/chat/completions"
+		case "openai-responses":
+			path = "/responses"
+		default:
 			return nil, badCatalog
 		}
 		remaining -= len(p.Models)
-		const chatPath = "/chat/completions"
 		base, err := ParseEndpoint(p.BaseURL)
 		if err != nil || strings.ContainsAny(p.BaseURL, "?#") {
 			return nil, errors.New("openai: invalid named provider base URL")
 		}
 		u, err := url.Parse(base.URL())
-		if err != nil || strings.HasSuffix(strings.TrimRight(u.Path, "/"), chatPath) {
+		if err != nil || strings.HasSuffix(strings.TrimRight(u.Path, "/"), path) {
 			return nil, errors.New("openai: invalid named provider base URL")
 		}
 		origin := u.Scheme + "://" + u.Host
-		endpoint := strings.TrimRight(base.URL(), "/") + chatPath
+		endpoint := strings.TrimRight(base.URL(), "/") + path
 		var resolve func(context.Context) (string, error)
 		if p.SecretName != "" {
 			if !validNamedID(p.SecretName) || pool == nil {
@@ -108,7 +116,9 @@ func NewModelRegistry(ctx context.Context, pool *pgxpool.Pool, key []byte, allow
 			}
 			client := Client{Endpoint: endpoint, Model: m.ID}
 			var opener engine.Model = client
-			if resolve != nil {
+			if p.Wire == "openai-responses" {
+				opener = responsesClient{client: client, resolve: resolve}
+			} else if resolve != nil {
 				opener = namedOpener{client, resolve}
 			}
 			models[m.ID] = engine.ModelTarget{Wire: p.Wire, Origin: origin, ContextTokens: m.ContextTokens, Opener: opener}
