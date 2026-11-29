@@ -1,0 +1,74 @@
+package main
+
+import (
+	"bytes"
+	_ "embed"
+	"html/template"
+	"net/http"
+	"strings"
+)
+
+//go:embed web_pages.html
+var webPageSource string
+
+var webPageTemplate = template.Must(template.New("web").Parse(webPageSource))
+
+type webPage struct {
+	Title, Session string
+	Sessions       []string
+	Turns          []turn
+	Settings       bool
+	Connected      bool
+}
+
+// newWebPages is the read-only UI projection. It has no listener or CLI caller.
+func newWebPages(gateway *http.Client) http.Handler {
+	client := *gateway
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	mux := http.NewServeMux()
+	page := func(w http.ResponseWriter, r *http.Request) {
+		const base = "http://arclet"
+		v := webPage{Title: "Chats", Session: r.PathValue("session"), Settings: r.URL.Path == "/settings"}
+		if v.Session != "" && !validID(v.Session) {
+			http.Error(w, "Invalid session", http.StatusBadRequest)
+			return
+		}
+		unavailable := func() { http.Error(w, "Gateway unavailable", http.StatusServiceUnavailable) }
+		read := func(path string, out any) error {
+			return exchange(r.Context(), &client, http.MethodGet, base+path, nil, out)
+		}
+		if err := read("/sessions?after=", &v.Sessions); err != nil || len(v.Sessions) > sessionPageSize {
+			unavailable()
+			return
+		}
+		for _, id := range v.Sessions {
+			if !validID(id) {
+				unavailable()
+				return
+			}
+		}
+		if v.Settings {
+			v.Title = "Settings"
+			var status statusReport
+			v.Connected = read("/status", &status) == nil && status.Runtime != ""
+		} else if v.Session != "" {
+			v.Title = strings.ReplaceAll(v.Session, "-", " ")
+			if err := read("/session/"+v.Session, &v.Turns); err != nil {
+				unavailable()
+				return
+			}
+		}
+		var body bytes.Buffer
+		if err := webPageTemplate.Execute(&body, v); err != nil {
+			http.Error(w, "Cannot render page", http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-store")
+		_, _ = w.Write(body.Bytes())
+	}
+	mux.HandleFunc("GET /{$}", page)
+	mux.HandleFunc("GET /chat/{session}", page)
+	mux.HandleFunc("GET /settings", page)
+	return mux
+}
