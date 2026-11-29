@@ -5,6 +5,7 @@ import (
 	_ "embed"
 	"html/template"
 	"net/http"
+	"slices"
 	"strings"
 )
 
@@ -14,11 +15,12 @@ var webPageSource string
 var webPageTemplate = template.Must(template.New("web").Parse(webPageSource))
 
 type webPage struct {
-	Title, Session string
-	Sessions       []string
-	Turns          []turn
-	Settings       bool
-	Connected      bool
+	Title, Session      string
+	Sessions            []string
+	Turns               []turn
+	Settings            bool
+	Connected           bool
+	ChatListUnavailable bool
 }
 
 // newWebPages is the read-only UI projection. It has no listener or CLI caller.
@@ -37,15 +39,14 @@ func newWebPages(gateway *http.Client) http.Handler {
 		read := func(path string, out any) error {
 			return exchange(r.Context(), &client, http.MethodGet, base+path, nil, out)
 		}
-		if err := read("/sessions?after=", &v.Sessions); err != nil || len(v.Sessions) > sessionPageSize {
-			unavailable()
-			return
-		}
-		for _, id := range v.Sessions {
-			if !validID(id) {
+		err := read("/sessions?after=", &v.Sessions)
+		v.ChatListUnavailable = err != nil || len(v.Sessions) > sessionPageSize || slices.ContainsFunc(v.Sessions, func(id string) bool { return !validID(id) })
+		if v.ChatListUnavailable {
+			if !v.Settings {
 				unavailable()
 				return
 			}
+			v.Sessions = nil
 		}
 		if v.Settings {
 			v.Title = "Settings"

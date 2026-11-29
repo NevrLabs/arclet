@@ -74,6 +74,40 @@ func TestWebPagesReadOnly(t *testing.T) {
 	}
 }
 
+func TestWebPagesSettingsWithoutHistory(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		status int
+		label  string
+	}{
+		{"connected", http.StatusOK, "Connected"},
+		{"unavailable", http.StatusServiceUnavailable, "Unavailable"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var calls []string
+			client := &http.Client{Transport: webFixtureTransport(func(r *http.Request) (*http.Response, error) {
+				calls = append(calls, r.URL.RequestURI())
+				status, body := http.StatusServiceUnavailable, `{"error":"fixture system detail"}`
+				if r.URL.Path == "/status" && tc.status == http.StatusOK {
+					status, body = tc.status, `{"runtime":"fixture-instance"}`
+				}
+				return &http.Response{StatusCode: status, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(body))}, nil
+			})}
+			h := newWebPages(client)
+			w := httptest.NewRecorder()
+			h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/settings", nil))
+			if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), ">"+tc.label+"</dd>") {
+				t.Fatalf("settings did not show gateway health independently: HTTP %d; calls %v", w.Code, calls)
+			}
+			if !slices.Equal(calls, []string{"/sessions?after=", "/status"}) ||
+				!strings.Contains(w.Body.String(), "Chat list unavailable.") ||
+				strings.Contains(w.Body.String(), "fixture system detail") {
+				t.Fatalf("settings did not isolate the failed history read; calls %v", calls)
+			}
+		})
+	}
+}
+
 func captureWebPage(t *testing.T, filename, page string) {
 	t.Helper()
 	dir := os.Getenv("ARCLET_TEST_WEB_CAPTURE")
