@@ -26,7 +26,7 @@ type webPage struct {
 	ChatListUnavailable bool
 }
 
-// newWebPages is the read-only UI projection. It has no listener or CLI caller.
+// newWebPages is the read-only UI projection behind browser authentication.
 func newWebPages(gateway *http.Client) http.Handler {
 	client := *gateway
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }

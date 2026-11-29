@@ -24,7 +24,6 @@ type webSession struct {
 }
 
 // webAuth owns one front door's login state. Restart invalidates every session.
-// It currently has no listener or CLI caller.
 type webAuth struct {
 	host, origin string
 	secure       bool
@@ -50,6 +49,14 @@ func (a *webAuth) issueCode() string {
 	a.code = newID()
 	a.codeEnds = a.now().Add(webCodeLifetime)
 	return a.code
+}
+
+func (a *webAuth) revokeAll() {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	clear(a.sessions)
+	a.code = ""
+	a.codeEnds = time.Time{}
 }
 
 func (s webSession) expired(now time.Time) bool {
