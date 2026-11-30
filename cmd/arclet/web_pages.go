@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	_ "embed"
+	"errors"
 	"html/template"
 	"net/http"
 	"net/url"
@@ -13,10 +14,24 @@ import (
 //go:embed web_pages.html
 var webPageSource string
 
-var webPageTemplate = template.Must(template.New("web").Parse(webPageSource))
+var webPageTemplate = template.Must(template.New("web").Funcs(template.FuncMap{"webTurnID": webTurnID}).Parse(webPageSource))
+
+func webTurnID(id string) bool {
+	return validID(id) && !strings.HasPrefix(id, "sched-") && !strings.HasPrefix(id, "msg-")
+}
+
+func webTurnState(state string) bool {
+	switch state {
+	case "ready", "running", "waiting", "sleeping", "done", "faulted", "cancelled":
+		return true
+	default:
+		return false
+	}
+}
 
 type webPage struct {
 	Title, Session      string
+	Request             string
 	After, Next         string
 	Path                string
 	Sessions            []string
@@ -38,6 +53,11 @@ func newWebPages(gateway *http.Client) http.Handler {
 			http.Error(w, "Invalid session", http.StatusBadRequest)
 			return
 		}
+		v.Request = r.PathValue("request")
+		if v.Request != "" && !webTurnID(v.Request) {
+			http.Error(w, "Invalid request", http.StatusBadRequest)
+			return
+		}
 		query, err := url.ParseQuery(r.URL.RawQuery)
 		v.After = query.Get("after")
 		if err != nil || len(query["after"]) > 1 || (v.After != "" && !validID(v.After)) {
@@ -48,10 +68,23 @@ func newWebPages(gateway *http.Client) http.Handler {
 		read := func(path string, out any) error {
 			return exchange(r.Context(), &client, http.MethodGet, base+path, nil, out)
 		}
+		if v.Request != "" {
+			var result turn
+			err := read("/session/"+v.Session+"/"+v.Request, &result)
+			if errors.Is(err, gatewayStatus(http.StatusNotFound)) {
+				http.Error(w, "Turn not found. Do not resend if the submission was uncertain.", http.StatusNotFound)
+				return
+			}
+			if err != nil || result.Request != v.Request || !webTurnState(result.State) {
+				unavailable()
+				return
+			}
+			v.Turns = []turn{result}
+		}
 		err = read("/sessions?after="+url.QueryEscape(v.After), &v.Sessions)
 		v.ChatListUnavailable = err != nil || len(v.Sessions) > sessionPageSize || slices.ContainsFunc(v.Sessions, func(id string) bool { return !validID(id) })
 		if v.ChatListUnavailable {
-			if !v.Settings {
+			if !v.Settings && v.Request == "" {
 				unavailable()
 				return
 			}
@@ -65,9 +98,11 @@ func newWebPages(gateway *http.Client) http.Handler {
 			v.Connected = read("/status", &status) == nil && status.Runtime != ""
 		} else if v.Session != "" {
 			v.Title = strings.ReplaceAll(v.Session, "-", " ")
-			if err := read("/session/"+v.Session, &v.Turns); err != nil {
-				unavailable()
-				return
+			if v.Request == "" {
+				if err := read("/session/"+v.Session, &v.Turns); err != nil {
+					unavailable()
+					return
+				}
 			}
 		}
 		var body bytes.Buffer
@@ -81,6 +116,7 @@ func newWebPages(gateway *http.Client) http.Handler {
 	}
 	mux.HandleFunc("GET /{$}", page)
 	mux.HandleFunc("GET /chat/{session}", page)
+	mux.HandleFunc("GET /chat/{session}/turn/{request}", page)
 	mux.HandleFunc("GET /settings", page)
 	return mux
 }

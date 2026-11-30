@@ -82,10 +82,11 @@ a { color: var(--accent); }
       <p class="note">Runtime settings are managed in the CLI.</p>
     </section>
     {{else}}
+    {{if .Request}}<div class="lane"><a href="/chat/{{.Session}}{{if .After}}?after={{.After}}{{end}}">Back to chat</a></div>{{end}}
     <section class="lane chat-content" aria-labelledby="title" hx-disable>
       {{range .Turns}}
       {{if .Prompt}}<article class="user"><span class="sr-only">You</span><p class="message">{{.Prompt}}</p></article>{{end}}
-      <article class="assistant"><span class="mark"><svg class="icon" aria-hidden="true"><use href="#logo"/></svg></span><div><strong>Arclet</strong><p class="message">{{if .Text}}{{.Text}}{{else if .Error}}{{.Error}}{{else}}{{.State}}{{end}}</p></div></article>
+      <article class="assistant"><span class="mark"><svg class="icon" aria-hidden="true"><use href="#logo"/></svg></span><div><strong>Arclet</strong><p class="message">{{if .Text}}{{.Text}}{{else if .Error}}{{.Error}}{{else}}{{.State}}{{end}}</p>{{if and (not $.Request) (webTurnID .Request)}}<a href="/chat/{{$.Session}}/turn/{{.Request}}{{if $.After}}?after={{$.After}}{{end}}">View turn</a>{{end}}</div></article>
       {{else}}<p class="note">{{if .Session}}No turns in this chat yet.{{else}}Select a chat to read its history.{{end}}</p>{{end}}
     </section>
     <p class="lane note chat-footer">To continue a chat, use Bubble Tea or Stellarc. Sending from the browser is not enabled yet.</p>
