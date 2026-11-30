@@ -55,7 +55,16 @@ func TestWebAuthBoundary(t *testing.T) {
 	if strings.Contains(loginPage.Body.String(), code) || len(loginPage.Result().Cookies()) != 0 {
 		t.Fatal("GET login echoed or consumed authorization material")
 	}
+	if loginPage.Header().Get("Referrer-Policy") != "no-referrer" {
+		t.Fatal("query-bearing login page must not send a referrer")
+	}
+	canonical := request("GET", "/login", host, "", nil, nil)
+	if canonical.Header().Get("Referrer-Policy") != "same-origin" {
+		t.Fatal("canonical login page must preserve the browser form Origin without sending cross-origin referrers")
+	}
 	status(request("POST", "/login", host, "https://other.invalid", form, nil), 403, "foreign login origin")
+	status(request("POST", "/login", host, "null", form, nil), 403, "opaque login origin")
+	status(request("POST", "/login", host, "", form, nil), 403, "missing login origin")
 
 	// The two exchanges compete for the same code. Exactly one may log in.
 	var replies [2]*httptest.ResponseRecorder

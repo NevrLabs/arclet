@@ -117,6 +117,11 @@ func (a *webAuth) handler(app http.Handler) http.Handler {
 		if r.URL.Path == "/login" {
 			switch r.Method {
 			case http.MethodGet, http.MethodHead:
+				// A native form POST sends Origin: null with no-referrer.
+				// Share a referrer only within this origin and only for the canonical URL.
+				if r.URL.EscapedPath() == "/login" && r.URL.RawQuery == "" && !r.URL.ForceQuery {
+					w.Header().Set("Referrer-Policy", "same-origin")
+				}
 				w.Header().Set("Content-Type", "text/html; charset=utf-8")
 				_, _ = io.WriteString(w, loginPage)
 			case http.MethodPost:
