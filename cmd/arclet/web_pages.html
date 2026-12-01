@@ -37,6 +37,11 @@ a { color: var(--accent); }
 .note { color: var(--muted); font-size: .83rem; }
 .chat-footer { border-top: 1px solid var(--line); padding-block: 12px 18px; }
 .settings h2 { font-size: .94rem; margin: 0 0 5px; font-weight: 650; }
+.model-settings { margin-top: 26px; }
+.model-settings select, .model-settings button { max-width: 100%; min-height: 44px; font: inherit; border: 1px solid var(--muted); border-radius: 8px; padding: 6px 10px; }
+.model-settings select { background: var(--canvas); color: var(--ink); }
+.model-settings button { background: var(--accent); color: white; border-color: var(--accent); }
+.model-settings dd { overflow-wrap: anywhere; }
 .rows { border-top: 1px solid var(--line); margin: 0; }
 .row { display: flex; flex-wrap: wrap; gap: 6px 16px; align-items: center; justify-content: space-between; border-bottom: 1px solid var(--line); padding: 12px 0; }
 .row dt { font-weight: 600; font-size: .87rem; }
@@ -68,18 +73,42 @@ a { color: var(--accent); }
       <div class="thread-list">
         {{range .Sessions}}<a class="nav-link" href="/chat/{{.}}{{if $.After}}?after={{$.After}}{{end}}" {{if eq . $.Session}}aria-current="page"{{end}}><svg class="icon" aria-hidden="true"><use href="#chat"/></svg><span>{{.}}</span></a>{{else}}<p class="note">{{if $.ChatListUnavailable}}Chat list unavailable.{{else if $.After}}No more chats.{{else}}No chats yet.{{end}}</p>{{end}}
       </div>
-      {{if .After}}<a class="nav-link" href="{{.Path}}">First page</a>{{end}}
-      {{if .Next}}<a class="nav-link" href="{{.Path}}?after={{.Next}}">More chats</a>{{end}}
+      {{if .After}}<a class="nav-link" href="{{if .Settings}}/settings{{else}}{{.Path}}{{end}}">First page</a>{{end}}
+      {{if .Next}}<a class="nav-link" href="{{if .Settings}}/settings{{else}}{{.Path}}{{end}}?after={{.Next}}">More chats</a>{{end}}
     </nav>
     <div class="rail-bottom"><a class="nav-link" href="/settings" {{if .Settings}}aria-current="page"{{end}}><svg class="icon" aria-hidden="true"><use href="#sliders"/></svg>Settings</a></div>
   </aside>
   <main class="workspace">
-    <header class="topbar"><h1 id="title">{{.Title}}</h1><span class="badge">Read-only</span></header>
+    <header class="topbar"><h1 id="title">{{.Title}}</h1>{{if not .Model}}<span class="badge">Read-only</span>{{end}}</header>
     {{if .Settings}}
     <section class="lane settings" aria-labelledby="title">
       <h2>Connection</h2>
-      <dl class="rows"><div class="row"><dt>Gateway</dt>{{if .Connected}}<dd class="connected">Connected</dd>{{else}}<dd>Unavailable</dd>{{end}}</div></dl>
+      <dl class="rows"><div class="row"><dt>Gateway</dt>{{if .Connected}}<dd class="connected">Connected</dd>{{else}}<dd>Unavailable</dd>{{end}}</div><div class="row"><dt>Web client version</dt><dd>{{.WebVersion}}</dd></div></dl>
       <p class="note">Runtime settings are managed in the CLI.</p>
+      {{if .Session}}<section class="model-settings" aria-labelledby="model-title">
+        <h2 id="model-title">Model for this chat</h2>
+        <p id="model-scope" class="note">Applies to future turns in {{.Session}}.</p>
+        {{if .Model}}{{with .Model}}
+        <dl class="rows">
+          <div class="row"><dt>Saved</dt><dd>{{if .Saved}}{{.Saved.Provider}} · {{.Saved.Model}}{{else}}Use gateway default{{end}}</dd></div>
+          <div class="row"><dt>Effective</dt><dd>{{if .Effective}}{{.Effective.Provider}} · {{.Effective.Model}}{{else}}Unavailable{{end}}</dd></div>
+        </dl>
+        <form method="post" action="/settings/{{$.Session}}">
+          <input type="hidden" name="csrf" value="{{$.CSRF}}">
+          <div class="row"><label for="model-choice">Model selection</label>
+            <select id="model-choice" name="choice" aria-describedby="model-scope">
+              {{if eq .Status "unavailable"}}<option value="" selected disabled>Saved model unavailable</option>{{end}}
+              <option value="inherit" {{if eq .Status "inherited"}}selected{{end}}>Use gateway default</option>
+              {{$saved := .Saved}}
+              {{range .Providers}}{{$provider := .ID}}<optgroup label="{{$provider}}">
+                {{range .Models}}<option value="{{$provider}}:{{.ID}}" {{if and $saved (eq $saved.Provider $provider) (eq $saved.Model .ID)}}selected{{end}}>{{.Label}}</option>{{end}}
+              </optgroup>{{end}}
+            </select>
+          </div>
+          <p><button type="submit">Save model</button></p>
+        </form>
+        {{end}}{{else}}<p class="note" role="status">{{.ModelNote}}</p>{{end}}
+      </section>{{else}}<p class="note">Open an existing chat to change its model.</p>{{end}}
     </section>
     {{else}}
     {{if .Request}}<div class="lane"><a href="/chat/{{.Session}}{{if .After}}?after={{.After}}{{end}}">Back to chat</a></div>{{end}}
@@ -89,7 +118,7 @@ a { color: var(--accent); }
       <article class="assistant"><span class="mark"><svg class="icon" aria-hidden="true"><use href="#logo"/></svg></span><div><strong>Arclet</strong><p class="message">{{if .Text}}{{.Text}}{{else if .Error}}{{.Error}}{{else}}{{.State}}{{end}}</p>{{if and (not $.Request) (webTurnID .Request)}}<a href="/chat/{{$.Session}}/turn/{{.Request}}{{if $.After}}?after={{$.After}}{{end}}">View turn</a>{{end}}</div></article>
       {{else}}<p class="note">{{if .Session}}No turns in this chat yet.{{else}}Select a chat to read its history.{{end}}</p>{{end}}
     </section>
-    <p class="lane note chat-footer">To continue a chat, use Bubble Tea or Stellarc. Sending from the browser is not enabled yet.</p>
+    <p class="lane note chat-footer">{{if and .Session (not .Request)}}<a href="/settings/{{.Session}}">Model settings</a> · {{end}}To continue a chat, use Bubble Tea or Stellarc. Sending from the browser is not enabled yet.</p>
     {{end}}
   </main>
 </div>
