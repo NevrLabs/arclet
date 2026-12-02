@@ -201,7 +201,7 @@ func toolDeclaration(name, description string, schema json.RawMessage) any {
 	return map[string]any{"type": "function", "function": fn}
 }
 
-func (e *Engine) toolDecls(memoryAllowed bool) ([]any, map[string]string) {
+func (e *Engine) toolDecls(memoryAllowed bool, rules []ToolRule) ([]any, map[string]string) {
 	var out []any
 	offered := make(map[string]string)
 	mcp := e.mcpSnapshot()
@@ -213,6 +213,13 @@ func (e *Engine) toolDecls(memoryAllowed bool) ([]any, map[string]string) {
 			t, _ = e.builtinTool(name)
 		}
 		if authority := t.authority(); authority != "" {
+			switch toolDecision(rules, name, t) {
+			case ToolApproved:
+			case ToolAsk:
+				authority = askOffer + authority
+			default:
+				continue
+			}
 			out = append(out, toolDeclaration(name, t.Description, t.Schema))
 			offered[name] = authority
 		}
@@ -1300,7 +1307,7 @@ func (l *Lease) runTurn(ctx context.Context, t *task) error {
 			}), nil)
 		} else {
 			tool, _ := l.e.registeredTool(name)
-			if authority := st.Offered[name]; authority != "" && authority == tool.authority() {
+			if authority := st.Offered[name]; matchesToolOffer(authority, tool.authority()) {
 				// Validate the original argument string before Spawn stores it as JSONB.
 				if name == sessionRecallName && !validSessionRecallArgs(json.RawMessage(c.Function.Arguments)) {
 					addReply(sessionRecallInvalidReply)
@@ -1353,7 +1360,11 @@ func (l *Lease) runTurn(ctx context.Context, t *task) error {
 			return err
 		}
 	}
-	decls, offered := l.e.toolDecls(memory.WriteAllowed)
+	rules, err := l.e.SessionToolRules(ctx, l.Session)
+	if err != nil {
+		return err
+	}
+	decls, offered := l.e.toolDecls(memory.WriteAllowed, rules)
 	declareEditor, err := l.checkEditorDeclaration(ctx, t)
 	if err != nil {
 		return err

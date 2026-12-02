@@ -1239,11 +1239,14 @@ func serveApproval(w http.ResponseWriter, r *http.Request, e *engine.Engine) {
 		}
 		var review engine.WorkspaceWriteReview
 		var memory engine.MemoryReview
+		var call engine.ToolCallReview
 		var projection any
 		if json.Unmarshal(d.Review, &review) == nil && review.Valid() {
 			projection = review
 		} else if json.Unmarshal(d.Review, &memory) == nil && memory.Valid() {
 			projection = memory
+		} else if json.Unmarshal(d.Review, &call) == nil && call.Valid() {
+			projection = call
 		} else {
 			var inert map[string]string
 			if json.Unmarshal(d.Review, &inert) != nil || len(inert) != 2 {

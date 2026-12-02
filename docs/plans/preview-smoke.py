@@ -556,7 +556,7 @@ def doctor_upgrade(binary, env, db, query, snapshot_schema):
     assert len(before[1].splitlines()) == 4 and len(before[2][0].splitlines()) == 2
     hint = 'run arclet migrate --plan, then arclet migrate'
     migration_dir = Path(__file__).resolve().parents[2] / 'internal/engine/migrations'
-    pending = ['0005_task_created_at.sql', '0006_messaging.sql', '0007_context_event.sql', '0008_memory.sql', '0009_skill_selection.sql', '0010_definition_candidates.sql', '0011_session_search.sql', '0012_secret_origin.sql', '0013_session_model.sql', '0014_workspace_undo.sql', '0015_tool_source.sql']
+    pending = ['0005_task_created_at.sql', '0006_messaging.sql', '0007_context_event.sql', '0008_memory.sql', '0009_skill_selection.sql', '0010_definition_candidates.sql', '0011_session_search.sql', '0012_secret_origin.sql', '0013_session_model.sql', '0014_workspace_undo.sql', '0015_tool_source.sql', '0016_session_tool_rule.sql']
     expected_plan = ['apply ' + name for name in pending]
     plan, stderr = cli('migrate', '--plan')
     assert plan.splitlines() == expected_plan and not stderr, 'v4 plan did not list exactly the pending migrations'
@@ -800,7 +800,7 @@ def migration_smoke(binary, home, pg, connection, dsn, query, mode=None):
             JOIN arclet_core.submission u ON u.task_id=t.id JOIN arclet_core.entry e ON e.session_id=s.id
             JOIN arclet_core.outbox o ON o.entry_id=e.id"""
         before = query(rows, legacy)
-        current_version = 15
+        current_version = 16
         current_versions = ','.join(map(str, range(1, current_version + 1)))
         plan = run(legacy, 'migrate', '--plan')
         assert all(f'{i:04}' in plan for i in range(1, current_version + 1))
