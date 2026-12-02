@@ -556,7 +556,7 @@ def doctor_upgrade(binary, env, db, query, snapshot_schema):
     assert len(before[1].splitlines()) == 4 and len(before[2][0].splitlines()) == 2
     hint = 'run arclet migrate --plan, then arclet migrate'
     migration_dir = Path(__file__).resolve().parents[2] / 'internal/engine/migrations'
-    pending = ['0005_task_created_at.sql', '0006_messaging.sql', '0007_context_event.sql', '0008_memory.sql', '0009_skill_selection.sql', '0010_definition_candidates.sql', '0011_session_search.sql', '0012_secret_origin.sql', '0013_session_model.sql', '0014_workspace_undo.sql']
+    pending = ['0005_task_created_at.sql', '0006_messaging.sql', '0007_context_event.sql', '0008_memory.sql', '0009_skill_selection.sql', '0010_definition_candidates.sql', '0011_session_search.sql', '0012_secret_origin.sql', '0013_session_model.sql', '0014_workspace_undo.sql', '0015_tool_source.sql']
     expected_plan = ['apply ' + name for name in pending]
     plan, stderr = cli('migrate', '--plan')
     assert plan.splitlines() == expected_plan and not stderr, 'v4 plan did not list exactly the pending migrations'
@@ -800,12 +800,14 @@ def migration_smoke(binary, home, pg, connection, dsn, query, mode=None):
             JOIN arclet_core.submission u ON u.task_id=t.id JOIN arclet_core.entry e ON e.session_id=s.id
             JOIN arclet_core.outbox o ON o.entry_id=e.id"""
         before = query(rows, legacy)
+        current_version = 15
+        current_versions = ','.join(map(str, range(1, current_version + 1)))
         plan = run(legacy, 'migrate', '--plan')
-        assert all(f'{i:04}' in plan for i in range(1, 15))
+        assert all(f'{i:04}' in plan for i in range(1, current_version + 1))
         assert query(f"SELECT to_regclass('{ledger}') IS NULL", legacy) == 't'
         run(legacy, 'serve', refusal='arclet migrate')
         run(legacy, 'migrate')
-        assert versions(legacy) == '1,2,3,4,5,6,7,8,9,10,11,12,13,14' and query(rows, legacy) == before
+        assert versions(legacy) == current_versions and query(rows, legacy) == before
         assert query("SELECT nextval('arclet_core.task_id_seq')", legacy) == '2'
         print('PASS: read-only plan; populated d94011d upgrade preserved six rows, cancellation marker and next task ID')
 
@@ -814,7 +816,7 @@ def migration_smoke(binary, home, pg, connection, dsn, query, mode=None):
         assert dump(fresh) == dump(legacy)
         for db in known[1:]:
             run(db, 'migrate')
-            assert versions(db) == '1,2,3,4,5,6,7,8,9,10,11,12,13,14' and dump(db) == dump(fresh)
+            assert versions(db) == current_versions and dump(db) == dump(fresh)
         print('PASS: all 8 known pre-ledger layouts converge to the fresh init pg_dump schema (excluding ledger)')
 
         drift = create('drift')
@@ -837,7 +839,7 @@ def migration_smoke(binary, home, pg, connection, dsn, query, mode=None):
         query('DROP TABLE arclet_core.schedule', fresh)
         for args in [('migrate', '--plan'), ('migrate',), ('serve',)]:
             run(fresh, *args, refusal='catalog drift after schema_version')
-        assert versions(fresh) == '1,2,3,4,5,6,7,8,9,10,11,12,13,14'
+        assert versions(fresh) == current_versions
         print('PASS: changed default before adoption and missing table after adoption refused by plan/apply/serve')
 
         invalid = create('invalid')
@@ -850,7 +852,7 @@ def migration_smoke(binary, home, pg, connection, dsn, query, mode=None):
         assert fingerprint(invalid) == before and query('SELECT request_id FROM arclet_core.submission', invalid) == 'old:id'
         print('PASS: failed hardening rolls back earlier DDL and the ledger without rewriting legacy IDs')
 
-        for sql, reason in [(f"INSERT INTO {ledger} (version, checksum) VALUES (15, repeat('0',64))", 'ahead'),
+        for sql, reason in [(f"INSERT INTO {ledger} (version, checksum) VALUES ({current_version + 1}, repeat('0',64))", 'ahead'),
                             (f"UPDATE {ledger} SET checksum=repeat('0',64) WHERE version=1", 'checksum'),
                             (f'DELETE FROM {ledger} WHERE version=2', 'gap')]:
             db = create(reason)
@@ -885,7 +887,7 @@ def migration_smoke(binary, home, pg, connection, dsn, query, mode=None):
                 for upgrade in upgrades:
                     result = upgrade.result()
                     assert result.returncode == 0, result.stderr
-        assert versions(race) == '1,2,3,4,5,6,7,8,9,10,11,12,13,14' and dump(race) == dump(legacy)
+        assert versions(race) == current_versions and dump(race) == dump(legacy)
         print('PASS: two observed advisory-lock waiters converge to one valid ledger')
     finally:
         for db in reversed(databases):

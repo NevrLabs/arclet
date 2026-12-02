@@ -24,16 +24,17 @@ import (
 )
 
 const (
-	mcpVersion    = "2025-06-18"
-	mcpFrameLimit = 64 << 10
-	mcpGrace      = 250 * time.Millisecond
+	mcpVersion        = "2025-06-18"
+	mcpFrameLimit     = 64 << 10
+	mcpGrace          = 250 * time.Millisecond
+	MaxMCPConfigBytes = 16 << 10
 )
 
 var (
-	mcpServerName    = regexp.MustCompile(`^[a-z0-9-]+$`)
+	mcpServerName    = regexp.MustCompile(`^[a-z0-9-]{1,32}$`)
 	mcpToolName      = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
 	mcpEnvName       = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
-	errMCPConfig     = errors.New("invalid ARCLET_MCP_STDIO")
+	errMCPConfig     = errors.New("invalid MCP tool source config")
 	errMCPInit       = errors.New("mcp initialize refused")
 	errMCPCatalog    = errors.New("mcp catalog refused")
 	errMCPCleanup    = errors.New("mcp process cleanup unconfirmed")
@@ -162,21 +163,32 @@ func mcpPath(v any, directory bool) (string, bool) {
 	return s, err == nil && (directory && st.IsDir() || !directory && st.Mode().IsRegular() && st.Mode().Perm()&0111 != 0)
 }
 
-func parseMCPConfig(raw string) (mcpConfig, error) {
-	var c mcpConfig
-	if len(raw) > 16<<10 {
+func ValidMCPSourceName(name string) bool { return mcpServerName.MatchString(name) }
+
+func ValidateMCPConfig(name string, raw []byte) error {
+	if len(raw) > MaxMCPConfigBytes {
+		return errMCPConfig
+	}
+	_, err := parseMCPConfig(name, raw)
+	return err
+}
+
+func parseMCPConfig(name string, raw []byte) (mcpConfig, error) {
+	c := mcpConfig{server: name}
+	// JSONB adds whitespace on readback; bound the compact config as well as stdin.
+	var compact bytes.Buffer
+	if !ValidMCPSourceName(name) || len(raw) > 2*MaxMCPConfigBytes || json.Compact(&compact, raw) != nil || compact.Len() > MaxMCPConfigBytes {
 		return c, errMCPConfig
 	}
-	v, ok := mcpJSON([]byte(raw))
+	v, ok := mcpJSON(compact.Bytes())
 	obj, _ := v.(mcpObject)
-	if !ok || !mcpFields(obj, "server", "command", "args", "cwd", "env_allow", "revision", "tools") {
+	if !ok || !mcpFields(obj, "command", "args", "cwd", "env_allow", "revision", "tools") {
 		return c, errMCPConfig
 	}
-	c.server, _ = obj["server"].(string)
 	c.revision, _ = obj["revision"].(string)
 	c.policy, _ = obj["tools"].(mcpObject)
 	c.command, ok = mcpPath(obj["command"], false)
-	if !ok || !mcpServerName.MatchString(c.server) || strings.TrimSpace(c.revision) == "" {
+	if !ok || strings.TrimSpace(c.revision) == "" {
 		return c, errMCPConfig
 	}
 	if c.cwd, ok = mcpPath(obj["cwd"], true); !ok {
@@ -285,30 +297,29 @@ func mcpValidator(schema mcpObject) func(json.RawMessage) bool {
 }
 
 // MCPStdio owns one configured server and one cancellable call slot.
-// ponytail: one total replacement and immutable offers; live revocation can
-// replace this latch if serving multiple generations becomes necessary.
+// ponytail: one automatic replacement per instance, with the same catalog.
 type MCPStdio struct {
 	gateway    context.Context
 	stop       context.Context
-	cancelStop context.CancelFunc
+	cancelStop context.CancelCauseFunc
 	admission  sync.Mutex
 	slot       chan struct{}
+	peer       *mcpPeer // writes hold admission and the slot (or precede publication)
 
 	// Owned by the slot after startup.
 	config             mcpConfig
-	peer               *mcpPeer
 	digest             [32]byte
 	nextID             int64
 	replaced, mismatch bool
 }
 
-func StartMCPStdio(ctx context.Context, raw string) (*MCPStdio, map[string]engine.Tool, error) {
-	cfg, err := parseMCPConfig(raw)
+func StartMCPStdio(ctx, gateway context.Context, name string, raw []byte) (*MCPStdio, map[string]engine.Tool, error) {
+	cfg, err := parseMCPConfig(name, raw)
 	if err != nil {
 		return nil, nil, err
 	}
-	stop, cancel := context.WithCancel(context.Background())
-	s := &MCPStdio{gateway: ctx, stop: stop, cancelStop: cancel, config: cfg, slot: make(chan struct{}, 1)}
+	stop, cancel := context.WithCancelCause(context.Background())
+	s := &MCPStdio{gateway: gateway, stop: stop, cancelStop: cancel, config: cfg, slot: make(chan struct{}, 1)}
 	digest, catalog, err := s.discover(ctx)
 	var tools map[string]engine.Tool
 	if err == nil {
@@ -319,7 +330,11 @@ func StartMCPStdio(ctx context.Context, raw string) (*MCPStdio, map[string]engin
 		err = engine.ErrMCPUnavailable
 	}
 	if err != nil {
-		return nil, nil, errors.Join(err, s.close(false))
+		if cleanup := s.close(false); cleanup != nil {
+			// Hand back custody so a later refresh cannot start a second peer.
+			return s, nil, errors.Join(err, cleanup)
+		}
+		return nil, nil, err
 	}
 	return s, tools, nil
 }
@@ -328,8 +343,19 @@ func (s *MCPStdio) stopped() bool { return s.stop.Err() != nil || s.gateway.Err(
 
 func (s *MCPStdio) StopAdmission() {
 	s.admission.Lock()
-	s.cancelStop()
+	s.cancelStop(engine.ErrMCPDrain)
 	s.admission.Unlock()
+}
+
+// Withdraw stops a source, not the gateway. Retire the peer before waiting
+// for the call slot so a sent read observes the usual peer-lost path.
+func (s *MCPStdio) Withdraw() {
+	s.admission.Lock()
+	defer s.admission.Unlock()
+	s.cancelStop(engine.ErrMCPWithdrawn)
+	if s.peer != nil {
+		s.peer.retire(errMCPIO, true)
+	}
 }
 
 func (s *MCPStdio) Close() error { return s.close(true) }
@@ -356,11 +382,13 @@ func (s *MCPStdio) discover(ctx context.Context) ([32]byte, []mcpObject, error) 
 		return zero, nil, engine.ErrMCPUnavailable
 	}
 	p, err := startMCPPeer(s.config)
+	if err == nil {
+		s.peer = p
+	}
 	s.admission.Unlock()
 	if err != nil {
 		return zero, nil, err
 	}
-	s.peer = p
 	init, err := s.request(ctx, "initialize", mcpObject{
 		"protocolVersion": mcpVersion, "capabilities": mcpObject{},
 		"clientInfo": mcpObject{"name": "Arclet", "version": "1"},
@@ -484,7 +512,10 @@ func (s *MCPStdio) call(attempt context.Context, name string, args json.RawMessa
 		if attempt.Err() != nil {
 			return context.Cause(attempt)
 		}
-		if s.stopped() || drain.Err() != nil {
+		if cause := context.Cause(s.stop); cause != nil {
+			return cause
+		}
+		if s.gateway.Err() != nil || drain.Err() != nil {
 			return engine.ErrMCPDrain
 		}
 		if ctx.Err() != nil {
@@ -541,6 +572,9 @@ func (s *MCPStdio) call(attempt context.Context, name string, args json.RawMessa
 		}
 	}
 	if err != nil {
+		if err == engine.ErrMCPUnavailable && context.Cause(s.stop) == engine.ErrMCPWithdrawn {
+			return nil, engine.ErrMCPWithdrawn // withdrawal won before the pipe write
+		}
 		return nil, err
 	}
 	return mcpProject(raw)

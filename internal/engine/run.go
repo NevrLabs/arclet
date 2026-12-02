@@ -526,33 +526,59 @@ func reservedToolName(name string) bool {
 	return name == editorToolName || name == compactKind || name == subagentKind || name == memoryToolName
 }
 
-// RegisterMCPTools composes an immutable startup registry, or leaves it unchanged.
-func (e *Engine) RegisterMCPTools(add map[string]Tool) error {
-	var decls []any
-	for name, tool := range add {
+// CheckMCPTools lets reconciliation reject an entire source without publishing a partial set.
+func (e *Engine) CheckMCPTools(next map[string]Tool) error {
+	decls := make([]any, 0, len(next))
+	for name, tool := range next {
 		if _, exists := e.Tools[name]; exists || reservedToolName(name) || isWorkspaceWrite(name) {
 			return errors.New("mcp tool alias collision")
 		}
 		decls = append(decls, toolDeclaration(name, tool.Description, tool.Schema))
 	}
-	ordinary, _ := e.toolDecls(true)
-	// Leave room for the one live editor declaration at the provider ceiling.
-	if len(decls) > 8 || len(mustJSON(decls)) > 4<<10 || len(ordinary)+len(decls)+1 > 32 {
+	// Count built-ins that can be offered, even if temporarily disabled.
+	ordinary := 1 // reserve the live editor slot
+	if e.memoryWriteEnabled() {
+		ordinary++
+	}
+	for name, t := range e.Tools {
+		if !reservedToolName(name) && (!isWorkspaceWrite(name) || t.write != nil) && t.Schema != nil &&
+			(t.Run != nil || t.write != nil || t.runTests != nil && t.Scope != "") {
+			ordinary++
+		}
+	}
+	// ponytail: unmeasured ceilings of 32 tools total and 32 KiB of MCP declarations.
+	if ordinary+len(decls) > 32 || len(mustJSON(decls)) > 32<<10 {
 		return errors.New("mcp declaration limit exceeded")
 	}
-	merged := make(map[string]Tool, len(e.Tools)+len(add))
-	for name, tool := range e.Tools {
-		merged[name] = tool
+	return nil
+}
+
+// SetMCPTools publishes one immutable snapshot. The caller transfers ownership
+// of the map (including schemas) on success.
+func (e *Engine) SetMCPTools(next map[string]Tool) error {
+	if err := e.CheckMCPTools(next); err != nil {
+		return err
 	}
-	for name, tool := range add {
-		merged[name] = tool
+	e.mcpTools.Store(&next)
+	return nil
+}
+
+func (e *Engine) mcpSnapshot() map[string]Tool {
+	if p := e.mcpTools.Load(); p != nil {
+		return *p
 	}
-	e.Tools = merged
 	return nil
 }
 
 // registeredTool is ordinary registry authority, never live editor authority.
 func (e *Engine) registeredTool(name string) (Tool, bool) {
+	if t, ok := e.mcpSnapshot()[name]; ok {
+		return t, true
+	}
+	return e.builtinTool(name)
+}
+
+func (e *Engine) builtinTool(name string) (Tool, bool) {
 	if reservedToolName(name) {
 		return Tool{}, false
 	}
@@ -576,6 +602,7 @@ const mcpInvalidArguments = `{"error":"mcp_invalid_arguments"}`
 
 var (
 	ErrMCPDrain           = errors.New("mcp draining")
+	ErrMCPWithdrawn       = errors.New("mcp source withdrawn")
 	ErrMCPPeerLost        = errors.New("mcp peer lost after send")
 	ErrMCPCatalogMismatch = errors.New("mcp catalog mismatch")
 	ErrMCPUnavailable     = errors.New("mcp_unavailable")
@@ -696,6 +723,9 @@ func (l *Lease) runTool(ctx context.Context, t *task) (Outcome, error) {
 			return drain()
 		case ErrMCPPeerLost:
 			return Outcome{kind: outNoop}, l.interruptSelf(ctx, t)
+		case ErrMCPWithdrawn:
+			// An intent can race withdrawal before the new snapshot is published.
+			return Done(json.RawMessage(interruptedResult)), nil
 		case ErrMCPCatalogMismatch, ErrMCPUnavailable:
 			if replay {
 				return Done(json.RawMessage(interruptedResult)), nil

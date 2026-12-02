@@ -30,7 +30,6 @@ import (
 	"github.com/NevrLabs/arclet/internal/engine"
 	"github.com/NevrLabs/arclet/internal/openai"
 	"github.com/NevrLabs/arclet/internal/secrets"
-	"github.com/NevrLabs/arclet/internal/tools"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"golang.org/x/sys/unix"
@@ -65,7 +64,7 @@ func main() {
 }
 
 func run(ctx context.Context, args []string, in io.Reader, out io.Writer) error {
-	usage := errors.New("usage: arclet init | migrate [--plan] | serve | doctor | status | version | secrets list | secrets set NAME --origin URL | secrets rebind NAME --origin URL | sessions [after] | chat [session] | history [session [request]] | " + searchUsage + " | tui [session] | cancel SESSION REQUEST | schedule add|list|pause|resume|rm | import hermes --from PATH [--apply] | import definitions --from DIR [--apply] | memory list|show ID|rm ID|adopt|activate ID | workspace undo OP-KEY | skill list|show SESSION|set SESSION NAME|clear SESSION|inherit SESSION | " + modelUsage + " | backup --out DIR [--keep N] | restore-drill --from FILE | acp")
+	usage := errors.New("usage: arclet init | migrate [--plan] | serve | doctor | status | version | secrets list | secrets set NAME --origin URL | secrets rebind NAME --origin URL | sessions [after] | chat [session] | history [session [request]] | " + searchUsage + " | tui [session] | cancel SESSION REQUEST | schedule add|list|pause|resume|rm | import hermes --from PATH [--apply] | import definitions --from DIR [--apply] | memory list|show ID|rm ID|adopt|activate ID | workspace undo OP-KEY | skill list|show SESSION|set SESSION NAME|clear SESSION|inherit SESSION | " + modelUsage + " | " + toolsUsage + " | backup --out DIR [--keep N] | restore-drill --from FILE | acp")
 	if len(args) == 1 && args[0] == "doctor" {
 		return runDoctor(ctx, out)
 	}
@@ -109,6 +108,9 @@ func run(ctx context.Context, args []string, in io.Reader, out io.Writer) error 
 	}
 	if len(args) > 0 && args[0] == "skill" {
 		return runSkill(ctx, args[1:], out)
+	}
+	if len(args) > 0 && args[0] == "tools" {
+		return runTools(ctx, args[1:], in, out)
 	}
 	if len(args) > 0 && args[0] == "model" {
 		return runModel(ctx, args[1:], out)
@@ -845,22 +847,13 @@ func serveGateway(ctx context.Context, e *engine.Engine, catalog modelCatalog, b
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	var mcp *tools.MCPStdio
-	if raw, set := os.LookupEnv("ARCLET_MCP_STDIO"); set {
-		var added map[string]engine.Tool
-		mcp, added, err = tools.StartMCPStdio(ctx, raw)
-		if err != nil {
-			return err
-		}
-		defer func() {
-			if err := mcp.Close(); err != nil {
-				serveErr = errors.Join(serveErr, err)
-			}
-		}()
-		if err := e.RegisterMCPTools(added); err != nil {
-			return err
-		}
-	}
+	registryCtx, stopRegistry := context.WithCancel(ctx)
+	registry := toolRegistry{gateway: registryCtx, e: e, running: make(map[string]runningToolSource)}
+	defer func() {
+		stopRegistry()
+		serveErr = errors.Join(serveErr, registry.close())
+	}()
+	registry.logStartup(registryCtx)
 	// umask is process-wide; bind before starting gateway workers.
 	mask := syscall.Umask(0077)
 	ln, err := net.Listen("unix", path)
@@ -873,6 +866,7 @@ func serveGateway(ctx context.Context, e *engine.Engine, catalog modelCatalog, b
 		return err
 	}
 	mux := http.NewServeMux()
+	mux.HandleFunc("POST /tools/refresh", registry.serveRefresh)
 	for _, pattern := range []string{"GET /skills", "GET /skills/session/{session}", "PUT /skills/session/{session}"} {
 		mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) { serveSkills(w, r, e, filepath.Dir(path)) })
 	}
@@ -1085,18 +1079,12 @@ func serveGateway(ctx context.Context, e *engine.Engine, catalog modelCatalog, b
 		defer close(done)
 		drive(worker, e, transport)
 	}()
-	stop := context.AfterFunc(ctx, func() {
-		if mcp != nil {
-			mcp.StopAdmission()
-		}
-		_ = server.Close()
-	})
+	stop := context.AfterFunc(ctx, func() { _ = server.Close() })
 	err = server.Serve(ln)
 	stop()
-	if mcp != nil {
-		mcp.StopAdmission()
-	}
+	stopRegistry()
 	cancelWorker()
+	registry.stopAdmission()
 	<-done
 	if errors.Is(err, http.ErrServerClosed) {
 		return nil
