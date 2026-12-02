@@ -127,7 +127,9 @@ type toolCallPlan struct {
 	Review    string `json:"review_sha256"`
 }
 
-func (p toolCallPlan) bind() string { return callDigest("arclet:tool-call/v1\x00" + string(mustJSON(p))) }
+func (p toolCallPlan) bind() string {
+	return callDigest("arclet:tool-call/v1\x00" + string(mustJSON(p)))
+}
 
 func toolCallVariant(raw json.RawMessage) bool {
 	var p toolCallPlan

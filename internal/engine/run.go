@@ -668,15 +668,18 @@ func (l *Lease) runTool(ctx context.Context, t *task) (Outcome, error) {
 	var refusal string
 	// Authorize and commit the intent at the same fence as Stop and rule edits.
 	err := l.Commit(ctx, func(tx pgx.Tx) error {
-		if managed {
-			// Approval delivery also locks the parent before the child.
-			var parentWaiting bool
-			if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM arclet_core.task
+		if managed && allowed {
+			// Bind the child to the admitted root's offer, not just today's registry.
+			var cp []byte
+			err := tx.QueryRow(ctx, `SELECT checkpoint FROM arclet_core.task
 				WHERE id=$1 AND session_id=$2 AND kind=$3 AND parent_id IS NULL AND state='waiting'
-				FOR NO KEY UPDATE)`, *t.parent, l.Session, TurnKind).Scan(&parentWaiting); err != nil {
+				FOR NO KEY UPDATE`, *t.parent, l.Session, TurnKind).Scan(&cp)
+			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 				return err
 			}
-			allowed = allowed && parentWaiting
+			var root turnState
+			allowed = err == nil && json.Unmarshal(cp, &root) == nil && root.Offered[in.Tool] == in.Authority && len(root.Pending) > 0 &&
+				root.Pending[0].Function.Name == in.Tool && callDigest(root.Pending[0].ID) == in.Call
 		}
 		var err error
 		running, err = taskRunning(ctx, tx, t.id)

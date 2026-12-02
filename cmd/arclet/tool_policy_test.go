@@ -68,7 +68,7 @@ func TestSessionToolPolicyMCPACP(t *testing.T) {
 				ID     json.RawMessage
 				Method string
 				Params struct {
-					Options []struct{ Kind, OptionID string }
+					Options  []struct{ Kind, OptionID string }
 					ToolCall struct {
 						Title   string
 						Content []struct{ Content struct{ Text string } }

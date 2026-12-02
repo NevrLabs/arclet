@@ -7,15 +7,9 @@ import (
 	"testing"
 )
 
-// Inject rules independently of the CLI so RED reaches the engine on schema 15.
 func fixtureToolRule(t *testing.T, e *Engine, pattern, decision string) {
 	t.Helper()
-	_, err := e.Pool.Exec(t.Context(), `CREATE TABLE IF NOT EXISTS arclet_core.session_tool_rule (
-		session_id text NOT NULL, pattern text NOT NULL, decision text NOT NULL, PRIMARY KEY (session_id, pattern))`)
-	must(t, err)
-	_, err = e.Pool.Exec(t.Context(), `INSERT INTO arclet_core.session_tool_rule VALUES ('s',$1,$2)
-		ON CONFLICT (session_id,pattern) DO UPDATE SET decision=excluded.decision`, pattern, decision)
-	must(t, err)
+	must(t, e.SetSessionToolRule(t.Context(), "s", pattern, decision))
 }
 
 func TestSessionToolPolicyDeniedAndScoped(t *testing.T) {
