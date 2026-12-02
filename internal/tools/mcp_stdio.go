@@ -210,16 +210,12 @@ func parseMCPConfig(name string, raw []byte) (mcpConfig, error) {
 			c.env = append(c.env, name+"="+val)
 		}
 	}
-	safe := 0
 	for name, policy := range c.policy {
 		if !c.validName(name) || policy != "safe" && policy != "unsafe" {
 			return c, errMCPConfig
 		}
-		if policy == "safe" {
-			safe++
-		}
 	}
-	if safe == 0 {
+	if len(c.policy) == 0 {
 		return c, errMCPConfig
 	}
 	return c, nil
@@ -462,7 +458,8 @@ func (s *MCPStdio) tools(catalog []mcpObject) (map[string]engine.Tool, error) {
 	out := make(map[string]engine.Tool)
 	for _, decl := range catalog {
 		name := decl["name"].(string)
-		if s.config.policy[name] != "safe" {
+		replay, ok := s.config.policy[name].(string)
+		if !ok {
 			continue
 		}
 		if raw, set := decl["annotations"]; set {
@@ -470,8 +467,11 @@ func (s *MCPStdio) tools(catalog []mcpObject) (map[string]engine.Tool, error) {
 			if !ok {
 				return nil, errMCPCatalog
 			}
-			if hint, set := anno["readOnlyHint"]; set && hint != true {
-				return nil, errMCPCatalog
+			if hint, set := anno["readOnlyHint"]; set {
+				readOnly, ok := hint.(bool)
+				if !ok || replay == "safe" && !readOnly {
+					return nil, errMCPCatalog
+				}
 			}
 		}
 		schema, _ := decl["inputSchema"].(mcpObject)
@@ -485,15 +485,15 @@ func (s *MCPStdio) tools(catalog []mcpObject) (map[string]engine.Tool, error) {
 			return nil, errMCPCatalog
 		}
 		out[s.config.alias(name)] = engine.Tool{
-			Version: 1, Replay: "safe", Scope: fmt.Sprintf("arclet-mcp-tool/v1:%x:%s", s.digest, name),
+			Version: 1, Replay: replay, Scope: fmt.Sprintf("arclet-mcp-tool/v1:%x:%s", s.digest, name),
 			Description: desc, Schema: wire, MCPValidate: validate,
 			Run: func(ctx context.Context, args json.RawMessage, _ string) (any, error) {
 				return s.call(ctx, name, args, validate)
 			},
 		}
 	}
-	for name, policy := range s.config.policy {
-		if policy == "safe" && out[s.config.alias(name)].MCPValidate == nil {
+	for name := range s.config.policy {
+		if out[s.config.alias(name)].MCPValidate == nil {
 			return nil, errMCPCatalog
 		}
 	}

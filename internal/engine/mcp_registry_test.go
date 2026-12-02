@@ -54,7 +54,7 @@ func TestMCPRegistryRejectsStaleChildAuthority(t *testing.T) {
 			wantEq(t, "tool invocations", calls, 0)
 			wantEq(t, "committed intents", q[int](t, e, `SELECT count(*) FROM arclet_core.intent`), 0)
 			wantJSON(t, e, id, `{"text":"c1={\"error\":\"tool not offered\"}"}`)
-			_, offered := e.toolDecls(true)
+			_, offered := e.toolDecls(true, nil)
 			want := ""
 			if !removed {
 				want = next.authority()
@@ -93,7 +93,7 @@ func TestMCPRegistryDeclarationBoundsAndCollisions(t *testing.T) {
 		next[fmt.Sprintf("tool-%02d", i)] = tool
 	}
 	must(t, e.SetMCPTools(next))
-	decls, _ := e.toolDecls(true)
+	decls, _ := e.toolDecls(true, nil)
 	wantEq(t, "ordinary declarations", len(decls), 31)
 	for _, name := range []string{"builtin", editorToolName, "write_file"} {
 		if err := e.SetMCPTools(map[string]Tool{name: tool}); err == nil || err.Error() != "mcp tool alias collision" {
@@ -111,6 +111,6 @@ func TestMCPRegistryDeclarationBoundsAndCollisions(t *testing.T) {
 	if err := e.SetMCPTools(map[string]Tool{"tool-00": tool}); err == nil {
 		t.Fatal("oversize MCP declarations accepted")
 	}
-	decls, _ = e.toolDecls(true)
+	decls, _ = e.toolDecls(true, nil)
 	wantEq(t, "failed swaps left registry intact", len(decls), 31)
 }

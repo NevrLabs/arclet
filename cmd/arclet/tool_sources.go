@@ -21,7 +21,7 @@ import (
 )
 
 const (
-	toolsUsage         = "tools add NAME | tools rm NAME | tools list | tools refresh"
+	toolsUsage         = "tools add NAME | tools rm NAME | tools list | tools refresh | tools allow|deny|ask|unrule SESSION PATTERN | tools rules SESSION"
 	toolRefreshTimeout = 2 * time.Minute // ponytail: unmeasured, sequential source discovery
 )
 
@@ -39,6 +39,8 @@ func runTools(ctx context.Context, args []string, in io.Reader, out io.Writer) e
 	var config []byte
 	var name string
 	switch args[0] {
+	case "allow", "deny", "ask", "unrule", "rules":
+		return runToolRules(ctx, args, out, usage)
 	case "refresh", "list":
 		if len(args) != 1 {
 			return usage
@@ -101,6 +103,52 @@ func runTools(ctx context.Context, args []string, in io.Reader, out io.Writer) e
 		return errors.New("tool source write unconfirmed")
 	}
 	return refreshTools(ctx, out, true)
+}
+
+func runToolRules(ctx context.Context, args []string, out io.Writer, usage error) error {
+	list := args[0] == "rules"
+	if list && len(args) != 2 || !list && len(args) != 3 {
+		return usage
+	}
+	session := args[1]
+	if !validID(session) {
+		return errors.New("invalid session ID")
+	}
+	if !list && !engine.ValidToolRulePattern(args[2]) {
+		return errors.New("invalid tool rule pattern: use a tool name, a prefix ending in *, or *")
+	}
+	pool, err := databasePool(ctx)
+	if err != nil {
+		return err
+	}
+	defer pool.Close()
+	if err := schemaCheck(ctx, pool); err != nil {
+		return err
+	}
+	e := &engine.Engine{Pool: pool}
+	if !list {
+		decision := map[string]string{"allow": engine.ToolApproved, "deny": engine.ToolDenied, "ask": engine.ToolAsk}[args[0]]
+		if err := e.SetSessionToolRule(ctx, session, args[2], decision); err != nil {
+			if errors.Is(err, engine.ErrSessionNotFound) {
+				return err
+			}
+			return errors.New("tool rule write unconfirmed")
+		}
+		return nil
+	}
+	rules, err := e.SessionToolRules(ctx, session)
+	if err != nil {
+		if errors.Is(err, engine.ErrSessionNotFound) {
+			return err
+		}
+		return errors.New("cannot list tool rules")
+	}
+	for _, rule := range rules {
+		if _, err := fmt.Fprintln(out, rule.Pattern, rule.Decision); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func refreshTools(ctx context.Context, out io.Writer, saved bool) error {

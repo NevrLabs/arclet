@@ -1140,7 +1140,10 @@ func (l *Lease) run(ctx context.Context, t *task) error {
 		return l.finishWorkspaceWrite(ctx, t, writeInput, out)
 	}
 	if t.approvalWake() {
-		return l.resumeApproval(ctx, t)
+		var cp approvalCheckpoint
+		if !parsedTool || t.parent == nil || json.Unmarshal(t.cp, &cp) != nil || !toolCallVariant(cp.Operation) {
+			return l.resumeApproval(ctx, t)
+		}
 	}
 	var out Outcome
 	var err error
@@ -1214,6 +1217,14 @@ func (l *Lease) finishAttempt(ctx context.Context, t *task, out Outcome, extra f
 	toolChild := t.kind == "tool" && t.parent != nil && json.Unmarshal(t.input, &in) == nil
 	editor := out.kind == outDone && toolChild && in.Tool == editorToolName
 	writeChild := toolChild && (isWorkspaceWrite(in.Tool) || in.Tool == memoryToolName)
+	approvalChild := false
+	if toolChild && t.approvalWake() {
+		var cp approvalCheckpoint
+		approvalChild = json.Unmarshal(t.cp, &cp) == nil && toolCallVariant(cp.Operation)
+	}
+	if toolChild && out.kind == outSleep && out.signal == approvalSignal {
+		approvalChild = true
+	}
 	var childID int64
 	var advanced, declined bool
 	spawnCompact := out.kind == outSpawn && out.childKind == compactKind
@@ -1240,7 +1251,7 @@ func (l *Lease) finishAttempt(ctx context.Context, t *task, out Outcome, extra f
 			}
 		}
 		var waiting bool
-		if editor || writeChild {
+		if editor || writeChild || approvalChild {
 			// Take the parent lock before the child, under the lease fence.
 			if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM arclet_core.task
 				WHERE id=$1 AND session_id=$2 AND parent_id IS NULL AND kind=$3
@@ -1648,6 +1659,14 @@ func (e *Engine) approvalInstall(cp []byte) (variant string, authorized bool) {
 		tool := e.memoryTool()
 		return memoryFormat, tool.memory && json.Unmarshal(c.Operation, &p) == nil &&
 			p.Scope == tool.Scope && p.Authority == tool.authority()
+	}
+	if toolCallVariant(c.Operation) {
+		var p toolCallPlan
+		if json.Unmarshal(c.Operation, &p) != nil {
+			return toolCallFormat, false
+		}
+		tool, known := e.registeredTool(p.Tool)
+		return toolCallFormat, known && managedToolPolicy(p.Tool) && matchesToolOffer(p.Authority, tool.authority())
 	}
 	if !workspaceVariant(c.Operation) {
 		return "", true

@@ -1661,8 +1661,13 @@ func (v approvalView) fullReview() (approvalText, bool, bool) {
 		return approvalText{fmt.Sprintf("%s: %s %s (%s → %d bytes, %d edits, mode %04o; expires %s)",
 			r.Tool, r.Action, r.Target, prior, r.ResultBytes, r.Matches, r.Mode, v.Deadline.UTC().Format(time.RFC3339)), r.Diff}, r.Complete, true
 	}
-	var r engine.MemoryReview
 	fields := acpEditorObject(v.Review)
+	var call engine.ToolCallReview
+	if len(fields) == 2 && fields["tool"] != nil && fields["args_preview"] != nil &&
+		json.Unmarshal(v.Review, &call) == nil && call.Valid() {
+		return approvalText{fmt.Sprintf("%s (expires %s)", call.Tool, v.Deadline.UTC().Format(time.RFC3339)), call.ArgsPreview}, true, true
+	}
+	var r engine.MemoryReview
 	if len(fields) == 6 && fields["review_complete"] != nil && string(fields["review_complete"]) != "null" &&
 		json.Unmarshal(v.Review, &r) == nil && r.Valid() {
 		for _, key := range []string{"tool", "action", "kind", "id", "text"} {

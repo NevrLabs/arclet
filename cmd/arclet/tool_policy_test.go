@@ -53,6 +53,7 @@ func TestSessionToolPolicyMCPACP(t *testing.T) {
 	for _, mode := range []string{"allow_once", "reject_once"} {
 		t.Run(mode, func(t *testing.T) {
 			dsn := registryDB(t)
+			t.Setenv("ARCLET_ACP_WRITE_REVIEW", "1")
 			dir := t.TempDir()
 			trace := filepath.Join(dir, "trace")
 			config := strings.Replace(registryConfig(t, dir, trace, "unsafe fixture", "mutates"), `"safe"`, `"unsafe"`, 1)

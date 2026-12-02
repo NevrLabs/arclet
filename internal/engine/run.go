@@ -93,6 +93,13 @@ func committedApproval(cp []byte, session string, root, task int64, phase int, b
 		}
 		return c.Descriptor
 	}
+	if toolCallVariant(c.Operation) {
+		p, _, ok := checkedToolCallReview(c.Operation, d.Review)
+		if !ok || p.bind() != d.Bind || root == task {
+			return nil
+		}
+		return c.Descriptor
+	}
 	op, hash := approvalBind(c.Operation)
 	var review map[string]string
 	if hash == "" || hash != d.Bind || json.Unmarshal(d.Review, &review) != nil || len(review) != 2 || review["tool"] != op.Tool || review["target"] != op.Target {
@@ -138,6 +145,16 @@ func (l *Lease) publishApproval(ctx context.Context, tx pgx.Tx, t *task, out *Ou
 		p, r, ok := checkedWriteReview(d.Operation, d.Review)
 		var in toolInput
 		if !ok || t.kind != "tool" || t.parent == nil || json.Unmarshal(t.input, &in) != nil || in.Tool != p.Tool || in.Authority != p.Authority {
+			return ErrFenced
+		}
+		hash, d.Operation, d.Review = p.bind(), mustJSON(p), mustJSON(r)
+	} else if toolCallVariant(d.Operation) {
+		p, r, ok := checkedToolCallReview(d.Operation, d.Review)
+		var in toolInput
+		if !ok || t.kind != "tool" || t.parent == nil || t.phase != 0 || json.Unmarshal(t.input, &in) != nil {
+			return ErrFenced
+		}
+		if expected, _, ok := planToolCall(in); !ok || expected != p {
 			return ErrFenced
 		}
 		hash, d.Operation, d.Review = p.bind(), mustJSON(p), mustJSON(r)
@@ -636,7 +653,9 @@ func (l *Lease) runTool(ctx context.Context, t *task) (Outcome, error) {
 		return l.runTestsChild(ctx, t, in, tool)
 	}
 	mcp := tool.MCPValidate != nil
-	allowed := known && (t.parent == nil && !mcp && in.Tool != sessionRecallName || t.parent != nil && in.Authority != "" && in.Authority == tool.authority())
+	turnChild := t.parent != nil
+	managed := turnChild && managedToolPolicy(in.Tool)
+	allowed := known && (!turnChild && !mcp && in.Tool != sessionRecallName || turnChild && matchesToolOffer(in.Authority, tool.authority()))
 	drain := func() (Outcome, error) { return Outcome{kind: outNoop}, l.drainAttempt(ctx, t, nil) }
 	if mcp && l.draining.Load() {
 		return drain()
@@ -645,21 +664,34 @@ func (l *Lease) runTool(ctx context.Context, t *task) (Outcome, error) {
 	validArgs := !mcp || !allowed || tool.MCPValidate(in.Args)
 	var storedVer int
 	var storedReplay string
-	var running, replay, sameIntent bool
-	// Authorize start under the same lease lock as Stop, including replays.
-	// Do not hold a transaction open across the tool call.
+	var running, replay, sameIntent, ask bool
+	var refusal string
+	// Authorize and commit the intent at the same fence as Stop and rule edits.
 	err := l.Commit(ctx, func(tx pgx.Tx) error {
+		if managed {
+			// Approval delivery also locks the parent before the child.
+			var parentWaiting bool
+			if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM arclet_core.task
+				WHERE id=$1 AND session_id=$2 AND kind=$3 AND parent_id IS NULL AND state='waiting'
+				FOR NO KEY UPDATE)`, *t.parent, l.Session, TurnKind).Scan(&parentWaiting); err != nil {
+				return err
+			}
+			allowed = allowed && parentWaiting
+		}
 		var err error
 		running, err = taskRunning(ctx, tx, t.id)
 		if err != nil || !running {
 			return err
 		}
-		if mcp && allowed {
-			// A direct task or a child of any other kind has no turn authority.
-			if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM arclet_core.task
-				WHERE id=$1 AND session_id=$2 AND kind=$3)`, *t.parent, l.Session, TurnKind).Scan(&allowed); err != nil {
+		if managed && allowed {
+			rules, err := sessionToolRules(ctx, tx, l.Session)
+			if err != nil {
 				return err
 			}
+			decision := toolDecision(rules, in.Tool, tool)
+			allowed = decision == ToolApproved || decision == ToolAsk
+			// A later grant never removes a review required by the model's offer.
+			ask = decision == ToolAsk || strings.HasPrefix(in.Authority, askOffer)
 		}
 		if mcp && allowed && validArgs {
 			err = tx.QueryRow(ctx, `SELECT tool_version, replay, tool=$2 AND args=$3::jsonb AND op_key=$4
@@ -673,6 +705,14 @@ func (l *Lease) runTool(ctx context.Context, t *task) (Outcome, error) {
 		}
 		if !allowed || !validArgs {
 			return nil
+		}
+		if managed && t.phase != 0 {
+			refusal, err = l.toolCallApproval(ctx, tx, t, in)
+			if err != nil || refusal != "" {
+				return err
+			}
+		} else if ask {
+			return nil // Publish the approval instead of committing an intent.
 		}
 		_, err = tx.Exec(ctx, `INSERT INTO arclet_core.intent(task_id, tool, tool_version, replay, args, op_key)
 			VALUES ($1,$2,$3,$4,$5,$6)`, t.id, in.Tool, tool.Version, tool.replay(), nullJSON(in.Args), opKey)
@@ -689,16 +729,20 @@ func (l *Lease) runTool(ctx context.Context, t *task) (Outcome, error) {
 	}
 	if replay {
 		compatible := tool.Version == storedVer || (!mcp && tool.CompatibleWith != nil && tool.CompatibleWith(storedVer))
-		if !allowed || storedReplay != "safe" || tool.replay() != "safe" || !compatible || mcp && !sameIntent {
+		if !allowed || ask || managed && t.phase != 0 || storedReplay != "safe" || tool.replay() != "safe" || !compatible || mcp && !sameIntent {
 			return Done(json.RawMessage(interruptedResult)), nil
 		}
 	} else if !allowed {
-		if t.parent != nil {
+		if turnChild {
 			return Done(map[string]string{"error": "tool not offered"}), nil
 		}
 		return Done(map[string]string{"error": "unknown tool " + in.Tool}), nil
 	} else if !validArgs {
 		return Done(json.RawMessage(mcpInvalidArguments)), nil
+	} else if refusal != "" {
+		return Done(map[string]string{"error": refusal}), nil
+	} else if ask && t.phase == 0 {
+		return toolCallWait(in), nil
 	}
 	if ctx.Err() != nil {
 		return Outcome{}, context.Cause(ctx)
