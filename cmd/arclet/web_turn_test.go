@@ -101,7 +101,7 @@ func TestWebExactTurnRecovery(t *testing.T) {
 		check(http.MethodGet, "/chat/chat-a/turn/"+request, true, http.StatusServiceUnavailable, "GET /session/chat-a/"+request)
 	}
 	page = check(http.MethodGet, "/chat/chat-a/turn/pending", true, http.StatusOK, "GET /session/chat-a/pending", "GET /sessions?after=")
-	if !strings.Contains(page, "Original pending prompt") || !strings.Contains(page, ">running</p>") {
+	if !strings.Contains(page, "Original pending prompt") || !strings.Contains(page, ">Working…</p>") || !strings.Contains(page, `href="/chat/chat-a/turn/pending">Refresh</a>`) {
 		t.Error("pending recovery was not distinguishable from completed recovery")
 	}
 	check(http.MethodGet, "/chat/bad.id/turn/target", true, http.StatusBadRequest)
@@ -110,7 +110,7 @@ func TestWebExactTurnRecovery(t *testing.T) {
 	check(http.MethodGet, "/chat/chat-a/turn/hermes:1", true, http.StatusBadRequest)
 	check(http.MethodGet, "/chat/chat-a/turn/target?after=one&after=two", true, http.StatusBadRequest)
 	check(http.MethodPost, "/chat/chat-a/turn/target", true, http.StatusMethodNotAllowed)
-	page = check(http.MethodGet, "/chat/chat-a?after=earlier", true, http.StatusOK, "GET /sessions?after=earlier", "GET /session/chat-a")
+	page = check(http.MethodGet, "/chat/chat-a?after=earlier", true, http.StatusOK, "GET /sessions?after=earlier", "GET /session/chat-a", "GET /model/input-capabilities")
 	if strings.Count(page, ">View turn</a>") != 1 || !strings.Contains(page, `href="/chat/chat-a/turn/target?after=earlier"`) {
 		t.Error("chat should link only to the permitted native turn")
 	}

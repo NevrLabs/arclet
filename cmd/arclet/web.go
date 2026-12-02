@@ -139,7 +139,6 @@ func serveWeb(ctx context.Context, out io.Writer) error {
 	defer browser.Close()
 	host := net.JoinHostPort("arclet-"+newID()+".localhost", strconv.Itoa(browser.Addr().(*net.TCPAddr).Port))
 	auth := newWebAuth(host, false, time.Now)
-	pages := auth.handler(newWebPages(gateway))
 	_, rest, ok := strings.Cut(webPageSource, "<style>")
 	style, _, closed := strings.Cut(rest, "</style>")
 	if !ok || !closed {
@@ -147,6 +146,7 @@ func serveWeb(ctx context.Context, out io.Writer) error {
 	}
 	hash := sha256.Sum256([]byte(style))
 	policy := "default-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'; style-src 'sha256-" + base64.StdEncoding.EncodeToString(hash[:]) + "'"
+	pages := auth.handler(newWebSubmit(auth, gateway))
 	webHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Security-Policy", policy)
 		pages.ServeHTTP(w, r)

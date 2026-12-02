@@ -2,92 +2,177 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
 <title>{{.Title}} · Arclet</title>
 <style>
-:root { color-scheme: light; --canvas: #fcfbf8; --rail: #f1efe9; --line: #e5e2db; --ink: #242521; --muted: #65665e; --accent: #5043a1; --selected: #efebfb; }
+:root { color-scheme: light; --canvas: #fff; --rail: #f6f6f4; --line: #e3e3e0; --edge: #d9d9d5; --ink: #1d1d1f; --muted: #6b6b72; --bubble: #f0f0ee; --selected: #e7e7e4; --accent: #5043a1; --accent-soft: #c9c4e4; --danger: #a3302a; --r: 10px; --r-lg: 18px; --font: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; }
 * { box-sizing: border-box; }
-body { margin: 0; background: var(--canvas); color: var(--ink); }
-.shell { display: grid; grid-template-columns: 232px minmax(0, 1fr); min-height: 690px; font: 15px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Arial, sans-serif; }
+html, body { height: 100%; margin: 0; }
+body { background: var(--canvas); color: var(--ink); font: 15px/1.5 var(--font); -webkit-font-smoothing: antialiased; }
 a { color: var(--accent); }
-:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
-.rail { display: flex; flex-direction: column; gap: 20px; padding: 23px 14px 14px; background: var(--rail); border-right: 1px solid var(--line); }
-.brand { display: flex; align-items: center; gap: 9px; padding: 0 7px; font-size: 17px; font-weight: 650; text-decoration: none; color: var(--ink); }
-.mark { display: inline-grid; place-items: center; flex: none; width: 29px; height: 29px; border-radius: 9px; background: var(--accent); color: white; }
-.icon { width: 17px; height: 17px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
-.icon-defs { position: absolute; }
-.nav-title { margin: 0 9px 5px; font-size: .75rem; font-weight: 600; color: var(--muted); }
-.nav-link { display: flex; align-items: center; gap: 9px; padding: 8px 9px; min-height: 38px; border-radius: 8px; color: var(--ink); font-size: .875rem; text-decoration: none; min-width: 0; }
-.nav-link span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.nav-link:hover { background: #e8e5dd; }
-.nav-link[aria-current="page"] { color: #45378c; background: var(--selected); font-weight: 620; }
-.rail-bottom { margin-top: auto; padding-top: 9px; border-top: 1px solid var(--line); }
-.workspace { min-width: 0; display: flex; flex-direction: column; }
-.topbar { display: flex; justify-content: space-between; align-items: center; gap: 10px; min-height: 59px; padding: 9px 26px; border-bottom: 1px solid var(--line); }
-.topbar h1 { margin: 0; font-size: 1rem; line-height: 1.3; font-weight: 650; overflow-wrap: anywhere; }
-.badge { flex: none; color: var(--muted); font-size: .75rem; padding: 3px 8px; border: 1px solid var(--line); border-radius: 6px; }
-.lane { width: min(100%, 686px); margin-inline: auto; padding: 24px 26px; }
-.chat-content { flex: 1; display: flex; flex-direction: column; justify-content: end; gap: 20px; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.icon { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.icon-defs { position: absolute; width: 0; height: 0; overflow: hidden; }
+.sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
+.shell { display: grid; grid-template-columns: 264px minmax(0, 1fr); height: 100vh; height: 100dvh; }
+.rail { display: flex; flex-direction: column; min-height: 0; overflow-y: auto; padding: 0 12px 12px; background: var(--rail); border-right: 1px solid var(--line); }
+.brand { display: flex; align-items: center; gap: 10px; flex: none; height: 52px; margin: 0 -12px 12px; padding: 0 12px; border-bottom: 1px solid var(--line); color: var(--ink); font-size: 15px; font-weight: 600; text-decoration: none; }
+.mark { display: grid; place-items: center; flex: none; width: 26px; height: 26px; border-radius: 8px; background: var(--accent); color: #fff; }
+.mark .icon { width: 16px; height: 16px; }
+.new-chat { display: flex; align-items: center; gap: 8px; height: 36px; padding: 0 10px; margin-bottom: 18px; border: 1px solid #d6d6d2; border-radius: var(--r); background: #fff; color: var(--ink); font-size: 14px; font-weight: 500; text-decoration: none; }
+.new-chat .icon { width: 16px; height: 16px; }
+.nav-title { margin: 0 10px 6px; font-size: 12px; font-weight: 500; color: var(--muted); }
+.chat-link { display: flex; align-items: center; gap: 8px; min-height: 32px; padding: 0 10px; border-radius: 8px; color: var(--ink); font-size: 14px; text-decoration: none; }
+.chat-link span { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.chat-link[aria-current="page"] { background: var(--selected); font-weight: 500; }
+.chat-link.quiet, .rail .note { color: var(--muted); }
+.rail .note { margin: 4px 10px; font-size: 13px; }
+.rail-bottom { margin: auto -12px 0; padding: 10px 12px 0; border-top: 1px solid var(--line); }
+.main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.topbar { display: flex; align-items: center; gap: 4px; flex: none; min-height: 52px; border-bottom: 1px solid var(--line); }
+.topbar h1 { flex: 1; min-width: 0; max-width: 720px; margin: 0 auto; padding: 0 32px; font-size: 15px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.menu, .icon-btn { display: none; }
+.scroll { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; }
+.scroll.chat { flex-direction: column-reverse; mask-image: linear-gradient(transparent, #000 16px); }
+.lane { width: 100%; max-width: 720px; margin: 0 auto; padding: 0 32px; }
+.scroll > .lane { flex: 1 0 auto; display: flex; flex-direction: column; }
+.transcript { flex: 1; display: flex; flex-direction: column; justify-content: flex-end; gap: 32px; padding: 32px 0 24px; }
 .message { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
-.user { align-self: end; max-width: 72%; background: #eeece6; border-radius: 17px 17px 4px 17px; padding: 10px 14px; }
-.assistant { display: grid; grid-template-columns: 29px minmax(0, 1fr); align-items: start; gap: 11px; }
-.assistant .mark { color: #45378c; background: var(--selected); }
-.assistant strong { display: block; margin-bottom: 5px; font-size: .85rem; }
-.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-.note { color: var(--muted); font-size: .83rem; }
-.chat-footer { border-top: 1px solid var(--line); padding-block: 12px 18px; }
-.settings h2 { font-size: .94rem; margin: 0 0 5px; font-weight: 650; }
-.model-settings { margin-top: 26px; }
-.model-settings select, .model-settings button { max-width: 100%; min-height: 44px; font: inherit; border: 1px solid var(--muted); border-radius: 8px; padding: 6px 10px; }
+.user { align-self: flex-end; max-width: 80%; padding: 10px 16px; background: var(--bubble); border-radius: var(--r-lg); }
+.assistant { line-height: 1.65; }
+.assistant .status { color: var(--muted); }
+.assistant .working::after { content: ""; display: inline-block; width: 6px; height: 6px; margin-left: 8px; border-radius: 50%; background: var(--accent); vertical-align: middle; animation: pulse 1.2s ease-in-out infinite; }
+@keyframes pulse { 50% { opacity: .25; } }
+@media (prefers-reduced-motion: reduce) { .assistant .working::after { animation: none; } }
+.assistant .error { color: var(--danger); }
+.turn-meta { display: flex; gap: 14px; margin: 6px 0 0; font-size: 13px; }
+@media (hover: hover) {
+  .turn-meta .view { opacity: 0; transition: opacity .12s; }
+  .assistant:hover .view, .turn-meta .view:focus-visible { opacity: 1; }
+}
+.turn-meta a, .back { color: var(--muted); }
+.back { display: inline-block; margin-top: 24px; font-size: 14px; }
+.empty { margin: 0; padding: 48px 0 24px; color: var(--muted); text-align: center; }
+.empty.hero { margin: 0; padding: 0 0 8px; color: var(--ink); font-size: 24px; font-weight: 500; letter-spacing: -.01em; }
+.dock { position: relative; flex: none; padding-bottom: 24px; background: var(--canvas); }
+.dock::before { content: ""; position: absolute; left: 0; right: 0; bottom: 100%; height: 20px; background: linear-gradient(rgba(255, 255, 255, 0), var(--canvas)); pointer-events: none; }
+.composer { position: relative; display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; padding: 12px 10px 10px 16px; background: #fff; border: 1px solid var(--edge); border-radius: var(--r-lg); box-shadow: 0 1px 2px rgba(0, 0, 0, .04), 0 6px 20px -10px rgba(0, 0, 0, .12); }
+.composer:focus-within { border-color: var(--accent-soft); }
+.composer textarea { width: 100%; min-height: 24px; max-height: 40vh; margin: 0; padding: 0; border: 0; outline: 0; resize: none; background: none; color: inherit; font: inherit; line-height: 1.5; field-sizing: content; }
+.composer textarea::placeholder { color: var(--muted); }
+.composer textarea:disabled { color: var(--muted); }
+.composer-row { display: flex; align-items: center; justify-content: flex-end; gap: 8px; min-width: 0; min-height: 32px; }
+.status-line { margin: 0; color: var(--muted); font-size: 13px; line-height: 1.4; }
+.status-line.warn { color: #8a4b00; font-weight: 500; }
+.composer.ready .status-line { display: none; }
+.composer.ready:has(#compose-status:not(:empty)) .status-line { display: block; }
+.status-line a { white-space: nowrap; }
+.send { display: grid; place-items: center; flex: none; width: 32px; height: 32px; padding: 0; border: 0; border-radius: var(--r); background: var(--accent); color: #fff; cursor: pointer; }
+.send:disabled { background: var(--bubble); color: #85857f; cursor: default; }
+.send .icon { width: 17px; height: 17px; }
+.picker-static { flex: 0 1 auto; min-width: 0; padding: 0 6px; color: var(--muted); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.picker { flex: 0 1 auto; min-width: 0; }
+.picker summary { display: inline-flex; align-items: center; gap: 5px; max-width: 100%; min-width: 0; height: 32px; padding: 0 6px 0 8px; border-radius: 8px; font-size: 13px; cursor: pointer; list-style: none; }
+.picker summary::-webkit-details-marker { display: none; }
+.picker .from, .picker .sep, .picker .chev { flex: none; color: var(--muted); }
+.picker .model { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.picker .chev { width: 16px; height: 16px; stroke-width: 2; }
+.picker[open] summary { background: var(--bubble); }
+.picker[open] .chev { transform: rotate(180deg); }
+.picker-panel { position: absolute; right: -1px; bottom: calc(100% + 8px); z-index: 3; width: min(336px, calc(100% + 2px)); max-height: min(60vh, 460px); overflow-y: auto; padding: 6px; background: var(--canvas); border: 1px solid var(--edge); border-radius: 14px; box-shadow: 0 2px 4px rgba(0, 0, 0, .04), 0 18px 44px -18px rgba(0, 0, 0, .3); }
+.grp { margin: 8px 0 2px; padding: 0 10px; font-size: 12px; font-weight: 500; color: var(--muted); }
+.pgroup:first-child .grp { margin-top: 2px; }
+.opt { display: grid; grid-template-columns: minmax(0, 1fr) auto 16px; align-items: center; gap: 10px; width: 100%; min-height: 40px; padding: 8px 10px; border: 0; border-radius: 8px; background: none; color: var(--ink); font: inherit; font-size: 14px; line-height: 1.35; text-align: left; cursor: pointer; }
+.opt .name { min-width: 0; overflow-wrap: anywhere; }
+.opt .ctx { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.opt .check { visibility: hidden; width: 16px; height: 16px; stroke-width: 2.2; color: var(--accent); }
+.opt[aria-pressed="true"] { background: var(--selected); font-weight: 500; }
+.opt[aria-pressed="true"] .check { visibility: visible; }
+.think { display: grid; gap: 2px; margin: 6px 0 2px; padding: 10px 10px 4px; border-top: 1px solid var(--line); }
+.think-label { font-size: 13px; font-weight: 500; }
+.think-note { margin: 0; padding: 0 0 4px; font-size: 13px; line-height: 1.45; color: var(--muted); }
+.picker-foot { display: block; margin: 2px 0 0; padding: 8px 10px 4px; border-top: 1px solid var(--line); font-size: 13px; }
+@media (hover: hover) {
+  .chat-link:hover, .picker summary:hover, .opt:hover, .icon-btn:hover, .menu summary:hover { background: var(--bubble); }
+  .chat-link[aria-current="page"]:hover, .opt[aria-pressed="true"]:hover { background: var(--selected); }
+}
+.settings { padding-block: 28px 40px; }
+.settings h2 { margin: 0 0 6px; font-size: 15px; font-weight: 600; }
+.settings .note { color: var(--muted); font-size: 13px; }
+.model-settings { margin-top: 32px; }
+.model-settings select, .model-settings button { max-width: 100%; min-height: 44px; font: inherit; border: 1px solid var(--edge); border-radius: var(--r); padding: 6px 10px; }
 .model-settings select { background: var(--canvas); color: var(--ink); }
-.model-settings button { background: var(--accent); color: white; border-color: var(--accent); }
+.model-settings button { padding-inline: 16px; background: var(--accent); color: #fff; border-color: var(--accent); cursor: pointer; }
 .model-settings dd { overflow-wrap: anywhere; }
-.rows { border-top: 1px solid var(--line); margin: 0; }
-.row { display: flex; flex-wrap: wrap; gap: 6px 16px; align-items: center; justify-content: space-between; border-bottom: 1px solid var(--line); padding: 12px 0; }
-.row dt { font-weight: 600; font-size: .87rem; }
+.rows { margin: 0; border-top: 1px solid var(--line); }
+.row { display: flex; flex-wrap: wrap; gap: 6px 16px; align-items: center; justify-content: space-between; padding: 12px 0; border-bottom: 1px solid var(--line); }
+.row dt, .row label { font-size: 14px; font-weight: 500; }
 .row dd { margin: 0; }
-.connected { color: #246b4d; background: #e6f3eb; padding: 3px 8px; border-radius: 6px; font-size: .78rem; font-weight: 600; }
-@media (max-width: 620px) {
+.connected { padding: 3px 8px; border-radius: 6px; background: #e6f3eb; color: #246b4d; font-size: 12px; font-weight: 600; }
+@media (max-width: 700px) {
   .shell { display: flex; flex-direction: column; }
-  .rail { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px 10px; padding: 12px 14px 9px; border-right: 0; border-bottom: 1px solid var(--line); }
-  .rail nav { grid-column: 1 / -1; }
-  .rail-bottom { grid-column: 2; grid-row: 1; margin: 0; padding: 0; border: 0; }
-  .nav-title { margin-left: 0; }
-  .thread-list { display: flex; flex-wrap: wrap; }
-  .thread-list a { max-width: 100%; }
-  .workspace { flex: 1; }
-  .topbar, .lane { padding-inline: 16px; }
+  .rail { display: none; position: fixed; inset: 56px 0 0; z-index: 5; border-right: 0; }
+  .shell:has(.menu[open]) .rail { display: flex; }
+  .topbar { min-height: 56px; padding: 0 6px; }
+  .topbar h1 { max-width: none; margin: 0; padding: 0; text-align: center; }
+  .menu, .icon-btn { display: block; flex: none; }
+  .menu summary, .icon-btn { display: grid; place-items: center; width: 44px; height: 44px; border-radius: var(--r); color: var(--ink); cursor: pointer; list-style: none; }
+  .menu summary::-webkit-details-marker { display: none; }
+  .rail .chat-link { min-height: 44px; }
+  .menu[open] .icon-open, .menu:not([open]) .icon-close { display: none; }
+  .rail .brand { display: none; }
+  .rail { padding-top: 12px; }
+  .rail .new-chat { height: 44px; }
+  .shell:has(.menu[open]) .icon-btn { visibility: hidden; }
+  .main { flex: 1; }
+  .lane { padding: 0 16px; }
+  .transcript { gap: 28px; padding: 24px 0 20px; }
+  .user { max-width: 88%; }
+  .dock { padding-bottom: max(12px, env(safe-area-inset-bottom)); }
+  .picker summary, .picker-static { height: 44px; display: inline-flex; align-items: center; font-size: 14px; }
+  .send { width: 44px; height: 44px; }
+  .picker-panel { left: -1px; right: -1px; width: auto; }
+  .opt { min-height: 44px; }
 }
 </style>
 </head>
 <body>
-<svg width="0" height="0" class="icon-defs" aria-hidden="true">
+<svg class="icon-defs" aria-hidden="true">
   <symbol id="logo" viewBox="0 0 24 24"><path d="M4 18 11 5l7 13M8.5 14h5M17 8h5m-2.5-2.5v5"/></symbol>
-  <symbol id="chat" viewBox="0 0 24 24"><path d="M19 11.5a7.5 7.5 0 0 1-7.5 7.5H5l1.5-3A7.5 7.5 0 1 1 19 11.5Z"/></symbol>
-  <symbol id="sliders" viewBox="0 0 24 24"><path d="M4 7h16M4 17h16M8 4v6m8 4v6"/></symbol>
+  <symbol id="plus" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></symbol>
+  <symbol id="sliders" viewBox="0 0 24 24"><path d="M21 4h-7M10 4H3M21 12h-9M8 12H3M21 20h-5M12 20H3M14 2v4M8 10v4M16 18v4"/></symbol>
+  <symbol id="arrow-up" viewBox="0 0 24 24"><path d="M12 19V5M5 12l7-7 7 7"/></symbol>
+  <symbol id="menu" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></symbol>
+  <symbol id="new-chat" viewBox="0 0 24 24"><path d="M12 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.375 2.625a1 1 0 0 1 3 3l-9.013 9.014a2 2 0 0 1-.853.505l-2.873.84a.5.5 0 0 1-.62-.62l.84-2.873a2 2 0 0 1 .506-.852z"/></symbol>
+  <symbol id="close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
+  <symbol id="chevron-down" viewBox="0 0 24 24"><path d="m7 9.5 5 5 5-5"/></symbol>
+  <symbol id="check" viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5 9-10"/></symbol>
 </svg>
 <div class="shell">
-  <aside class="rail" aria-label="Arclet navigation">
+  <aside class="rail" id="rail" aria-label="Arclet navigation">
     <a class="brand" href="/"><span class="mark"><svg class="icon" aria-hidden="true"><use href="#logo"/></svg></span>Arclet</a>
+    <a class="new-chat" href="/"><svg class="icon" aria-hidden="true"><use href="#plus"/></svg>New chat</a>
     <nav aria-label="Chat history"><p class="nav-title">Chats</p>
-      <div class="thread-list">
-        {{range .Sessions}}<a class="nav-link" href="/chat/{{.}}{{if $.After}}?after={{$.After}}{{end}}" {{if eq . $.Session}}aria-current="page"{{end}}><svg class="icon" aria-hidden="true"><use href="#chat"/></svg><span>{{.}}</span></a>{{else}}<p class="note">{{if $.ChatListUnavailable}}Chat list unavailable.{{else if $.After}}No more chats.{{else}}No chats yet.{{end}}</p>{{end}}
-      </div>
-      {{if .After}}<a class="nav-link" href="{{if .Settings}}/settings{{else}}{{.Path}}{{end}}">First page</a>{{end}}
-      {{if .Next}}<a class="nav-link" href="{{if .Settings}}/settings{{else}}{{.Path}}{{end}}?after={{.Next}}">More chats</a>{{end}}
+      {{range .Sessions}}<a class="chat-link" href="/chat/{{.}}{{if $.After}}?after={{$.After}}{{end}}" {{if and (not $.Settings) (eq . $.Session)}}aria-current="page"{{end}}><span>{{.}}</span></a>{{else}}<p class="note">{{if $.ChatListUnavailable}}Chat list unavailable.{{else if $.After}}No more chats.{{else}}No chats yet.{{end}}</p>{{end}}
+      {{if .After}}<a class="chat-link quiet" href="{{if .Settings}}/settings{{else}}{{.Path}}{{end}}">First page</a>{{end}}
+      {{if .Next}}<a class="chat-link quiet" href="{{if .Settings}}/settings{{else}}{{.Path}}{{end}}?after={{.Next}}">More chats</a>{{end}}
     </nav>
-    <div class="rail-bottom"><a class="nav-link" href="/settings" {{if .Settings}}aria-current="page"{{end}}><svg class="icon" aria-hidden="true"><use href="#sliders"/></svg>Settings</a></div>
+    <div class="rail-bottom"><a class="chat-link" href="/settings" {{if .Settings}}aria-current="page"{{end}}><svg class="icon" aria-hidden="true"><use href="#sliders"/></svg><span>Settings</span></a></div>
   </aside>
-  <main class="workspace">
-    <header class="topbar"><h1 id="title">{{.Title}}</h1>{{if not .Model}}<span class="badge">Read-only</span>{{end}}</header>
+  <main class="main">
+    <header class="topbar">
+      <details class="menu"><summary aria-label="Chats and settings" aria-controls="rail"><svg class="icon icon-open" aria-hidden="true"><use href="#menu"/></svg><svg class="icon icon-close" aria-hidden="true"><use href="#close"/></svg></summary></details>
+      <h1 id="title">{{.Title}}</h1>
+      <a class="icon-btn" href="/" aria-label="New chat"><svg class="icon" aria-hidden="true"><use href="#new-chat"/></svg></a>
+    </header>
     {{if .Settings}}
-    <section class="lane settings" aria-labelledby="title">
+    <div class="scroll"><section class="lane settings" aria-labelledby="title">
       <h2>Connection</h2>
       <dl class="rows"><div class="row"><dt>Gateway</dt>{{if .Connected}}<dd class="connected">Connected</dd>{{else}}<dd>Unavailable</dd>{{end}}</div><div class="row"><dt>Web client version</dt><dd>{{.WebVersion}}</dd></div></dl>
       <p class="note">Runtime settings are managed in the CLI.</p>
       {{if .Session}}<section class="model-settings" aria-labelledby="model-title">
         <h2 id="model-title">Model for this chat</h2>
-        <p id="model-scope" class="note">Applies to future turns in {{.Session}}.</p>
+        <p id="model-scope" class="note">Applies to future turns in <a href="/chat/{{.Session}}">{{.Session}}</a>.</p>
         {{if .Model}}{{with .Model}}
         <dl class="rows">
           <div class="row"><dt>Saved</dt><dd>{{if .Saved}}{{.Saved.Provider}} · {{.Saved.Model}}{{else}}Use gateway default{{end}}</dd></div>
@@ -109,16 +194,43 @@ a { color: var(--accent); }
         </form>
         {{end}}{{else}}<p class="note" role="status">{{.ModelNote}}</p>{{end}}
       </section>{{else}}<p class="note">Open an existing chat to change its model.</p>{{end}}
-    </section>
+    </section></div>
     {{else}}
-    {{if .Request}}<div class="lane"><a href="/chat/{{.Session}}{{if .After}}?after={{.After}}{{end}}">Back to chat</a></div>{{end}}
-    <section class="lane chat-content" aria-labelledby="title" hx-disable>
-      {{range .Turns}}
-      {{if .Prompt}}<article class="user"><span class="sr-only">You</span><p class="message">{{.Prompt}}</p></article>{{end}}
-      <article class="assistant"><span class="mark"><svg class="icon" aria-hidden="true"><use href="#logo"/></svg></span><div><strong>Arclet</strong><p class="message">{{if .Text}}{{.Text}}{{else if .Error}}{{.Error}}{{else}}{{.State}}{{end}}</p>{{if and (not $.Request) (webTurnID .Request)}}<a href="/chat/{{$.Session}}/turn/{{.Request}}{{if $.After}}?after={{$.After}}{{end}}">View turn</a>{{end}}</div></article>
-      {{else}}<p class="note">{{if .Session}}No turns in this chat yet.{{else}}Select a chat to read its history.{{end}}</p>{{end}}
-    </section>
-    <p class="lane note chat-footer">{{if and .Session (not .Request)}}<a href="/settings/{{.Session}}">Model settings</a> · {{end}}To continue a chat, use Bubble Tea or Stellarc. Sending from the browser is not enabled yet.</p>
+    <div class="scroll{{if .Composer}} chat{{end}}"><div class="lane">
+      {{if .Request}}<a class="back" href="/chat/{{.Session}}{{if .After}}?after={{.After}}{{end}}">Back to chat</a>{{end}}
+      <section class="transcript" aria-label="Conversation">
+        {{range .Turns}}
+        {{if .Prompt}}<article class="user"><span class="sr-only">You: </span><p class="message">{{.Prompt}}</p></article>{{end}}
+        <article class="assistant"><span class="sr-only">Arclet: </span>{{if .Text}}<p class="message">{{.Text}}</p>{{else if .Error}}<p class="message error">{{.Error}}</p>{{else}}<p class="message status{{if webTurnOpen .State}} working{{end}}">{{webTurnStatus .State}}</p>{{end}}
+          {{if or (webTurnOpen .State) (and (not $.Request) (webTurnID .Request))}}<p class="turn-meta">{{if webTurnOpen .State}}<a href="{{$.Path}}{{if $.After}}?after={{$.After}}{{end}}">Refresh</a>{{end}}{{if and (not $.Request) (webTurnID .Request)}}<a class="view" href="/chat/{{$.Session}}/turn/{{.Request}}{{if $.After}}?after={{$.After}}{{end}}">View turn</a>{{end}}</p>{{end}}
+        </article>
+        {{else}}{{if .Session}}<p class="empty">No turns in this chat yet.</p>{{else}}<p class="empty hero">What can Arclet help with?</p>{{end}}{{end}}
+      </section>
+    </div></div>
+    {{if .Composer}}
+    {{if .Model}}<form id="model" method="post" action="/chat/{{.Session}}/model"><input type="hidden" name="csrf" value="{{.CSRF}}"></form>{{end}}
+    <div class="dock"><div class="lane">
+      <form id="compose" class="composer" method="dialog" aria-label="Message Arclet" data-chat="/chat/{{.Composer}}" data-offer="/chat/{{.Composer}}/offer" data-csrf="{{.CSRF}}" data-max-bytes="{{.MaxPromptBytes}}">
+        <label class="sr-only" for="prompt">Message</label>
+        <textarea id="prompt" rows="1" placeholder="Message Arclet" autocomplete="off" disabled></textarea>
+        <p class="status-line"><span id="compose-status" role="status"></span> <a id="check-turn" hidden>Check this turn</a><noscript>Sending needs JavaScript.</noscript></p>
+        <div class="composer-row">
+          {{if .Model}}{{with .Model}}{{$current := .Current}}<details class="picker">
+            <summary aria-label="Model: {{$current.Group}} · {{$current.Label}}"><span class="from">{{$current.Group}}</span><span class="sep" aria-hidden="true">·</span><span class="model">{{$current.Label}}</span><svg class="icon chev" aria-hidden="true"><use href="#chevron-down"/></svg></summary>
+            <div class="picker-panel" role="group" aria-label="Model for this chat">
+              <div class="pgroup"><p class="grp">Default</p>{{$default := .Entry .Default}}<button type="submit" form="model" name="choice" value="inherit" class="opt" aria-pressed="{{if eq .Status "inherited"}}true{{else}}false{{end}}"><span class="name">{{$default.Label}}</span><span class="ctx">{{$default.Context}}</span><svg class="icon check" aria-hidden="true"><use href="#check"/></svg></button></div>
+              {{$saved := .Saved}}{{$selected := eq .Status "selected"}}
+              {{range .Providers}}{{$provider := .ID}}<div class="pgroup"><p class="grp">{{$provider}}</p>{{range .Models}}<button type="submit" form="model" name="choice" value="{{$provider}}:{{.ID}}" class="opt" aria-pressed="{{if and $selected (eq $saved.Provider $provider) (eq $saved.Model .ID)}}true{{else}}false{{end}}"><span class="name">{{.Label}}</span><span class="ctx">{{.Context}}</span><svg class="icon check" aria-hidden="true"><use href="#check"/></svg></button>{{end}}</div>{{end}}
+              <div class="think"><span class="think-label">Thinking</span><p class="think-note">{{$current.Label}} has no thinking levels to choose from.</p></div>
+              <a class="picker-foot" href="/settings/{{$.Session}}">Model settings</a>
+            </div>
+          </details>{{end}}{{else if .Session}}<a class="picker-static" href="/settings/{{.Session}}">Model settings</a>{{else}}<span class="picker-static" title="New chats use the gateway default; change it per chat after the first message.">Default model</span>{{end}}
+          <button id="send" class="send" type="submit" aria-label="Send" disabled><svg class="icon" aria-hidden="true"><use href="#arrow-up"/></svg></button>
+        </div>
+      </form>
+    </div></div>
+    <script>{{.Script}}</script>
+    {{end}}
     {{end}}
   </main>
 </div>

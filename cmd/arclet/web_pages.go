@@ -5,6 +5,7 @@ import (
 	"context"
 	_ "embed"
 	"errors"
+	"fmt"
 	"html/template"
 	"mime"
 	"net/http"
@@ -16,15 +17,88 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/NevrLabs/arclet/internal/engine"
 )
 
 //go:embed web_pages.html
 var webPageSource string
 
-var webPageTemplate = template.Must(template.New("web").Funcs(template.FuncMap{"webTurnID": webTurnID}).Parse(webPageSource))
+var webPageTemplate = template.Must(template.New("web").Funcs(template.FuncMap{
+	"webTurnID": webTurnID, "webTurnStatus": webTurnStatus, "webTurnOpen": webTurnOpen,
+}).Parse(webPageSource))
 
 func webTurnID(id string) bool {
 	return validID(id) && !strings.HasPrefix(id, "sched-") && !strings.HasPrefix(id, "msg-")
+}
+
+// webTurnStatus labels a turn that has neither text nor an error.
+func webTurnStatus(state string) string {
+	switch state {
+	case "ready", "running":
+		return "Working…"
+	case "sleeping":
+		return "Waiting…"
+	case "waiting":
+		return "Waiting; use a supported client if approval is needed."
+	case "cancelled":
+		return "Stopped."
+	case "faulted":
+		return "Failed."
+	case "done":
+		return "No text reply."
+	}
+	return state
+}
+
+func webTurnOpen(state string) bool {
+	return state == "ready" || state == "running" || state == "sleeping" || state == "waiting"
+}
+
+// Entry finds a catalog entry; a retired pair keeps its raw model ID as its label.
+func (v modelView) Entry(p modelPair) modelEntry {
+	for _, provider := range v.Providers {
+		if provider.ID == p.Provider {
+			for _, m := range provider.Models {
+				if m.ID == p.Model {
+					return m
+				}
+			}
+		}
+	}
+	return modelEntry{ID: p.Model, Label: p.Model}
+}
+
+// Context abbreviates a catalog context window the way providers advertise it.
+func (m modelEntry) Context() string {
+	n := m.ContextTokens
+	switch {
+	case n <= 0:
+		return ""
+	case n%1_000_000 == 0:
+		return fmt.Sprintf("%dM context", n/1_000_000)
+	case n%(1<<20) == 0:
+		return fmt.Sprintf("%dM context", n>>20)
+	case n%1000 == 0:
+		return fmt.Sprintf("%dk context", n/1000)
+	case n%1024 == 0:
+		return fmt.Sprintf("%dk context", n/1024)
+	}
+	return fmt.Sprintf("%dk context", (n+500)/1000)
+}
+
+type webModelChoice struct{ Group, Label string }
+
+// Current names the chat's model for the composer trigger. The view has passed
+// webSettingsCatalogOK, so Saved is set whenever the status needs it.
+func (v modelView) Current() webModelChoice {
+	switch v.Status {
+	case "selected":
+		return webModelChoice{v.Saved.Provider, v.Entry(*v.Saved).Label}
+	case "unavailable":
+		return webModelChoice{"Unavailable", v.Saved.Model}
+	}
+	return webModelChoice{"Default", v.Entry(v.Default).Label}
 }
 
 func webTurnState(state string) bool {
@@ -46,9 +120,32 @@ type webPage struct {
 	Settings            bool
 	Connected           bool
 	ChatListUnavailable bool
-	WebVersion, CSRF    string
+	Composer            string // chat the composer sends to; empty renders none
+	CSRF                string
+	MaxPromptBytes      int
+	Script              template.JS
+	WebVersion          string
 	ModelNote           string
 	Model               *modelView
+}
+
+func renderWebPage(w http.ResponseWriter, v webPage) {
+	var body bytes.Buffer
+	if err := webPageTemplate.Execute(&body, v); err != nil {
+		http.Error(w, "Cannot render page", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	if v.Model != nil {
+		// A native model form needs an exact Origin; only its canonical page shares a referrer.
+		w.Header().Set("Referrer-Policy", "same-origin")
+	}
+	if v.Composer != "" {
+		// Only composer documents may run the embedded script and call back to this origin.
+		w.Header().Set("Content-Security-Policy", strings.TrimPrefix(w.Header().Get("Content-Security-Policy")+webComposePolicy, "; "))
+	}
+	_, _ = w.Write(body.Bytes())
 }
 
 func webSettingsCatalogOK(v modelView) bool {
@@ -119,7 +216,8 @@ func webSettingsModel(ctx context.Context, client *http.Client, session string) 
 	return v, ""
 }
 
-func saveWebSettings(w http.ResponseWriter, r *http.Request, client *http.Client, session string) {
+// saveWebSettings validates and writes one model choice, then returns to done.
+func saveWebSettings(w http.ResponseWriter, r *http.Request, client *http.Client, session, done string) {
 	media, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	if err != nil || media != "application/x-www-form-urlencoded" || len(r.PostForm) != 2 || len(r.PostForm["csrf"]) != 1 || len(r.PostForm["choice"]) != 1 {
 		http.Error(w, "Invalid model form", http.StatusBadRequest)
@@ -165,7 +263,13 @@ func saveWebSettings(w http.ResponseWriter, r *http.Request, client *http.Client
 		_, _ = w.Write([]byte(`<!doctype html><html lang="en"><meta charset="utf-8"><title>Change unconfirmed</title><main><p>Change unconfirmed. Read current setting before trying again.</p><a href="` + target + `">Read current setting</a></main></html>`))
 		return
 	}
-	http.Redirect(w, r, target, http.StatusSeeOther)
+	http.Redirect(w, r, done, http.StatusSeeOther)
+}
+
+// webSettingsPath recognizes Settings before a ServeMux can clean its path.
+func webSettingsPath(p string) bool {
+	matches := func(s string) bool { return s == "/settings" || strings.HasPrefix(s, "/settings/") }
+	return matches(p) || matches(path.Clean(p))
 }
 
 // newWebPages serves the authenticated UI and the scoped Settings write.
@@ -175,7 +279,7 @@ func newWebPages(gateway *http.Client) http.Handler {
 	mux := http.NewServeMux()
 	page := func(w http.ResponseWriter, r *http.Request) {
 		const base = "http://arclet"
-		v := webPage{Title: "Chats", Path: r.URL.Path, Session: r.PathValue("session"), Settings: r.URL.Path == "/settings" || strings.HasPrefix(r.URL.Path, "/settings/")}
+		v := webPage{Title: "New chat", Path: r.URL.Path, Session: r.PathValue("session"), Settings: r.URL.Path == "/settings" || strings.HasPrefix(r.URL.Path, "/settings/")}
 		if v.Session != "" && !validID(v.Session) {
 			http.Error(w, "Invalid session", http.StatusBadRequest)
 			return
@@ -209,12 +313,9 @@ func newWebPages(gateway *http.Client) http.Handler {
 			v.Turns = []turn{result}
 		}
 		err = read("/sessions?after="+url.QueryEscape(v.After), &v.Sessions)
+		// A failed chat list degrades the rail only; the open chat stays usable.
 		v.ChatListUnavailable = err != nil || len(v.Sessions) > sessionPageSize || slices.ContainsFunc(v.Sessions, func(id string) bool { return !validID(id) })
 		if v.ChatListUnavailable {
-			if !v.Settings && v.Request == "" {
-				unavailable()
-				return
-			}
 			v.Sessions = nil
 		} else if len(v.Sessions) == sessionPageSize {
 			v.Next = v.Sessions[len(v.Sessions)-1]
@@ -237,27 +338,27 @@ func newWebPages(gateway *http.Client) http.Handler {
 					v.CSRF = webCSRF(r)
 				}
 			}
-		} else if v.Session != "" {
-			v.Title = strings.ReplaceAll(v.Session, "-", " ")
-			if v.Request == "" {
+		} else if v.Request == "" {
+			// Rendering mints no request ID and writes nothing; Send asks for an offer.
+			v.Composer, v.CSRF, v.MaxPromptBytes, v.Script = v.Session, webCSRF(r), engine.MaxPromptBytes, template.JS(webSubmitScript)
+			if v.Session == "" {
+				v.Composer = newID()
+			} else {
+				v.Title = v.Session
 				if err := read("/session/"+v.Session, &v.Turns); err != nil {
 					unavailable()
 					return
 				}
+				ctx, cancel := context.WithTimeout(r.Context(), 4*time.Second)
+				defer cancel()
+				if model, note := webSettingsModel(ctx, &client, v.Session); note == "" {
+					v.Model = &model
+				}
 			}
+		} else {
+			v.Title = v.Session
 		}
-		var body bytes.Buffer
-		if err := webPageTemplate.Execute(&body, v); err != nil {
-			http.Error(w, "Cannot render page", http.StatusInternalServerError)
-			return
-		}
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		w.Header().Set("Cache-Control", "no-store")
-		if v.Model != nil {
-			// A native form needs a non-opaque Origin. Only this canonical GET renders it.
-			w.Header().Set("Referrer-Policy", "same-origin")
-		}
-		_, _ = w.Write(body.Bytes())
+		renderWebPage(w, v)
 	}
 	mux.HandleFunc("GET /{$}", page)
 	mux.HandleFunc("GET /chat/{session}", page)
@@ -265,7 +366,7 @@ func newWebPages(gateway *http.Client) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		p := r.URL.Path
 		clean := path.Clean(p)
-		if p != "/settings" && !strings.HasPrefix(p, "/settings/") && clean != "/settings" && !strings.HasPrefix(clean, "/settings/") {
+		if !webSettingsPath(p) {
 			mux.ServeHTTP(w, r)
 			return
 		}
@@ -300,7 +401,7 @@ func newWebPages(gateway *http.Client) http.Handler {
 				page(w, r)
 				return
 			case http.MethodPost:
-				saveWebSettings(w, r, &client, session)
+				saveWebSettings(w, r, &client, session, "/settings/"+session)
 				return
 			}
 		}

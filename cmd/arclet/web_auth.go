@@ -33,6 +33,7 @@ type webAuth struct {
 	code     string
 	codeEnds time.Time
 	sessions map[string]webSession
+	offers   map[string]webOffer
 }
 
 func newWebAuth(host string, secure bool, now func() time.Time) *webAuth {
@@ -55,6 +56,7 @@ func (a *webAuth) revokeAll() {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	clear(a.sessions)
+	clear(a.offers)
 	a.code = ""
 	a.codeEnds = time.Time{}
 }

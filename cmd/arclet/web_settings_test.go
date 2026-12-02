@@ -167,7 +167,7 @@ func TestWebSettingsModel(t *testing.T) {
 	}
 	trace(getModel)
 	page := check(request("GET", "/chat/"+chat, nil), 200, "Fixture reply")
-	trace(list, "GET /session/"+chat)
+	trace(list, "GET /session/"+chat, probe, getModel)
 	if !strings.Contains(page, `href="`+scoped+`"`) {
 		t.Fatal("existing chat has no model settings link")
 	}
@@ -195,7 +195,7 @@ func TestWebSettingsModel(t *testing.T) {
 	check(request("GET", "/settings?after=chat-50", nil), 200, `href="/chat/chat-51?after=chat-50"`)
 	trace(list+"chat-50", status)
 	check(request("GET", "/chat/"+chat+"?after=chat-50", nil), 200, `href="`+scoped+`"`)
-	trace(list+"chat-50", "GET /session/"+chat)
+	trace(list+"chat-50", "GET /session/"+chat, probe, getModel)
 	for _, refused := range []struct {
 		path string
 		form url.Values

@@ -56,7 +56,7 @@ func TestWebPagesReadOnly(t *testing.T) {
 	if strings.Contains(page, "<b>Plain text</b>") {
 		t.Fatal("history rendered raw HTML")
 	}
-	if !slices.Equal(calls, []string{"GET /sessions?after=", "GET /session/weekend-kyoto"}) {
+	if !slices.Equal(calls, []string{"GET /sessions?after=", "GET /session/weekend-kyoto", "GET /model/input-capabilities"}) {
 		t.Fatalf("chat calls: %v", calls)
 	}
 	captureWebPage(t, "chats.html", page)
