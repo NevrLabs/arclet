@@ -60,7 +60,7 @@ func TestSessionToolPolicyDeniedAndScoped(t *testing.T) {
 }
 
 func TestSessionToolPolicyDurableWait(t *testing.T) {
-	for _, mode := range []string{"restart", "offer_ask_then_allow", "spawn_approved_then_ask", "spawn_approved_then_deny", "deny_after_allow", "timeout", "changed_args", "approved_lost_result", "allowed_lost_result", "builtin_ask"} {
+	for _, mode := range []string{"restart", "offer_ask_then_allow", "forged_child_authority", "spawn_approved_then_ask", "spawn_approved_then_deny", "deny_after_allow", "timeout", "changed_args", "approved_lost_result", "allowed_lost_result", "builtin_ask"} {
 		t.Run(mode, func(t *testing.T) {
 			const args = `{"label":"original"}`
 			name := "mcp__fixture__probe"
@@ -105,9 +105,21 @@ func TestSessionToolPolicyDurableWait(t *testing.T) {
 					t.Fatal("turn not picked")
 				}
 				must(t, l.runAdmission(ctx, p))
-				if i == 0 && mode == "offer_ask_then_allow" {
+				if i == 0 && (mode == "offer_ask_then_allow" || mode == "forged_child_authority") {
 					fixtureToolRule(t, a, name, "approved")
 				}
+			}
+			if mode == "forged_child_authority" {
+				// The child must match the root's persisted ask offer, not just the live registry.
+				tag, err := a.Pool.Exec(ctx, `UPDATE arclet_core.task SET input=jsonb_set(input,'{authority}',
+					to_jsonb(substr(input->>'authority',5))) WHERE kind='tool' AND input->>'authority' LIKE 'ask:%'`)
+				must(t, err)
+				wantEq(t, "forged children", tag.RowsAffected(), int64(1))
+				must(t, l.Drive(ctx))
+				wantEq(t, "forged invocations", calls, 0)
+				wantEq(t, "forged intents", q[int](t, a, `SELECT count(*) FROM arclet_core.intent`), 0)
+				wantJSON(t, a, id, `{"text":"c={\"error\":\"tool not offered\"}"}`)
+				return
 			}
 			if mode == "spawn_approved_then_deny" {
 				fixtureToolRule(t, a, name, "denied")
