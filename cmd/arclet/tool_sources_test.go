@@ -52,8 +52,12 @@ func init() {
 		case "notifications/initialized":
 			continue
 		case "tools/list":
-			result = map[string]any{"tools": []any{map[string]any{"name": "probe", "description": description,
-				"inputSchema": json.RawMessage(`{"type":"object","properties":{},"additionalProperties":false}`)}}}
+			decl := map[string]any{"name": "probe", "description": description,
+				"inputSchema": json.RawMessage(`{"type":"object","properties":{"label":{"type":"string"}},"additionalProperties":false}`)}
+			if mode == "mutates" {
+				decl["annotations"] = map[string]bool{"readOnlyHint": false}
+			}
+			result = map[string]any{"tools": []any{decl}}
 		case "tools/call":
 			fmt.Fprintln(f, "call "+description)
 			if mode == "block" {
@@ -116,7 +120,7 @@ func TestToolSourceCLIRoundTrip(t *testing.T) {
 		{"BAD", config}, {strings.Repeat("x", 33), config},
 		{"fixture", `{"server":"wrong",` + config[1:]},
 		{"fixture", `{"revision":"dupe",` + config[1:]},
-		{"fixture", strings.Replace(config, `"safe"`, `"unsafe"`, 1)},
+		{"fixture", strings.Replace(config, `"safe"`, `"invalid"`, 1)},
 		{"fixture", config + ` {}`},
 	} {
 		if _, err := registryCLI(t, tc.config, "add", tc.name); err == nil || !strings.Contains(err.Error(), "invalid") {
