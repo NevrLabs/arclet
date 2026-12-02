@@ -64,6 +64,27 @@ func TestMCPRegistryRejectsStaleChildAuthority(t *testing.T) {
 	}
 }
 
+func TestMCPRegistryWithdrawnCallSettlesInterrupted(t *testing.T) {
+	const name = "mcp__fixture__probe"
+	ctx := t.Context()
+	e := newEngine(t, newDB(t), "registry", fastLimits())
+	tool := schemaTool("safe", func(context.Context, json.RawMessage, string) (any, error) {
+		return nil, ErrMCPWithdrawn // the source was withdrawn before the pipe write
+	})
+	tool.MCPValidate = func(json.RawMessage) bool { return true }
+	tool.Scope = "peer catalog"
+	must(t, e.SetMCPTools(map[string]Tool{name: tool}))
+	e.Model = &toolModel{step: oneRound(callJSON("c1", name, "{}"))}
+	must(t, e.CreateSession(ctx, "s"))
+	id, err := e.SubmitTurn(ctx, "s", "r", "probe", "")
+	must(t, err)
+	l, err := e.Acquire(ctx, "s")
+	must(t, err)
+	must(t, l.Drive(ctx))
+	wantEq(t, "committed intents", q[int](t, e, `SELECT count(*) FROM arclet_core.intent`), 1)
+	wantJSON(t, e, id, `{"text":"c1=`+strings.ReplaceAll(interruptedJSON, `"`, `\"`)+`"}`)
+}
+
 func TestMCPRegistryDeclarationBoundsAndCollisions(t *testing.T) {
 	tool := schemaTool("safe", func(context.Context, json.RawMessage, string) (any, error) { return nil, nil })
 	e := &Engine{Tools: map[string]Tool{"builtin": tool}}

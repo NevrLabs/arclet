@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -16,6 +17,7 @@ import (
 	"time"
 
 	"github.com/NevrLabs/arclet/internal/engine"
+	"github.com/NevrLabs/arclet/internal/tools"
 )
 
 const registryAlias = "mcp__fixture__probe"
@@ -261,6 +263,26 @@ func TestToolSourceRefreshLiveSession(t *testing.T) {
 	})
 	requireRegistryCLI(t, "no tool sources\n", "", "rm", "fixture")
 	registryFinish(t, client, registryStep(t, steps, ""), "remove-live", `"interrupted": true`)
+}
+
+func TestToolSourceWithdrawBeforeSend(t *testing.T) {
+	dir := t.TempDir()
+	trace := filepath.Join(dir, "trace")
+	ctx := t.Context()
+	peer, added, err := tools.StartMCPStdio(ctx, ctx, "fixture", []byte(registryConfig(t, dir, trace, "old", "")))
+	stepMust(t, err)
+	defer peer.Close()
+	// The window between Withdraw and the snapshot swap: a child may still reach Run.
+	peer.Withdraw()
+	if _, err := added[registryAlias].Run(ctx, json.RawMessage(`{}`), "op"); !errors.Is(err, engine.ErrMCPWithdrawn) {
+		t.Fatalf("call after withdraw: %v, want ErrMCPWithdrawn", err)
+	}
+	stepMust(t, peer.Close())
+	data, err := os.ReadFile(trace)
+	stepMust(t, err)
+	if string(data) != "start old\n" {
+		t.Fatalf("withdrawn source received a call: %q", data)
+	}
 }
 
 func TestToolSourceFailureIsolated(t *testing.T) {
