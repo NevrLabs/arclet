@@ -1,27 +1,30 @@
-# CI gate for Arclet (backlog C10): mirrors the MacBook gate on a native
-# linux/amd64 GitHub runner — the first native amd64 evidence for backlog C1.
+# The Arclet gate. Every push to any branch gets the full gate (gofmt,
+# go mod verify, govulncheck, go vet, go test -v, build, preview smoke); the
+# run log is the receipt and is bound to the pushed commit SHA.
 #
-# The checks themselves live in scripts/gate.sh, the same portable script the
-# MacBook runner (docs/spikes/2026-11-19-local-preview/run-fixture.sh) uses,
-# so CI and the MacBook gate can never drift.
+# Focused run (RED/GREEN while iterating on a branch):
+#   gh workflow run ci.yml --ref BRANCH -f focus='go test -count=1 -run TestX ./cmd/arclet'
+# The focus command runs inside the same disposable PostgreSQL 18 cluster.
 #
-# PostgreSQL 18 comes from the PGDG apt repo rather than a postgres:18 service
-# container on purpose: the gate boots its own disposable cluster with
-# initdb/pg_ctl on a private Unix-socket directory, exactly as it does on the
-# MacBook, and the tests need a Unix-socket or loopback DSN. No secrets are
-# required; the token a pull_request run gets is read-only via `permissions`.
+# The checks live in scripts/gate.sh, shared with the optional MacBook runner
+# (scripts/macbook-gate.py). PostgreSQL 18 comes from the PGDG apt repo, not a
+# service container: the gate boots its own cluster with initdb/pg_ctl on a
+# private Unix socket, and the tests need a Unix-socket DSN. No secrets.
 name: ci
 on:
-  pull_request:
-    branches: [spike/s1-engine, main]
   push:
-    branches: [spike/s1-engine]
+  workflow_dispatch:
+    inputs:
+      focus:
+        description: Command to run instead of the full gate (empty = full gate)
+        required: false
+        default: ''
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.ref }}-${{ github.event_name }}-${{ inputs.focus }}
   cancel-in-progress: true
 
 jobs:
@@ -54,11 +57,18 @@ jobs:
             sudo tee /etc/apt/sources.list.d/pgdg.list >/dev/null
           sudo apt-get update
           sudo apt-get install -y postgresql-18
-      - name: Gate (gofmt, go mod verify, govulncheck, go vet, go test -v, build, arclet version, preview smoke)
+      - name: Gate (${{ inputs.focus || 'full' }})
+        env:
+          FOCUS: ${{ inputs.focus }}
         run: |
           set -o pipefail
           receipt="$RUNNER_TEMP/arclet-receipt.log"
-          bash scripts/gate.sh "$PWD" /usr/lib/postgresql/18/bin 2>&1 | tee "$receipt"
+          echo "commit $(git rev-parse HEAD)" | tee "$receipt"
+          if [[ -n $FOCUS ]]; then
+            bash scripts/gate.sh "$PWD" /usr/lib/postgresql/18/bin bash -c "$FOCUS" 2>&1 | tee -a "$receipt"
+            exit
+          fi
+          bash scripts/gate.sh "$PWD" /usr/lib/postgresql/18/bin 2>&1 | tee -a "$receipt"
           revision=$(git rev-parse HEAD)
           grep -E "^arclet [^[:space:]]+ rev $revision clean$" "$receipt"
       - name: Upload gate receipt
