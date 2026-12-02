@@ -177,9 +177,6 @@ class Soak:
         self.env = dict(PATH=os.environ['PATH'], ARCLET_DSN=dsn, ARCLET_HOME=str(scratch / 'home'),
                         ARCLET_MODEL='fixture', ARCLET_PROVIDER_SECRET='fixture', ARCLET_ALLOW_PLAINTEXT_SECRET='1',
                         ARCLET_ENDPOINT=f'http://127.0.0.1:{provider.server_port}/chat')
-        self.env['ARCLET_MCP_STDIO'] = json.dumps(dict(server='fixture', command=sys.executable,
-            args=['-u', str(Path(__file__).resolve()), '--mcp-peer'], cwd=str(scratch),
-            env_allow=[], revision='fixture-v1', tools={'probe': 'safe'}))
         self.path = Path(self.env['ARCLET_HOME']) / 'gateway.sock'
         self.expected, self.task_ids, self.committed = {}, {}, {}
         self.cancelled = set()
@@ -191,8 +188,11 @@ class Soak:
         assert self.sql("SELECT to_regnamespace('arclet_core') IS NULL") == 't', 'fixture database must be empty'
         self.cli('init')  # Applies the current migrations and initializes the private install key.
         versions = self.sql('SELECT string_agg(version::text, \',\' ORDER BY version) FROM arclet_core.schema_version')
-        assert versions == ','.join(map(str, range(1, 15))), ('expected migrations 0001–0014', versions)
-        print('schema migrations=0001..0014')
+        assert versions == ','.join(map(str, range(1, 16))), ('expected migrations 0001–0015', versions)
+        print('schema migrations=0001..0015')
+        self.cli('tools', 'add', 'fixture', prompt=json.dumps(dict(command=sys.executable,
+            args=['-u', str(Path(__file__).resolve()), '--mcp-peer'], cwd=str(scratch),
+            env_allow=[], revision='fixture-v1', tools={'probe': 'safe'})))
         self.cli('secrets', 'set', 'fixture', '--origin', self.env['ARCLET_ENDPOINT'].removesuffix('/chat'),
                  prompt=provider.fixture_token + '\n')  # SR-07: provider secrets bind to an origin
 

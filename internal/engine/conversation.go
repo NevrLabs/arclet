@@ -204,8 +204,14 @@ func toolDeclaration(name, description string, schema json.RawMessage) any {
 func (e *Engine) toolDecls(memoryAllowed bool) ([]any, map[string]string) {
 	var out []any
 	offered := make(map[string]string)
-	for _, name := range slices.Sorted(maps.Keys(e.Tools)) {
-		t, _ := e.registeredTool(name)
+	mcp := e.mcpSnapshot()
+	names := slices.AppendSeq(slices.Collect(maps.Keys(e.Tools)), maps.Keys(mcp))
+	slices.Sort(names)
+	for _, name := range names {
+		t, ok := mcp[name]
+		if !ok {
+			t, _ = e.builtinTool(name)
+		}
 		if authority := t.authority(); authority != "" {
 			out = append(out, toolDeclaration(name, t.Description, t.Schema))
 			offered[name] = authority

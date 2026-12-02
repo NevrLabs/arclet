@@ -100,7 +100,8 @@ type Engine struct {
 	Runtime       string
 	Lim           Limits
 	Handlers      map[string]Handler
-	Tools         map[string]Tool
+	Tools         map[string]Tool // built-ins; immutable once workers start
+	mcpTools      atomic.Pointer[map[string]Tool]
 	Model         Model
 	ModelRegistry ModelRegistry // nil keeps legacy routing for unpinned work
 	Skill         string        // operator skill snapshot for turns the gateway admits itself (schedules)
