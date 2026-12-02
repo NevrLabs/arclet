@@ -2,8 +2,7 @@
 
 PostgreSQL holds every conversation; the key file in `ARCLET_HOME/keys`
 decrypts every stored provider secret. Back up both, store them separately,
-and rehearse the restore. The command pair here is the preview equivalent of
-ADR 0001's S3 backup gate (backup → drill → verified restore path).
+and rehearse the restore. The command pair here is the backup → drill → verified restore path.
 
 ## Connection settings for both commands
 
@@ -171,6 +170,6 @@ This is a login agent, not a guarantee that backups run at unattended boot.
 
 ## What is not covered
 
-- Off-host or encrypted upload of dumps (ADR 0001 S3 full scope).
+- Off-host or encrypted upload of dumps.
 - Point-in-time recovery (WAL archiving) — pg_dump is a snapshot.
 - Schema version in the backup manifest (the drill reports the restored version).

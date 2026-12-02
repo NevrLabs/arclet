@@ -1044,7 +1044,7 @@ func TestStreamThresholds(t *testing.T) {
 	// gatedRun starts a model call whose checkpoint commits wait on gate.
 	gatedRun := func(t *testing.T, session string, s *stream) (*Engine, *recorder, *Lease, chan struct{}, chan error) {
 		t.Helper()
-		e := newEngine(t, dsn, "a", fastLimits()) // ADR defaults
+		e := newEngine(t, dsn, "a", fastLimits()) // default limits
 		rec := &recorder{}
 		e.trace = rec.add
 		gate := make(chan struct{})
@@ -1124,7 +1124,7 @@ func TestStreamThresholds(t *testing.T) {
 
 func TestStreamCancelDeadline(t *testing.T) {
 	ctx := context.Background()
-	e := newEngine(t, newDB(t), "a", fastLimits()) // ADR defaults: cancel 10 s after reading stopped
+	e := newEngine(t, newDB(t), "a", fastLimits()) // default limits: cancel 10 s after reading stopped
 	rec := &recorder{}
 	e.trace = rec.add
 	gate := make(chan struct{})
@@ -1182,7 +1182,7 @@ func TestStreamCancelDeadline(t *testing.T) {
 
 func TestStreamProgressResetsDeadline(t *testing.T) {
 	ctx := context.Background()
-	e := newEngine(t, newDB(t), "a", fastLimits()) // ADR defaults: 64 KiB / 5 s, cancel 10 s after the stop
+	e := newEngine(t, newDB(t), "a", fastLimits()) // default limits: 64 KiB / 5 s, cancel 10 s after the stop
 	rec := &recorder{}
 	e.trace = rec.add
 	tokens := make(chan struct{}) // each checkpoint commit waits for one token
@@ -1223,7 +1223,7 @@ func TestStreamProgressResetsDeadline(t *testing.T) {
 
 func TestStreamQueuedCommitBeatsDeadline(t *testing.T) {
 	ctx := context.Background()
-	e := newEngine(t, newDB(t), "a", fastLimits()) // ADR defaults: cancel 10 s after the stop
+	e := newEngine(t, newDB(t), "a", fastLimits()) // default limits: cancel 10 s after the stop
 	rec := &recorder{}
 	e.trace = rec.add
 	tokens := make(chan struct{})

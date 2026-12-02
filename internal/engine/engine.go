@@ -1,5 +1,5 @@
-// Package engine is spike S1 of ADR 0001: the durable task engine on Postgres
-// (P2) with leases and fences (P3). Scope is the S1 pass conditions only.
+// Package engine is the durable task engine on Postgres: checkpointed task
+// steps, and session leases fenced by generation so one runtime owns a session.
 package engine
 
 import (
@@ -23,7 +23,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// Limits are the ADR 0001 defaults (unmeasured); tests shorten some.
+// Limits are unmeasured defaults; tests shorten some.
 type Limits struct {
 	LeaseTTL        time.Duration
 	LockTimeout     time.Duration
@@ -179,7 +179,7 @@ type Outcome struct {
 }
 
 // Bound binds a sleep to the hash of the resolved arguments it approves; a
-// signal carrying another hash is rejected (ADR 0001 P2).
+// signal carrying another hash is rejected.
 func (o Outcome) Bound(hash string) Outcome { o.bind = &hash; return o }
 
 func mustJSON(v any) json.RawMessage {
@@ -583,7 +583,7 @@ func (l *Lease) checkEditorDeclaration(ctx context.Context, t *task) (bool, erro
 	return declare && err == nil, err
 }
 
-// ---- leases (P3) -------------------------------------------------------------
+// ---- leases -------------------------------------------------------------------
 
 type Lease struct {
 	e         *Engine
@@ -942,7 +942,7 @@ func (e *Engine) DispatchMessaging(ctx context.Context, transport MessagingTrans
 	return nil
 }
 
-// ---- running tasks (P2) ---------------------------------------------------------
+// ---- running tasks -------------------------------------------------------------
 
 type task struct {
 	id, attemptID int64

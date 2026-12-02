@@ -1631,8 +1631,8 @@ func readHistoryPage(w http.ResponseWriter, r *http.Request, e *engine.Engine) {
 	_, _ = w.Write(append(body, '\n'))
 }
 
-// ponytail: clients poll at a fixed interval instead of ADR P2's in-process
-// push plus NOTIFY; add a server-sent stream when many clients watch at once.
+// ponytail: clients poll at a fixed interval instead of in-process push plus
+// NOTIFY; add a server-sent stream when many clients watch at once.
 const livePoll = 250 * time.Millisecond
 
 // liveCursor pages the current model step. If a step we showed is retried,
