@@ -476,7 +476,7 @@ func (d *messageDelivery) validReply(target messageTarget) bool {
 	return true
 }
 
-// ---- tools (P2 "Tool calls and replay") ------------------------------------
+// ---- tools: calls and replay ---------------------------------------------
 
 // Tool is a registered tool. Replay defaults to unsafe. A tool with a
 // Schema (JSON Schema of its arguments) is offered to the model in turns.
@@ -1803,7 +1803,7 @@ func (l *Lease) readSubagent(ctx context.Context, opener Model, prompt string) m
 	return incomplete
 }
 
-// ---- model calls and streaming (P2) -------------------------------------------
+// ---- model calls and streaming -----------------------------------------------
 
 // Model opens a streaming call. The runtime reads with buffers of exactly
 // Limits.ChunkMax bytes and cancels ctx to cancel the call. A stream that

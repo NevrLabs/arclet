@@ -32,7 +32,6 @@ Use `arclet skill list` and `arclet skill show SESSION`, then `arclet skill set 
 
 Arclet sends selected skill text to the model as advice; it does not run commands or grant permission from the document. Selected text is retained in PostgreSQL and backups. Never put secrets in skills.
 
-- [ADR 0001: arclet core](docs/adr/0001-arclet-core.md)
 - [First-use acceptance gates](docs/plans/first-usable-agent.md)
 
 ## Licence

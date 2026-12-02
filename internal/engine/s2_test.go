@@ -16,7 +16,7 @@ import (
 	"time"
 )
 
-// Spike S2 (ADR 0001): 1,000 idle sessions + 20 actively streaming from a fake
+// Spike S2: 1,000 idle sessions + 20 actively streaming from a fake
 // model; RSS at idle, all loaded, and after eviction. Runs only with ARCLET_S2=1.
 // Measures this Go process only (not PostgreSQL). "Loaded" = a held lease and
 // its renewal goroutine; no transcript is resident.
