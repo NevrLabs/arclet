@@ -79,8 +79,11 @@ func readOnlyRoot(handle *os.Root, dir, home string, sockets []string) (set map[
 			return nil, binding, nil, errWorkspace
 		}
 		homeInfo, err := os.Stat(home)
-		if err != nil || !homeInfo.IsDir() || !disjoint(info, home) || !disjoint(homeInfo, dir) {
+		if err != nil || !homeInfo.IsDir() {
 			return nil, binding, nil, errWorkspace
+		}
+		if err := checkDisjoint(info, dir, homeInfo, home); err != nil {
+			return nil, binding, nil, err
 		}
 		homeID, ok := homeInfo.Sys().(*syscall.Stat_t)
 		if !ok {
@@ -94,12 +97,15 @@ func readOnlyRoot(handle *os.Root, dir, home string, sockets []string) (set map[
 	}
 	for _, socket := range sockets {
 		path, err := filepath.EvalSymlinks(socket)
-		if err != nil || !disjoint(info, path) {
+		if err != nil {
 			return nil, binding, nil, errWorkspace
 		}
 		socketInfo, err := os.Stat(path)
-		if err != nil || !disjoint(socketInfo, dir) {
+		if err != nil {
 			return nil, binding, nil, errWorkspace
+		}
+		if err := checkDisjoint(info, dir, socketInfo, path); err != nil {
+			return nil, binding, nil, err
 		}
 	}
 	current, err := os.Stat(dir)
@@ -137,20 +143,27 @@ func (w workspace) definitions(scope string) map[string]engine.Tool {
 	}
 }
 
-// disjoint reports whether ancestor is absent from path and its parents.
-// The caller resolves symlinks first; SameFile also covers case aliases.
-func disjoint(ancestor fs.FileInfo, path string) bool {
-	for {
-		info, err := os.Stat(path)
-		if err != nil || !info.IsDir() || os.SameFile(ancestor, info) {
-			return false
+// checkDisjoint refuses nesting in either direction. SameFile covers aliases;
+// an unreadable ancestor is a verification error, not a policy verdict.
+func checkDisjoint(a fs.FileInfo, aPath string, b fs.FileInfo, bPath string) error {
+	for _, check := range []struct {
+		other fs.FileInfo
+		path  string
+	}{{a, bPath}, {b, aPath}} {
+		for path := check.path; ; path = filepath.Dir(path) {
+			info, err := os.Stat(path)
+			if err != nil || !info.IsDir() {
+				return errWorkspace
+			}
+			if os.SameFile(check.other, info) {
+				return engine.ErrWorkspaceRefused
+			}
+			if filepath.Dir(path) == path {
+				break
+			}
 		}
-		parent := filepath.Dir(path)
-		if parent == path {
-			return true
-		}
-		path = parent
 	}
+	return nil
 }
 
 type workspace struct {

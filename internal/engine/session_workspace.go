@@ -25,6 +25,7 @@ type sessionWorkspace struct {
 }
 
 var ErrWorkspaceRefused = errors.New("session workspace refused")
+var ErrWorkspaceUnverified = errors.New("cannot verify session workspace")
 
 func (b WorkspaceBinding) pin(mode string) sessionWorkspace {
 	if b.Root != nil && b.Path != "" && b.Scope != "" {
@@ -66,14 +67,18 @@ func (e *Engine) ConfigureSessionWorkspaces(definitions map[string]Tool, fallbac
 func (e *Engine) CreateWorkspaceSession(ctx context.Context, session, cwd string) (string, error) {
 	pin, reason := e.Workspace.pin("default"), ""
 	if e.workspaceCWD {
-		pin = sessionWorkspace{Mode: "disabled"}
 		_, binding, closeRoot, err := e.workspaceOpen(cwd, true)
-		if err == nil {
+		switch {
+		case errors.Is(err, ErrWorkspaceRefused):
+			pin, reason = sessionWorkspace{Mode: "disabled"}, "policy"
+		case err != nil:
+			return "", err
+		default:
 			closeRoot()
 			pin = binding.pin("cwd")
-		}
-		if pin.Mode == "disabled" {
-			reason = "policy"
+			if pin.Mode != "cwd" {
+				return "", ErrWorkspaceUnverified
+			}
 		}
 	} else if pin.Mode == "disabled" {
 		reason = "missing"
@@ -89,6 +94,16 @@ func (e *Engine) CreateWorkspaceSession(ctx context.Context, session, cwd string
 	return reason, err
 }
 
+// SessionWorkspaceStatus reports the stored pin without granting tool authority.
+// A legacy NULL pin has no path; its next turn will choose compatibility mode.
+func (e *Engine) SessionWorkspaceStatus(ctx context.Context, session string) (mode, path string, err error) {
+	pin, err := workspacePin(ctx, e.Pool, session)
+	if err == nil && pin.Mode == "" {
+		return "default", "", nil
+	}
+	return pin.Mode, pin.Path, err
+}
+
 func (e *Engine) CheckWorkspaceSession(ctx context.Context, session, cwd string) (string, error) {
 	pin, err := workspacePin(ctx, e.Pool, session)
 	if err != nil {
@@ -96,16 +111,16 @@ func (e *Engine) CheckWorkspaceSession(ctx context.Context, session, cwd string)
 	}
 	switch pin.Mode {
 	case "":
-		return "", nil // legacy history only; the next admission initializes compatibility mode
+		return "default", nil // legacy history only; the next admission initializes compatibility mode
 	case "disabled":
-		return "policy", nil
+		return "disabled", nil
 	case "cwd":
 		if e.workspaceOpen == nil {
 			return "", ErrWorkspaceRefused
 		}
 		_, binding, closeRoot, err := e.workspaceOpen(cwd, true)
 		if err != nil {
-			return "", ErrWorkspaceRefused
+			return "", err
 		}
 		defer closeRoot()
 		if binding.pin("cwd") != pin {
@@ -147,7 +162,7 @@ func (e *Engine) openWorkspace(pin sessionWorkspace) (map[string]Tool, Workspace
 	}
 	tools, binding, closeRoot, err := e.workspaceOpen(pin.Path, pin.Mode == "cwd")
 	if err != nil {
-		return nil, WorkspaceBinding{}, nil, ErrWorkspaceRefused
+		return nil, WorkspaceBinding{}, nil, err
 	}
 	if binding.pin(pin.Mode) != pin || pin.Mode == "default" && binding.Mount != e.Workspace.Mount {
 		closeRoot()
@@ -161,8 +176,13 @@ func readWorkspaceTool(name string) bool {
 }
 
 func (e *Engine) scopedTool(name string) bool {
-	return workspace.IsWrite(name) || name == runTestsName && e.runTests != nil ||
+	return workspace.IsWrite(name) || name == runTestsName && e.runTests != nil || name == shellName && e.shell != nil ||
 		readWorkspaceTool(name) && (e.workspaceOpen != nil || e.Workspace.Root != nil)
+}
+
+func (e *Engine) isStartupWorkspace(binding WorkspaceBinding) bool {
+	pin := binding.pin("default")
+	return pin.Mode == "default" && pin == e.Workspace.pin("default") && binding.Mount == e.Workspace.Mount
 }
 
 // lookupSessionTool uses the same verifier for offers, dispatch, approvals and
@@ -176,12 +196,8 @@ func (e *Engine) lookupSessionTool(ctx context.Context, q contextQuery, session,
 	if err != nil {
 		return Tool{}, WorkspaceBinding{}, noop
 	}
-	fallback := e.Workspace.pin("default")
-	if name == runTestsName && (pin.Path == "" || pin.Path != fallback.Path || pin.Dev != fallback.Dev || pin.Ino != fallback.Ino || pin.Scope != fallback.Scope) {
-		return Tool{}, WorkspaceBinding{}, noop
-	}
 	reads, binding, closeRoot, err := e.openWorkspace(pin)
-	if err != nil || name == runTestsName && binding.Mount != e.Workspace.Mount {
+	if err != nil || (name == runTestsName || name == shellName) && !e.isStartupWorkspace(binding) {
 		if closeRoot != nil {
 			closeRoot()
 		}

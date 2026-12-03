@@ -70,7 +70,6 @@ type acpSession struct {
 	refused           bool // confirmed typed admission refusal for this reservation
 	stopped           <-chan acpStopResult
 	created           bool   // session/new on this pipe, never a history-only load
-	cwd               string // client workspace root from session/new or session/load
 	title             string // first admitted prompt, announced after the first committed reply
 	titled            bool   // the title was announced, or replayed from history
 	recoveredApproval bool   // this exact loaded request had a validated workspace review
@@ -697,7 +696,7 @@ func (a *acpPilot) newSession(ctx context.Context, params json.RawMessage) (any,
 	}
 	id := acp.SessionId(newID())
 	offered := editorOffer(params, req.MCPServers)
-	state := &acpSession{loading: true, editorOffered: offered, cwd: req.Cwd}
+	state := &acpSession{loading: true, editorOffered: offered}
 	a.sessions[id] = state
 	a.mu.Unlock()
 	meta, refusal := a.workspace(ctx, id, req.Cwd, false)
@@ -758,7 +757,7 @@ func (a *acpPilot) loadSession(ctx context.Context, params json.RawMessage) (any
 		a.mu.Unlock()
 		return nil, acp.NewInvalidRequest("ACP session limit reached or connection ended")
 	}
-	state := &acpSession{loading: true, editorOffered: editorOffer(params, req.MCPServers), cwd: req.Cwd}
+	state := &acpSession{loading: true, editorOffered: editorOffer(params, req.MCPServers)}
 	a.sessions[req.SessionID] = state
 	a.mu.Unlock()
 

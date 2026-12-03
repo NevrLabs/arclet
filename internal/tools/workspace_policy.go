@@ -40,18 +40,27 @@ func WorkspacePolicy(raw, home string, sockets []string) (engine.WorkspaceOpen, 
 		}
 	}
 	return func(path string, cwd bool) (map[string]engine.Tool, engine.WorkspaceBinding, func() error, error) {
+		if cwd && workspaceGitPath(path) {
+			return nil, engine.WorkspaceBinding{}, nil, engine.ErrWorkspaceRefused
+		}
 		dir, err := workspaceDirectory(path)
-		if err != nil || cwd && (workspaceGitPath(path) || workspaceGitPath(dir)) {
-			return nil, engine.WorkspaceBinding{}, nil, errWorkspace
+		if err != nil {
+			return nil, engine.WorkspaceBinding{}, nil, err
+		}
+		if cwd && workspaceGitPath(dir) {
+			return nil, engine.WorkspaceBinding{}, nil, engine.ErrWorkspaceRefused
 		}
 		if !cwd {
 			return ReadOnly(dir, home, sockets...)
 		}
+		refusal := engine.ErrWorkspaceRefused
 		for _, anchor := range anchors {
 			rel, err := filepath.Rel(anchor.path, dir)
 			if err != nil || !filepath.IsLocal(rel) {
 				continue
 			}
+			// A matching anchor that cannot be verified is not a policy denial.
+			refusal = engine.ErrWorkspaceUnverified
 			parent, err := os.OpenRoot(anchor.path)
 			if err != nil {
 				continue
@@ -71,7 +80,7 @@ func WorkspacePolicy(raw, home string, sockets []string) (engine.WorkspaceOpen, 
 			}
 			root.Close()
 		}
-		return nil, engine.WorkspaceBinding{}, nil, errWorkspace
+		return nil, engine.WorkspaceBinding{}, nil, refusal
 	}, nil
 }
 
@@ -80,7 +89,10 @@ func workspaceDirectory(path string) (string, error) {
 		return "", errWorkspace
 	}
 	dir, err := filepath.EvalSymlinks(path)
-	if err != nil || len(dir) > 4096 || !utf8.ValidString(dir) {
+	if err != nil {
+		return "", engine.ErrWorkspaceUnverified
+	}
+	if len(dir) > 4096 || !utf8.ValidString(dir) {
 		return "", errWorkspace
 	}
 	return dir, nil

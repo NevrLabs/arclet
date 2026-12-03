@@ -195,9 +195,9 @@ func (l *Lease) runTestsChild(ctx context.Context, t *task, in toolInput, tool T
 			if work.Err() != nil || l.ctx.Err() != nil || l.draining.Load() || r.blocked.Load() || !r.config.Current() {
 				return sandbox.ErrNotStarted
 			}
-			live, _, closeRoot := l.e.lookupSessionTool(work, tx, l.Session, in.Tool, tool, true, false)
-			closeRoot()
-			if live.Scope == "" || live.Scope != tool.Scope {
+			_, binding, closeRoot := l.e.lookupSessionTool(work, tx, l.Session, in.Tool, tool, true, false)
+			defer closeRoot()
+			if binding.Root == nil { // lookup verified the session pin against the startup default.
 				return sandbox.ErrNotStarted
 			}
 			var turn bool

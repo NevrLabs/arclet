@@ -119,6 +119,11 @@ func (l *Lease) runShellJob(ctx context.Context, t *task, in toolInput, tool Too
 			if start.Err() != nil || l.ctx.Err() != nil || l.draining.Load() || !r.current() {
 				return sandbox.ErrNotStarted
 			}
+			live, _, closeRoot := l.e.lookupSessionTool(start, tx, l.Session, in.Tool, tool, true, false)
+			defer closeRoot()
+			if !matchesToolOffer(in.Authority, l.e.toolAuthority(in.Tool, live, false)) {
+				return sandbox.ErrNotStarted
+			}
 			running, err := taskRunning(start, tx, t.id)
 			if err != nil {
 				return err

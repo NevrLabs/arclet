@@ -552,7 +552,7 @@ func (e *Engine) CheckMCPTools(next map[string]Tool) error {
 		ordinary++
 	}
 	for name, t := range e.Tools {
-		if !reservedToolName(name) && t.Schema != nil && (t.Run != nil || e.scopedTool(name) || name == shellName && e.shell != nil && t.Scope != "") {
+		if !reservedToolName(name) && t.Schema != nil && (t.Run != nil || e.scopedTool(name)) {
 			ordinary++
 		}
 	}
@@ -708,7 +708,7 @@ func (l *Lease) runTool(ctx context.Context, t *task) (Outcome, error) {
 			// A later grant never removes a review required by the model's offer.
 			ask = decision == ToolAsk || strings.HasPrefix(in.Authority, askOffer)
 		}
-		if (mcp || scoped) && allowed && validArgs {
+		if (mcp || scoped && shell == nil) && allowed && validArgs {
 			err = tx.QueryRow(ctx, `SELECT tool_version, replay, tool=$2 AND args=$3::jsonb AND op_key=$4
 				FROM arclet_core.intent WHERE task_id=$1`, t.id, in.Tool, in.Args, opKey).Scan(&storedVer, &storedReplay, &sameIntent)
 		} else {

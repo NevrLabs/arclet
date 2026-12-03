@@ -28,7 +28,7 @@ func registerShell(ctx context.Context, e *engine.Engine, home string) error {
 		return err
 	}
 	cfg := e.Pool.Config().ConnConfig
-	return e.RegisterShell(ctx, enabled, os.Getenv("ARCLET_RUN_TESTS"), os.Getenv("ARCLET_WORKSPACE"), home, runTestsSockets(&cfg.Config))
+	return e.RegisterShell(ctx, enabled, os.Getenv("ARCLET_RUN_TESTS"), e.Workspace.Path, home, runTestsSockets(&cfg.Config))
 }
 
 func shellDoctorChecks(home string, cfg *pgconn.Config) []check {

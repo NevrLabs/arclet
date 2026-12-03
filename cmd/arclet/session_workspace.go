@@ -63,14 +63,19 @@ func serveSessionWorkspace(e *engine.Engine, check bool) http.HandlerFunc {
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 		defer cancel()
-		var reason string
 		var err error
+		var status workspaceStatus
 		if check {
-			reason, err = e.CheckWorkspaceSession(ctx, id, req.Cwd)
+			status.Mode, err = e.CheckWorkspaceSession(ctx, id, req.Cwd)
+			if status.Mode == "disabled" {
+				status.Reason = "policy"
+			}
 		} else {
-			reason, err = e.CreateWorkspaceSession(ctx, id, req.Cwd)
+			status.Reason, err = e.CreateWorkspaceSession(ctx, id, req.Cwd)
+			if status.Reason != "" {
+				status.Mode = "disabled"
+			}
 		}
-		status := workspaceStatus{}
 		switch {
 		case errors.Is(err, pgx.ErrNoRows) && check:
 			http.Error(w, "session not found", http.StatusNotFound)
@@ -79,9 +84,6 @@ func serveSessionWorkspace(e *engine.Engine, check bool) http.HandlerFunc {
 		case err != nil:
 			http.Error(w, "cannot verify session workspace", http.StatusServiceUnavailable)
 		default:
-			if reason != "" {
-				status = workspaceStatus{Mode: "disabled", Reason: reason}
-			}
 			w.Header().Set("Content-Type", "application/json")
 			json.NewEncoder(w).Encode(status)
 		}
@@ -110,7 +112,8 @@ func (a *acpPilot) workspace(ctx context.Context, session acp.SessionId, cwd str
 	if status == (workspaceStatus{}) {
 		return nil, nil
 	}
-	if status.Mode != "disabled" || status.Reason != "policy" && status.Reason != "missing" {
+	if !(check && status == (workspaceStatus{Mode: "default"})) &&
+		!(status.Mode == "disabled" && (status.Reason == "policy" || status.Reason == "missing")) {
 		return nil, acp.NewInternalError("Invalid session workspace status")
 	}
 	raw, _ := json.Marshal(status)

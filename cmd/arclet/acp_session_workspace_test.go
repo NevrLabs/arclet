@@ -47,7 +47,7 @@ func newWorkspaceACP(t *testing.T) *workspaceACPFixture {
 	t.Setenv("ARCLET_MODEL", "fixture")
 	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
-			Tools []struct{ Function struct{ Name string } }
+			Tools    []struct{ Function struct{ Name string } }
 			Messages []struct {
 				Role    string
 				Content json.RawMessage
