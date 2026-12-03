@@ -73,7 +73,7 @@ func TestWebFetchHTML(t *testing.T) {
 	if page.Title != "Fixture page" {
 		t.Errorf("title = %q", page.Title)
 	}
-	if !strings.Contains(page.Text, "Hello world") || !strings.Contains(page.Text, "Second paragraph") {
+	if page.Text != "Hello world\nSecond paragraph" {
 		t.Errorf("text = %q", page.Text)
 	}
 	for _, gone := range []string{"tracker", "menu", "color:red"} {
@@ -121,6 +121,11 @@ func TestWebFetchRefusals(t *testing.T) {
 		{name: "metadata", target: "https://169.254.169.254/latest/meta-data/", want: errFetchHost},
 		{name: "private name", target: "https://private.test/", want: errFetchHost},
 		{name: "mapped private", target: "https://[::ffff:10.0.0.1]/", want: errFetchHost},
+		{name: "compat private", target: "https://[::10.0.0.1]/", want: errFetchHost},
+		{name: "nat64 private", target: "https://[64:ff9b::a00:1]/", want: errFetchHost},
+		{name: "6to4", target: "https://[2002:a00:1::1]/", want: errFetchHost},
+		{name: "this network", target: "https://0.1.2.3/", want: errFetchHost},
+		{name: "reserved", target: "https://240.0.0.1/", want: errFetchHost},
 		{name: "redirect private", target: "https://example.com/redirect-private", want: errFetchHost},
 		{name: "redirect downgrade", target: "https://example.com/downgrade", want: errFetchScheme},
 		{name: "redirect loop", target: "https://example.com/hop", want: errFetchRedirects},

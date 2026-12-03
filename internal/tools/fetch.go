@@ -154,6 +154,7 @@ func fetch(ctx context.Context, target string) (webPage, error) {
 	switch {
 	case mediaType == "text/html":
 		title, text = htmlText(bytes.NewReader(body))
+		text = cleanText(text)
 	case strings.HasPrefix(mediaType, "text/") || mediaType == "application/json":
 		text = string(body)
 	default:
@@ -207,13 +208,35 @@ func fetchDial(ctx context.Context, network, addr string) (net.Conn, error) {
 	return nil, firstErr
 }
 
-var cgnat = netip.MustParsePrefix("100.64.0.0/10")
+// nonPublic lists special-purpose ranges IsGlobalUnicast and IsPrivate miss,
+// including IPv6 forms that embed or translate to an IPv4 address.
+var nonPublic = []netip.Prefix{
+	netip.MustParsePrefix("0.0.0.0/8"),
+	netip.MustParsePrefix("100.64.0.0/10"),
+	netip.MustParsePrefix("192.0.0.0/24"),
+	netip.MustParsePrefix("198.18.0.0/15"),
+	netip.MustParsePrefix("240.0.0.0/4"),
+	netip.MustParsePrefix("::/96"),
+	netip.MustParsePrefix("64:ff9b::/96"),
+	netip.MustParsePrefix("64:ff9b:1::/48"),
+	netip.MustParsePrefix("2001::/32"),
+	netip.MustParsePrefix("2002::/16"),
+}
 
-// publicAddr refuses loopback, private, link-local, CGNAT, multicast and
-// unspecified addresses, including their IPv4-mapped forms.
+// publicAddr refuses loopback, private, link-local, CGNAT, multicast,
+// unspecified and other special-purpose addresses, including IPv4-mapped,
+// IPv4-compatible, NAT64, Teredo and 6to4 forms.
 func publicAddr(ip netip.Addr) bool {
 	ip = ip.Unmap()
-	return ip.IsValid() && ip.IsGlobalUnicast() && !ip.IsPrivate() && !cgnat.Contains(ip)
+	if !ip.IsValid() || !ip.IsGlobalUnicast() || ip.IsPrivate() {
+		return false
+	}
+	for _, p := range nonPublic {
+		if p.Contains(ip) {
+			return false
+		}
+	}
+	return true
 }
 
 func vettedAddrs(ctx context.Context, host string) ([]netip.Addr, error) {
