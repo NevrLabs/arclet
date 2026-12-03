@@ -68,7 +68,7 @@ func TestRedactInventory(t *testing.T) {
 	values, short, err := ReadInventory(ctx, pool, key)
 	slices.Sort(values)
 	if err != nil || short != 1 || !slices.Equal(values, []string{"legacy-value", "sample/foo"}) {
-		t.Fatal("authenticated inventory or short count incorrect")
+		t.Error("authenticated inventory or short count incorrect")
 	}
 
 	exec(`UPDATE arclet_core.secrets SET sealed=set_byte(sealed,0,get_byte(sealed,0)#1) WHERE name='bound'`)
@@ -76,7 +76,7 @@ func TestRedactInventory(t *testing.T) {
 		t.Helper()
 		values, short, err := ReadInventory(ctx, pool, key)
 		if err != want || values != nil || short != 0 {
-			t.Fatalf("wrong inventory refusal: %v", err)
+			t.Errorf("wrong inventory refusal: %v", err)
 		}
 	}
 	refuse(errResolve)

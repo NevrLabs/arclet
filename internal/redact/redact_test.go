@@ -39,7 +39,7 @@ func TestRedactEscapes(t *testing.T) {
 		m := newMatcher([]string{`quoted"<fixture`})
 		got, ok := m.text(value+" "+assignment, true, maxRequest)
 		if !ok || !strings.HasPrefix(got, "[REDACTED:secret] ") || !strings.Contains(got, "[REDACTED:credential]") || strings.Contains(got, "synthetic42Value") {
-			t.Fatalf("failed at escape depth %d", depth)
+			t.Errorf("failed at escape depth %d", depth)
 		}
 		v, _ := json.Marshal(value)
 		a, _ := json.Marshal(assignment)
@@ -50,7 +50,7 @@ func TestRedactEscapes(t *testing.T) {
 func TestRedactBounds(t *testing.T) {
 	m := newMatcher([]string{"AAAAAAAA"})
 	if _, ok := m.text(strings.Repeat("A", maxSpans+8), true, maxRequest); ok {
-		t.Fatal("span flood accepted")
+		t.Error("span flood accepted")
 	}
 	m = newMatcher([]string{"AAAAAAAA"})
 	if _, ok := m.text("AAAAAAAA", true, 8); ok {
