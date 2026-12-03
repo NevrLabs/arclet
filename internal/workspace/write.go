@@ -1,4 +1,4 @@
-// Package workspace owns the pure workspace-write argument and review formats.
+// Package workspace owns workspace-write formats and filesystem mechanics.
 package workspace
 
 import (

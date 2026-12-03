@@ -66,10 +66,13 @@ func (e *Engine) RegisterRunTests(ctx context.Context, file, workspace, home str
 	return nil
 }
 
-// toolAuthority binds the offered runner to its startup registration.
+// toolAuthority binds dedicated local tools to their startup registrations.
 func (e *Engine) toolAuthority(name string, t Tool, mcp bool) string {
 	if !mcp && name == runTestsName && e.runTests != nil {
 		return e.runTests.authority(t)
+	}
+	if w := e.writeRegistration(name, mcp); w != nil {
+		return w.authority(t)
 	}
 	return t.authority()
 }

@@ -20,7 +20,7 @@ func TestWorkspaceWritePins(t *testing.T) {
 	// Keep real root registration and file access; only the logical scope is fixed.
 	tool := e.Tools["edit_file"]
 	tool.Scope = "workspace-write-pins"
-	tool.write.scope = tool.Scope
+	e.writes.scope = tool.Scope
 	e.Tools["edit_file"] = tool
 
 	target := filepath.Join(root, "note.txt")

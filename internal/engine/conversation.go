@@ -1240,7 +1240,7 @@ func (l *Lease) runTurn(ctx context.Context, t *task) error {
 					addReply(tool.invalidArgsReply(mcp))
 					continue
 				}
-				if tool.write != nil && c.WriteRefusal != "" {
+				if l.e.writeRegistration(name, mcp) != nil && c.WriteRefusal != "" {
 					addReply(string(writeError(c.WriteRefusal, false).result))
 					continue
 				}
@@ -1372,9 +1372,8 @@ func (l *Lease) runTurn(ctx context.Context, t *task) error {
 			if c.ID == "" || name == "" {
 				return invalid()
 			}
-			tool := l.e.Tools[name]
 			var redact bool
-			if name == memory.ToolName || (tool.write != nil && offered[name] != "") {
+			if name == memory.ToolName || (l.e.writeRegistration(name, false) != nil && offered[name] != "") {
 				// The outer tool-call envelope must not have lost UTF-8 or UTF-16 data
 				// before validation of the argument string itself.
 				if !utf8.Valid(raw) || !strictjson.ValidSurrogates(raw) {
