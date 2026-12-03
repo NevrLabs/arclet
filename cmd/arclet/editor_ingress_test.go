@@ -6,10 +6,12 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"os"
 	"strings"
 	"testing"
 
 	"github.com/NevrLabs/arclet/internal/engine"
+	"github.com/NevrLabs/arclet/internal/secrets"
 )
 
 func editorHTTPFixture(t *testing.T, model modelOpener) (*engine.Engine, *http.Client) {
@@ -18,6 +20,7 @@ func editorHTTPFixture(t *testing.T, model modelOpener) (*engine.Engine, *http.C
 	stepMust(t, err)
 	t.Cleanup(pool.Close)
 	t.Setenv("ARCLET_HOME", doctorHome(t))
+	stepMust(t, secrets.InitKey(os.Getenv("ARCLET_HOME")))
 	t.Setenv("ARCLET_SKILL", "")
 	e := &engine.Engine{Pool: pool, Runtime: "editor-fixture", Lim: engine.DefaultLimits, Model: model}
 	ctx, cancel := context.WithCancel(t.Context())

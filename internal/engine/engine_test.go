@@ -819,7 +819,7 @@ func TestDrain(t *testing.T) {
 			return &stream{chunk: 1000, total: 3000}
 		}}
 		must(t, e.CreateSession(ctx, "d2"))
-		id, err := e.Submit(ctx, "d2", "r", "model", nil)
+		id, err := e.Submit(ctx, "d2", "r", "model", json.RawMessage(`{"messages":[{"role":"user","content":"fixture"}]}`))
 		must(t, err)
 		_, err = e.Pool.Exec(ctx, `UPDATE arclet_core.task SET crash_count = 2 WHERE id=$1`, id)
 		must(t, err)
@@ -1054,7 +1054,7 @@ func TestStreamThresholds(t *testing.T) {
 		e.beforeCheckpoint = func() { <-gate }
 		e.Model = &fakeModel{open: func(int) io.ReadCloser { return s }}
 		must(t, e.CreateSession(ctx, session))
-		_, err := e.Submit(ctx, session, "r", "model", nil)
+		_, err := e.Submit(ctx, session, "r", "model", json.RawMessage(`{"messages":[{"role":"user","content":"fixture"}]}`))
 		must(t, err)
 		l, err := e.Acquire(ctx, session)
 		must(t, err)
@@ -1140,7 +1140,7 @@ func TestStreamCancelDeadline(t *testing.T) {
 	}}
 	e.Model = m
 	must(t, e.CreateSession(ctx, "s"))
-	id, err := e.Submit(ctx, "s", "r", "model", nil)
+	id, err := e.Submit(ctx, "s", "r", "model", json.RawMessage(`{"messages":[{"role":"user","content":"fixture"}]}`))
 	must(t, err)
 	l, err := e.Acquire(ctx, "s")
 	must(t, err)
@@ -1193,7 +1193,7 @@ func TestStreamProgressResetsDeadline(t *testing.T) {
 	m := &fakeModel{open: func(int) io.ReadCloser { return &stream{chunk: 16 << 10, every: 2 * time.Millisecond, total: 96 << 10} }}
 	e.Model = m
 	must(t, e.CreateSession(ctx, "s"))
-	id, err := e.Submit(ctx, "s", "r", "model", nil)
+	id, err := e.Submit(ctx, "s", "r", "model", json.RawMessage(`{"messages":[{"role":"user","content":"fixture"}]}`))
 	must(t, err)
 	l, err := e.Acquire(ctx, "s")
 	must(t, err)
@@ -1245,7 +1245,7 @@ func TestStreamQueuedCommitBeatsDeadline(t *testing.T) {
 	m := &fakeModel{open: func(int) io.ReadCloser { return &stream{chunk: 16 << 10, every: 2 * time.Millisecond, total: 96 << 10} }}
 	e.Model = m
 	must(t, e.CreateSession(ctx, "s"))
-	id, err := e.Submit(ctx, "s", "r", "model", nil)
+	id, err := e.Submit(ctx, "s", "r", "model", json.RawMessage(`{"messages":[{"role":"user","content":"fixture"}]}`))
 	must(t, err)
 	l, err := e.Acquire(ctx, "s")
 	must(t, err)
@@ -1293,7 +1293,7 @@ func TestStreamCancelDoesNotHangOnCheckpoint(t *testing.T) {
 	e.beforeCheckpoint = func() { <-gate } // the checkpoint never returns while the test runs
 	e.Model = &fakeModel{open: func(int) io.ReadCloser { return &stream{chunk: 16 << 10, every: 2 * time.Millisecond, total: -1} }}
 	must(t, e.CreateSession(ctx, "s"))
-	id, err := e.Submit(ctx, "s", "r", "model", nil)
+	id, err := e.Submit(ctx, "s", "r", "model", json.RawMessage(`{"messages":[{"role":"user","content":"fixture"}]}`))
 	must(t, err)
 	l, err := e.Acquire(ctx, "s")
 	must(t, err)
@@ -1321,7 +1321,7 @@ func TestRecoveryRunsTwice(t *testing.T) {
 	a.trace = rec.add
 	a.Model = &fakeModel{open: func(int) io.ReadCloser { return &stream{chunk: 5000, every: time.Millisecond, total: 5000, hang: true} }}
 	must(t, a.CreateSession(ctx, "rec"))
-	id, err := a.Submit(ctx, "rec", "r", "model", nil)
+	id, err := a.Submit(ctx, "rec", "r", "model", json.RawMessage(`{"messages":[{"role":"user","content":"fixture"}]}`))
 	must(t, err)
 	la, err := a.Acquire(ctx, "rec")
 	must(t, err)
@@ -1465,7 +1465,7 @@ func TestKill9(t *testing.T) {
 		toolCase("unsafe tool killed mid-run returns interrupted", "unsafe_tool", "block", "started", false),
 		toolCase("safe tool succeeded, result commit lost: reruns with the same key", "safe_tool", "succeed", "succeeded", true),
 		toolCase("unsafe tool succeeded, result commit lost: interrupted", "unsafe_tool", "succeed", "succeeded", false),
-		{"model stream retried, partial kept as aborted", "model", "block", "", nil,
+		{"model stream retried, partial kept as aborted", "model", "block", "", json.RawMessage(`{"messages":[{"role":"user","content":"fixture"}]}`),
 			func(t *testing.T, e *Engine, l *Lease, _, _ string, id int64, live string) {
 				must(t, l.Drive(ctx))
 				if len(live) < 8<<10 {

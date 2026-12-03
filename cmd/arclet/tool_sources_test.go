@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/NevrLabs/arclet/internal/engine"
+	"github.com/NevrLabs/arclet/internal/secrets"
 	"github.com/NevrLabs/arclet/internal/tools"
 )
 
@@ -182,6 +183,7 @@ func registryGateway(t *testing.T, dsn string) (*http.Client, <-chan registryMod
 	pool, err := engine.Connect(t.Context(), dsn, engine.DefaultLimits)
 	stepMust(t, err)
 	t.Cleanup(pool.Close)
+	stepMust(t, secrets.InitKey(os.Getenv("ARCLET_HOME")))
 	steps := make(chan registryModelStep)
 	e := &engine.Engine{Pool: pool, Runtime: "registry-fixture", Lim: engine.DefaultLimits,
 		Model: modelOpener(func(ctx context.Context, raw json.RawMessage) (io.ReadCloser, error) {

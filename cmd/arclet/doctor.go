@@ -130,6 +130,7 @@ func doctorChecks(ctx context.Context) []check {
 	if pool == nil {
 		add("server encoding", "", errSkipped)
 		add("schema", "", errSkipped)
+		add("redaction", "", errSkipped)
 	} else {
 		defer pool.Close()
 		encoding, encErr := encodingCheck(ctx, pool)
@@ -139,6 +140,8 @@ func doctorChecks(ctx context.Context) []check {
 		if schemaErr == nil && key != nil {
 			_, count, err := redact.Snapshot(ctx, pool, key)
 			add("redaction", fmt.Sprintf("%d stored value(s) under 8 bytes", count), err)
+		} else {
+			add("redaction", "", errSkipped)
 		}
 		if schemaErr == nil {
 			var count int

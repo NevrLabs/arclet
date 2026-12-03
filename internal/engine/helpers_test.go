@@ -82,7 +82,11 @@ func newEngine(t testing.TB, dsn, runtime string, lim Limits) *Engine {
 	pool, err := Connect(context.Background(), dsn, lim)
 	must(t, err)
 	t.Cleanup(pool.Close)
-	return &Engine{Pool: pool, Runtime: runtime, Lim: lim, Handlers: map[string]Handler{}, Tools: map[string]Tool{}, noRenew: true}
+	e := &Engine{Pool: pool, Runtime: runtime, Lim: lim, Handlers: map[string]Handler{}, Tools: map[string]Tool{}, noRenew: true}
+	clearKey, err := e.BindRedaction(context.Background(), make([]byte, 32))
+	must(t, err)
+	t.Cleanup(clearKey)
+	return e
 }
 
 func expire(t *testing.T, e *Engine, session string) {

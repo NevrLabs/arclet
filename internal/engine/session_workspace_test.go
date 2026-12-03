@@ -276,7 +276,10 @@ func TestWorkspaceNestedRootsShareWriteFence(t *testing.T) {
 
 func TestSessionWorkspaceMigrationAndCLIDefault(t *testing.T) {
 	ctx := t.Context()
-	e := newEngine(t, newEmptyDB(t), "workspace-compat", fastLimits())
+	pool, err := Connect(ctx, newEmptyDB(t), fastLimits())
+	must(t, err)
+	defer pool.Close()
+	e := &Engine{Pool: pool, Runtime: "workspace-compat", Lim: fastLimits()}
 	must(t, pgx.BeginFunc(ctx, e.Pool, func(tx pgx.Tx) error {
 		for i := range 17 {
 			data := migrationBytes(i)

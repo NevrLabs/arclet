@@ -135,8 +135,6 @@ func objectField(parent field, obj map[string]any, key string) field {
 			if _, ok := obj[key].(string); ok {
 				return textField
 			}
-		case "const", "enum", "required", "default", "examples":
-			return structure // literal values, not declaration prose
 		}
 		return toolsField
 	}

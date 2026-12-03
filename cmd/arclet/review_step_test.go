@@ -18,6 +18,7 @@ import (
 
 	"github.com/NevrLabs/arclet/internal/engine"
 	"github.com/NevrLabs/arclet/internal/openai"
+	"github.com/NevrLabs/arclet/internal/secrets"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/jackc/pgx/v5"
 )
@@ -129,6 +130,7 @@ func newStepFixture(t *testing.T, showIntro, retry bool) *stepFixture {
 	stepMust(t, err)
 	t.Cleanup(func() { os.RemoveAll(home) })
 	t.Setenv("ARCLET_HOME", home)
+	stepMust(t, secrets.InitKey(home))
 	t.Setenv("ARCLET_SKILL", "")
 	f := &stepFixture{T: t, dsn: dsn, db: db, ctx: ctx, invocations: filepath.Join(home, "calls"),
 		intro: make(chan struct{}), answer: make(chan struct{})}
