@@ -99,25 +99,21 @@ const (
 )
 
 func objectField(parent field, obj map[string]any, key string) field {
-	// The adapter decodes some objects into structs (case-insensitively).
+	// Struct fields in the adapter use encoding/json's Unicode case folding.
 	// Classify those aliases too, so a legacy spelling cannot bypass replay.
 	switch parent {
-	case requestField, messageField, callField, functionField:
-		key = strings.ToLower(key)
-	}
-	switch parent {
 	case requestField:
-		switch key {
-		case "messages":
+		switch {
+		case strings.EqualFold(key, "messages"):
 			return messagesField
-		case "tools":
+		case strings.EqualFold(key, "tools"):
 			return toolsField
 		}
 	case messageField:
-		switch key {
-		case "content":
+		switch {
+		case strings.EqualFold(key, "content"):
 			return contentField
-		case "tool_calls":
+		case strings.EqualFold(key, "tool_calls"):
 			return callsField
 		}
 	case partField:
@@ -126,11 +122,11 @@ func objectField(parent field, obj map[string]any, key string) field {
 			return textField
 		}
 	case callField:
-		if key == "function" {
+		if strings.EqualFold(key, "function") {
 			return functionField
 		}
 	case functionField:
-		if key == "arguments" {
+		if strings.EqualFold(key, "arguments") {
 			return argumentsField
 		}
 	case toolsField:
@@ -204,6 +200,10 @@ func (p *requestProjection) quoted(s string, f field) bool {
 }
 
 func (p *requestProjection) write(v any, f field) bool {
+	if f == argumentsField {
+		s, ok := v.(string)
+		return ok && p.quoted(s, f)
+	}
 	switch x := v.(type) {
 	case map[string]any:
 		if !p.add("{") {

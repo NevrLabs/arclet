@@ -13,6 +13,8 @@ func TestRedactProjectRequest(t *testing.T) {
 		{"part", `{"messages":[{"content":[{"type":"text","text":"sample/foo"}]}]}`, `{"messages":[{"content":[{"text":"[REDACTED:secret]","type":"text"}]}]}`},
 		{"call", `{"messages":[{"tool_calls":[{"function":{"arguments":"{\"x\":\"sample/foo\"}"},"id":"pair"}]}]}`, `{"messages":[{"tool_calls":[{"function":{"arguments":"{\"x\":\"[REDACTED:secret]\"}"},"id":"pair"}]}]}`},
 		{"legacy-argument-alias", `{"Messages":[{"Tool_Calls":[{"Function":{"Arguments":"{\"x\":\"sample\\/foo\"}"}}]}]}`, `{"Messages":[{"Tool_Calls":[{"Function":{"Arguments":"{\"x\":\"[REDACTED:secret]\"}"}}]}]}`},
+		{"unicode-argument-alias", `{"meſſageſ":[{"tool_callſ":[{"function":{"argumentſ":"[\"sample\\/foo\"]"}}]}]}`, `{"meſſageſ":[{"tool_callſ":[{"function":{"argumentſ":"[\"[REDACTED:secret]\"]"}}]}]}`},
+		{"non-string-argument", `{"messages":[{"tool_calls":[{"function":{"arguments":null}}]}]}`, ""},
 		{"title", `{"tools":[{"function":{"parameters":{"title":"sample/foo"}}}]}`, `{"tools":[{"function":{"parameters":{"title":"[REDACTED:secret]"}}}]}`},
 		{"enum", `{"tools":[{"function":{"parameters":{"enum":[{"title":"sample/foo"}]}}}]}`, ""},
 		{"role", `{"messages":[{"role":"sample/foo"}]}`, ""},
