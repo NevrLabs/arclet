@@ -62,3 +62,12 @@ Use disposable PostgreSQL/socket/home, scripted model, real ACP chain and indepe
 - Is the upgrade-wide Ask default acceptable for CLI/TUI and delegated sessions? Before rollout, review existing exact/wildcard rules that will now match writes; does any automation need an explicit compatibility plan?
 - Is the provider Approval mode option with T3 Supervised sufficient, or must the global Permissions picker and restrictive managed ceilings be supported with fail-closed Send on unapplied changes?
 - Is immutable per-effect provenance sufficient, or does compliance require a separate history of mode changes (actor/time/before/after)?
+
+## 8. Owner decisions v1.1 (2026-12-04): binding over the text above
+
+- **D1 Default = `accept-edits`, not `ask`.** At v0.14.0, journaled workspace writes already apply without a prompt (§1). Making `ask` the upgrade default would put an approval prompt on every edit in daily T3 use and in existing CLI/TUI/delegated automation, which is a regression rather than a safety gain: those writes are undoable. Migration: `approval_mode text NOT NULL DEFAULT 'accept-edits'`, and existing rows get `accept-edits`. `ask` is the explicit opt-in tightening. §1 "deliberately tightens the default", test 2's baseline framing and owner question 1 are superseded. What remains new for every session is that explicit rules now also match `write_file`/`edit_file` (deny/ask honoured), which can only tighten.
+- **D2 Provider option + T3 Supervised is sufficient.** No T3 change, no global Permissions mapping, no fail-closed Send (T3 policy: upstream PRs only, no forks). Slice 4 is qualification evidence only. A packaged-T3 failure is recorded and gates the "picker verified" claim, not the Arclet merge.
+- **D3 Per-effect provenance is sufficient.** No mode-change history table. The intent attribution columns (§5) stay, built as their own slice after slices 1–3.
+- **D4 Kept as designed:** no `dont-ask`/`yolo`; the shell `command not fully reviewable` refusal becomes unconditional even under an explicit allow rule (test 4); children start at the default with no rule/mode inheritance.
+- **Slice order:** 1 state → 2 workspace evaluator + shell guard → 3 gateway/ACP → 5 attribution → 4 packaged-T3 qualification. Re-pin on the merged W1-C (session workspace) head before slice 1.
+
