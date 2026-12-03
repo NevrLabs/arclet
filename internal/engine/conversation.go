@@ -1356,8 +1356,8 @@ func (l *Lease) runTurn(ctx context.Context, t *task) error {
 	if rev.id != 0 {
 		revision = &rev.id
 	}
-	ok, err := l.recordContext(ctx, t, contextEvent{disposition: "context_used", reason: "dispatch", revision: revision, after: &estimate})
-	if err != nil || !ok {
+	recorded, err := l.recordContext(ctx, t, contextEvent{disposition: "context_used", reason: "dispatch", revision: revision, after: &estimate})
+	if err != nil || !recorded {
 		return err
 	}
 	return l.streamModel(modelContext(ctx, policy, profile, request, messages), opener, t, request, func(text string, raw json.RawMessage) error {
