@@ -22,6 +22,9 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"golang.org/x/sys/unix"
+
+	"github.com/NevrLabs/arclet/internal/reviewtext"
+	"github.com/NevrLabs/arclet/internal/strictjson"
 )
 
 const (
@@ -250,31 +253,10 @@ func (r WorkspaceWriteReview) Valid() bool {
 	return false
 }
 
-func unsafeReviewRune(r rune) bool {
-	return r != ' ' && !unicode.IsGraphic(r) || unicode.Is(unicode.Co, r) || unicode.Is(unicode.Variation_Selector, r) || r == '\u034f'
-}
+// Use the same escaping rules for file diffs and standing-memory reviews.
+func unsafeReviewRune(r rune) bool { return reviewtext.UnsafeRune(r) }
 
-func escapeReview(text string, limit int) (string, bool) {
-	var out strings.Builder
-	for _, r := range text {
-		s := string(r)
-		switch {
-		case r == '\\':
-			s = `\\`
-		case unsafeReviewRune(r):
-			if r <= 0xffff {
-				s = fmt.Sprintf(`\u%04x`, r)
-			} else {
-				s = fmt.Sprintf(`\U%08x`, r)
-			}
-		}
-		if out.Len()+len(s) > limit {
-			return out.String(), false
-		}
-		out.WriteString(s)
-	}
-	return out.String(), true
-}
+func escapeReview(text string, limit int) (string, bool) { return reviewtext.Escape(text, limit) }
 
 func writeDiff(target string, pre, post string, absent bool) (string, bool) {
 	lines := func(s string) []string {
@@ -337,21 +319,7 @@ func writeDiff(target string, pre, post string, absent bool) (string, bool) {
 	return s + diffTruncated, false
 }
 
-// Match the full typed shape (including zero-valued and null fields) after JSONB
-// key reordering. The hash itself is always over the typed struct, not a map.
-func equalWriteJSON(a, b []byte) bool {
-	decode := func(raw []byte) any {
-		var v any
-		d := json.NewDecoder(bytes.NewReader(raw))
-		d.UseNumber()
-		if d.Decode(&v) != nil || d.Decode(new(any)) != io.EOF {
-			return nil
-		}
-		return v
-	}
-	x := decode(a)
-	return x != nil && reflect.DeepEqual(x, decode(b))
-}
+func equalWriteJSON(a, b []byte) bool { return strictjson.Equal(a, b) }
 
 func workspaceVariant(raw json.RawMessage) bool {
 	var h struct {

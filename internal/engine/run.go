@@ -15,6 +15,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/NevrLabs/arclet/internal/memory"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 )
@@ -78,9 +79,9 @@ func committedApproval(cp []byte, session string, root, task int64, phase int, b
 		d.Name != approvalSignal || d.Bind != *bind || !d.Deadline.Equal(*deadline) {
 		return nil
 	}
-	if memoryVariant(c.Operation) {
-		p, _, ok := checkedMemoryReview(c.Operation, d.Review)
-		if !ok || p.bind() != d.Bind || root == task {
+	if memory.Variant(c.Operation) {
+		p, _, ok := memory.CheckedReview(c.Operation, d.Review)
+		if !ok || p.Bind() != d.Bind || root == task {
 			return nil
 		}
 		return c.Descriptor
@@ -132,14 +133,14 @@ func (l *Lease) publishApproval(ctx context.Context, tx pgx.Tx, t *task, out *Ou
 		d.TTL = ms(5 * time.Minute)
 	}
 	var hash string
-	if memoryVariant(d.Operation) {
-		p, r, ok := checkedMemoryReview(d.Operation, d.Review)
+	if memory.Variant(d.Operation) {
+		p, r, ok := memory.CheckedReview(d.Operation, d.Review)
 		var in toolInput
 		if !ok || t.kind != "tool" || t.parent == nil || json.Unmarshal(t.input, &in) != nil ||
-			in.Tool != memoryToolName || in.Authority != p.Authority || l.e.memoryTool().authority() != p.Authority {
+			in.Tool != memory.ToolName || in.Authority != p.Authority || l.e.memoryAuthority() != p.Authority {
 			return ErrFenced
 		}
-		hash, d.Operation, d.Review = p.bind(), mustJSON(p), mustJSON(r)
+		hash, d.Operation, d.Review = p.Bind(), mustJSON(p), mustJSON(r)
 	} else if workspaceVariant(d.Operation) {
 		p, r, ok := checkedWriteReview(d.Operation, d.Review)
 		var in toolInput
@@ -509,7 +510,6 @@ type Tool struct {
 	ReplyLimit       int                        // encoded turn reply bytes; zero uses the reservation
 	MCPNoReplay      bool                       // HTTP has no durable operation key at the peer
 	Scope            string                     // stable identity of the authority behind this registration
-	memory           bool                       // dedicated standing-memory child; no generic Run
 	write            *workspaceWrites
 }
 
@@ -528,14 +528,18 @@ func (t Tool) authority() string {
 		}
 		return callDigest(string(mustJSON([]any{t.Version, t.replay(), t.Description, t.Schema, t.Scope, writeFormat})))
 	}
-	if t.Schema == nil || (t.Run == nil && !t.memory) {
+	if t.Schema == nil || t.Run == nil {
 		return ""
 	}
+	return t.declarationDigest()
+}
+
+func (t Tool) declarationDigest() string {
 	return fmt.Sprintf("%x", sha256.Sum256(mustJSON([]any{t.Version, t.replay(), t.Description, t.Schema, t.Scope})))
 }
 
 func reservedToolName(name string) bool {
-	return name == editorToolName || name == compactKind || name == memoryToolName
+	return name == editorToolName || name == compactKind || name == memory.ToolName
 }
 
 // CheckMCPTools lets reconciliation reject an entire source without publishing a partial set.
