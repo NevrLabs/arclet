@@ -150,6 +150,15 @@ func TestSessionWorkspaceChildInheritsBinding(t *testing.T) {
 			e := newEngine(t, newDB(t), "child-workspace", fastLimits())
 			fixture, root, _ := workspaceBindingFixture(t)
 			e.Workspace = fixture.Workspace
+			must(t, os.WriteFile(filepath.Join(root, "same.txt"), []byte("project-A"), 0600))
+			calls := 0
+			read := schemaTool("safe", func(_ context.Context, _ json.RawMessage, _ string) (any, error) {
+				calls++
+				data, err := os.ReadFile(filepath.Join(root, "same.txt"))
+				return string(data), err
+			})
+			read.Scope = e.Workspace.Scope
+			e.Tools["read_file"] = read
 			subagentTools(t, e)
 			must(t, e.CreateSession(ctx, "parent"))
 			fixtureWorkspacePin(t, e, "parent", mode, root, e.Workspace.Scope)
@@ -162,9 +171,20 @@ func TestSessionWorkspaceChildInheritsBinding(t *testing.T) {
 			const query = `SELECT coalesce(workspace_binding::text,'') FROM arclet_core.session WHERE id=$1`
 			parentPin := q[string](t, e, query, "parent")
 			wantEq(t, "child bound at creation to parent", q[string](t, e, query, receipt.Session), parentPin)
-			_, err = e.SubmitTurn(ctx, receipt.Session, "second", "fixture", "")
-			must(t, err)
+			worker := &Engine{Pool: e.Pool, Runtime: "restarted-child-worker", Lim: fastLimits(), noRenew: true,
+				Workspace: e.Workspace, Tools: e.Tools}
+			worker.Model = &toolModel{step: oneRound(callJSON("c", "read_file", `{"path":"same.txt"}`))}
+			subagentDrive(t, worker, receipt.Session)
+			l, id := workspaceTurn(t, worker, receipt.Session, "second", "read_file", `{"path":"same.txt"}`)
+			defer l.Release(ctx)
+			must(t, l.Drive(ctx))
 			wantEq(t, "child's binding after follow-up", q[string](t, e, query, receipt.Session), parentPin)
+			if mode == "cwd" {
+				wantEq(t, "first and later child dispatches", calls, 2)
+				wantJSON(t, e, workspaceChild(t, e, id), `"project-A"`)
+			} else {
+				wantEq(t, "disabled child dispatches", calls, 0)
+			}
 		})
 	}
 }
@@ -309,7 +329,8 @@ func TestSessionWorkspaceApprovalRefusesDrift(t *testing.T) {
 	e, root, _ := newWorkspaceWriteTestEngine(t, false, nil)
 	must(t, e.CreateSession(ctx, "a"))
 	fixtureWorkspacePin(t, e, "a", "cwd", root, e.Workspace.Scope)
-	l, id := workspaceTurn(t, e, "a", "r", "write_file", `{"path":"same.txt","content":"A"}`)
+	must(t, os.WriteFile(filepath.Join(root, "same.txt"), []byte("before"), 0600))
+	l, id := workspaceTurn(t, e, "a", "r", "edit_file", `{"path":"same.txt","old_string":"before","new_string":"after"}`)
 	defer l.Release(ctx)
 	must(t, l.Drive(ctx))
 	raw, err := e.PendingApproval(ctx, "a", "r")
@@ -328,6 +349,7 @@ func TestSessionWorkspaceApprovalRefusesDrift(t *testing.T) {
 	must(t, pgx.BeginFunc(ctx, e.Pool, func(tx pgx.Tx) error {
 		cards, err := e.ReadToolCards(ctx, tx, "a", "r", id, true)
 		must(t, err)
+		wantEq(t, "display-only edit card count", len(cards), 1)
 		for _, card := range cards {
 			if len(card.Locations) != 0 || card.Diff != nil {
 				t.Error("tool card projected stale workspace authority")
