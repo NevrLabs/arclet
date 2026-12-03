@@ -52,8 +52,17 @@ def hold_ack(gateway_path):
             self.wfile.write(b'[]')
 
         def do_POST(self):
-            assert re.fullmatch(r'/session/[A-Za-z0-9_-]{1,64}', self.path)
+            assert re.fullmatch(r'/session/[A-Za-z0-9_-]{1,64}(/workspace)?', self.path)
             body = self.rfile.read(int(self.headers['Content-Length']))
+            if self.path.endswith('/workspace'):
+                with closing(UnixHTTP(gateway_path)) as conn:
+                    conn.request('POST', self.path, body, {'Content-Type': 'application/json'})
+                    response = conn.getresponse()
+                    payload = response.read()
+                    self.send_response(response.status)
+                    self.end_headers()
+                    self.wfile.write(payload)
+                return
             with closing(UnixHTTP(gateway_path)) as conn:
                 conn.request('POST', self.path, body, {'Content-Type': 'application/json'})
                 response = conn.getresponse()
@@ -309,6 +318,11 @@ def acp_boundaries(binary, home, query):
         assert child.wait(timeout=5) != 0, 'ACP accepted an oversized frame'
         assert child.stdout.read() == b'' and b'ACP frame exceeds 128 KiB' in child.stderr.read()
         assert query(count) == before
+        assert query(f"SELECT workspace_binding->>'mode' FROM arclet_core.session WHERE id='{session}'") == 'default'
+    # This particular fixture deliberately never admitted work. Remove its
+    # bound session before the independent import test's empty-db control.
+    query(f"DELETE FROM arclet_core.lease WHERE session_id='{session}'; "
+          f"DELETE FROM arclet_core.session WHERE id='{session}'")
 
 
 def acp_quit_before_ack(binary, gateway_path):
