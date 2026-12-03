@@ -1356,6 +1356,11 @@ func (l *Lease) runTurn(ctx context.Context, t *task) error {
 			"estimate": estimate, "limit": policy.Tokens,
 		})
 	}
+	// Meter the dispatched projection for the ACP context meter. It is advisory
+	// and in-process, and only the user-facing root turn sets it.
+	if t.kind == TurnKind && t.parent == nil {
+		l.e.recordUsage(l.Session, estimate, policy.Tokens)
+	}
 	return l.streamModel(modelContext(ctx, policy, profile, request, messages), opener, t, request, func(text string, raw json.RawMessage) error {
 		var calls []toolCall
 		invalid := func() error {

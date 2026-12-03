@@ -99,6 +99,10 @@ func TestACPStopDuringCommit(t *testing.T) {
 		if r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/model/input-capabilities") {
 			return &http.Response{StatusCode: http.StatusNotFound, Body: io.NopCloser(strings.NewReader(""))}, nil
 		}
+		if r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/status") {
+			// The real gateway meters the session; no turn was dispatched here.
+			return gateway.Do(r)
+		}
 		t.Error("unexpected gateway traffic: want only original admission and exact Cancel")
 		return nil, io.ErrUnexpectedEOF
 	})}

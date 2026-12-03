@@ -104,8 +104,18 @@ func TestACPRecoveryWhenTerminalWriteFails(t *testing.T) {
 	var opened struct {
 		Result struct{ SessionID string }
 	}
-	if err := json.Unmarshal(read(2, "session/new", map[string]string{"cwd": "/"}), &opened); err != nil || !validID(opened.Result.SessionID) {
-		t.Fatalf("session/new failed: %v", err)
+	// session/new announces its commands before the response.
+	if err := send.Encode(map[string]any{"jsonrpc": "2.0", "id": 2, "method": "session/new", "params": map[string]string{"cwd": "/"}}); err != nil {
+		t.Fatal(err)
+	}
+	for opened.Result.SessionID == "" {
+		line, err := recv.ReadBytes('\n')
+		if err != nil {
+			t.Fatalf("session/new failed: %v", err)
+		}
+		if err := json.Unmarshal(line, &opened); err != nil {
+			t.Fatalf("session/new failed: %v", err)
+		}
 	}
 	session := opened.Result.SessionID
 	update := read(3, "session/prompt", map[string]any{

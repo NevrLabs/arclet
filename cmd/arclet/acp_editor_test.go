@@ -55,6 +55,9 @@ func TestACPEditorCustody(t *testing.T) {
 				switch {
 				case r.Method == http.MethodGet && strings.HasSuffix(path, "/model/input-capabilities"):
 					return reply(http.StatusNotFound, "")
+				case r.Method == http.MethodGet && strings.HasSuffix(path, "/status"):
+					// No estimator in this fake: the meter reports nothing.
+					return reply(http.StatusOK, `{"used":0,"size":0}`)
 				case strings.HasSuffix(path, "/history/page"):
 					events = append(events, "history")
 					return reply(200, `{"turns":[]}`)

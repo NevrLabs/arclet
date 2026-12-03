@@ -73,6 +73,9 @@ func TestACPEditorConnectionLoss(t *testing.T) {
 					return response(204, "")
 				case r.Method == http.MethodGet && strings.HasSuffix(path, "/model/input-capabilities"):
 					return response(404, "")
+				case r.Method == http.MethodGet && strings.HasSuffix(path, "/status"):
+					// No estimator in this fake: the meter reports nothing.
+					return response(200, `{"used":0,"size":0}`)
 				default:
 					t.Error("unexpected gateway traffic")
 					return response(404, "")
@@ -172,6 +175,10 @@ type acpRevokeWriter struct {
 func (w acpRevokeWriter) Write(p []byte) (int, error) {
 	if bytes.Contains(p, []byte(`"stopReason":"end_turn"`)) {
 		close(w.terminal)
+	} else if bytes.Contains(p, []byte(`"method":"session/update"`)) {
+		// Session advisories (commands, title, meter) are not the terminal write
+		// this harness blocks on, and its pipe has no reader: accept them here.
+		return len(p), nil
 	}
 	return w.Writer.Write(p)
 }

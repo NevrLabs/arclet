@@ -258,6 +258,7 @@ const sessionPageSize = 50
 type listedSession struct {
 	ID     string `json:"id"`
 	Parent string `json:"parent_id,omitempty"`
+	Title  string `json:"title,omitempty"`
 }
 
 func listSessions(ctx context.Context, after string, out io.Writer) error {
@@ -1051,6 +1052,9 @@ func serveGateway(ctx context.Context, e *engine.Engine, catalog modelCatalog, b
 	mux.HandleFunc("GET /session/{session}", func(w http.ResponseWriter, r *http.Request) {
 		readTurns(w, r, e, false)
 	})
+	mux.HandleFunc("GET /session/{session}/status", func(w http.ResponseWriter, r *http.Request) {
+		readSessionStatus(w, r, e)
+	})
 	mux.HandleFunc("GET /session/{session}/{request}", func(w http.ResponseWriter, r *http.Request) {
 		readTurns(w, r, e, true)
 	})
@@ -1458,10 +1462,15 @@ func readSessions(w http.ResponseWriter, r *http.Request, e *engine.Engine) {
 		http.Error(w, "invalid session cursor", http.StatusBadRequest)
 		return
 	}
-	rows, err := e.Pool.Query(r.Context(), `SELECT id, coalesce(parent_id,'') FROM arclet_core.session
-		WHERE id > $1 AND length(id) BETWEEN 1 AND 64
-		AND id COLLATE "C" !~ '[^A-Za-z0-9_-]'
-		ORDER BY id LIMIT $2`, after, sessionPageSize)
+	rows, err := e.Pool.Query(r.Context(), `SELECT s.id, coalesce(s.parent_id,''),
+		coalesce((SELECT left(coalesce(t.input->>'prompt', t.input #>> '{}', t.input->'parts'->0->>'text'), 4096)
+			FROM arclet_core.task t
+			WHERE t.session_id = s.id AND t.kind = 'turn' AND t.parent_id IS NULL
+			ORDER BY t.id LIMIT 1), '')
+		FROM arclet_core.session s
+		WHERE s.id > $1 AND length(s.id) BETWEEN 1 AND 64
+		AND s.id COLLATE "C" !~ '[^A-Za-z0-9_-]'
+		ORDER BY s.id LIMIT $2`, after, sessionPageSize)
 	if err != nil {
 		http.Error(w, "cannot list sessions", http.StatusServiceUnavailable)
 		return
