@@ -131,6 +131,9 @@ func (g *acpFakeGateway) client(t *testing.T) *http.Client {
 
 // Test-only receipt for protocol tests whose subject is not workspace policy.
 func workspaceFixtureReceipt(r *http.Request) *http.Response {
+	if r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/session/") && strings.HasSuffix(r.URL.Path, "/approval-mode") {
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{"mode":"accept-edits"}`))}
+	}
 	if r.Method != http.MethodPost || !strings.HasPrefix(r.URL.Path, "/session/") ||
 		!strings.HasSuffix(r.URL.Path, "/workspace") && !strings.HasSuffix(r.URL.Path, "/workspace/check") {
 		return nil
