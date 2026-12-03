@@ -28,12 +28,12 @@ var (
 
 // Session state is owned by the source's call slot.
 type mcpHTTP struct {
-	client            *http.Client
-	resolve           func(context.Context, string, string) (string, error)
-	endpoint, secret  string
-	version, session  string
-	listChanged       bool
-	expired           bool
+	client           *http.Client
+	resolve          func(context.Context, string, string) (string, error)
+	endpoint, secret string
+	version, session string
+	listChanged      bool
+	expired          bool
 }
 
 func newMCPHTTP(cfg mcpConfig, resolve func(context.Context, string, string) (string, error)) *mcpHTTP {
@@ -50,7 +50,7 @@ func newMCPHTTP(cfg mcpConfig, resolve func(context.Context, string, string) (st
 		}
 	}
 	return &mcpHTTP{endpoint: endpoint.URL(), secret: cfg.secret, resolve: resolve, client: &http.Client{
-		Transport: &http.Transport{DialContext: dialer.DialContext, ForceAttemptHTTP2: true, MaxResponseHeaderBytes: mcpFrameLimit},
+		Transport:     &http.Transport{DialContext: dialer.DialContext, ForceAttemptHTTP2: true, MaxResponseHeaderBytes: mcpFrameLimit},
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}}
 }
