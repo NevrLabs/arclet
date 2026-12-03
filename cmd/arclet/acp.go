@@ -69,8 +69,11 @@ type acpSession struct {
 	posted            <-chan struct{}
 	refused           bool // confirmed typed admission refusal for this reservation
 	stopped           <-chan acpStopResult
-	created           bool // session/new on this pipe, never a history-only load
-	recoveredApproval bool // this exact loaded request had a validated workspace review
+	created           bool   // session/new on this pipe, never a history-only load
+	cwd               string // client workspace root from session/new or session/load
+	title             string // first admitted prompt, announced after the first committed reply
+	titled            bool   // the title was announced, or replayed from history
+	recoveredApproval bool   // this exact loaded request had a validated workspace review
 	stopApproval      context.CancelFunc
 	editorOffered     bool // usable only after loading clears on the open response write
 	editorToken       string
@@ -687,18 +690,25 @@ func (a *acpPilot) newSession(ctx context.Context, params json.RawMessage) (any,
 		return nil, refusal
 	}
 	a.mu.Lock()
-	defer a.mu.Unlock()
 	// ponytail: cap lifetime sessions; add session/close if clients need reuse.
 	if len(a.sessions) >= maxACPSessions {
+		a.mu.Unlock()
 		return nil, acp.NewInvalidRequest("ACP session limit reached")
 	}
 	id := acp.SessionId(newID())
 	offered := editorOffer(params, req.MCPServers)
-	a.sessions[id] = &acpSession{created: true, loading: offered, editorOffered: offered}
+	a.sessions[id] = &acpSession{created: true, loading: offered, editorOffered: offered, cwd: req.Cwd}
 	result := acp.NewSessionResponse{SessionId: id, ConfigOptions: config}
 	if offered {
 		ref, _ := json.Marshal(id)
 		result.Meta = acp.Meta{acpLoadMetaKey: ref}
+	}
+	a.mu.Unlock()
+	if err := a.announceCommands(ctx, id); err != nil {
+		a.mu.Lock()
+		delete(a.sessions, id)
+		a.mu.Unlock()
+		return nil, acp.NewInternalError("Cannot announce session commands")
 	}
 	return result, nil
 }
@@ -735,7 +745,7 @@ func (a *acpPilot) loadSession(ctx context.Context, params json.RawMessage) (any
 		a.mu.Unlock()
 		return nil, acp.NewInvalidRequest("ACP session limit reached or connection ended")
 	}
-	state := &acpSession{loading: true, editorOffered: editorOffer(params, req.MCPServers)}
+	state := &acpSession{loading: true, editorOffered: editorOffer(params, req.MCPServers), cwd: req.Cwd}
 	a.sessions[req.SessionID] = state
 	a.mu.Unlock()
 
@@ -760,6 +770,8 @@ func (a *acpPilot) loadSession(ctx context.Context, params json.RawMessage) (any
 	result.ConfigOptions = config
 	base := "http://arclet/session/" + string(req.SessionID) + "/history/page"
 	var revision int64
+	var first turn
+	haveFirst := false
 	for cursor := ""; ; {
 		endpoint := base
 		query := url.Values{}
@@ -784,6 +796,9 @@ func (a *acpPilot) loadSession(ctx context.Context, params json.RawMessage) (any
 		if page.Turns == nil || len(page.Turns) > historyPageSize || !valid || (page.NextCursor != "" &&
 			(len(page.Turns) != historyPageSize || native && !nextNative || native == nextNative && nextID <= id)) {
 			return nil, acp.NewInternalError("Invalid session history page")
+		}
+		if !haveFirst && len(page.Turns) != 0 {
+			first, haveFirst = page.Turns[0], true
 		}
 		if compacted {
 			if page.Revision == nil || *page.Revision < 0 ||
@@ -829,6 +844,21 @@ func (a *acpPilot) loadSession(ctx context.Context, params json.RawMessage) (any
 			break
 		}
 		cursor = page.NextCursor
+	}
+	title := ""
+	if haveFirst {
+		title = turnTitle(first)
+	}
+	a.mu.Lock()
+	state.title, state.titled = title, title != ""
+	a.mu.Unlock()
+	if err := a.announceCommands(work, req.SessionID); err != nil {
+		return nil, acp.NewInternalError("Session history replay interrupted; reopen on a fresh connection")
+	}
+	if title != "" {
+		if err := a.announceTitle(work, req.SessionID, title); err != nil {
+			return nil, acp.NewInternalError("Session history replay interrupted; reopen on a fresh connection")
+		}
 	}
 	keep = true
 	result.Meta[acpLoadMetaKey], _ = json.Marshal(req.SessionID)
@@ -911,29 +941,33 @@ func (a *acpPilot) listSessions(ctx context.Context, params json.RawMessage) (an
 	if req.Cursor != nil {
 		after = *req.Cursor
 	}
-	read := func(after string) ([]string, error) {
-		var ids []string
-		err := exchange(ctx, a.client, http.MethodGet, "http://arclet/sessions?after="+url.QueryEscape(after), nil, &ids)
-		if len(ids) > sessionPageSize {
+	read := func(after string) ([]listedSession, error) {
+		var page []listedSession
+		err := exchange(ctx, a.client, http.MethodGet, "http://arclet/sessions?lineage=1&after="+url.QueryEscape(after), nil, &page)
+		if len(page) > sessionPageSize {
 			return nil, errors.New("invalid session list")
 		}
-		for _, id := range ids {
-			if !validID(id) || id == after {
+		for _, s := range page {
+			if !validID(s.ID) || s.ID == after || (s.Parent != "" && !validID(s.Parent)) || len(s.Title) > sessionTitleBytes {
 				return nil, errors.New("invalid session ID")
 			}
 		}
-		return ids, err
+		return page, err
 	}
-	ids, err := read(after)
+	list, err := read(after)
 	if err != nil {
 		return nil, acp.NewInternalError("Cannot list gateway sessions")
 	}
-	result := acp.ListSessionsResponse{Sessions: make([]acp.SessionInfo, 0, len(ids))}
-	for _, id := range ids {
-		result.Sessions = append(result.Sessions, acp.SessionInfo{SessionId: acp.SessionId(id), Cwd: cwd})
+	result := acp.ListSessionsResponse{Sessions: make([]acp.SessionInfo, 0, len(list))}
+	for _, s := range list {
+		info := acp.SessionInfo{SessionId: acp.SessionId(s.ID), Cwd: cwd}
+		if title := sessionTitle(s.Title); title != "" {
+			info.Title = acp.Ptr(title)
+		}
+		result.Sessions = append(result.Sessions, info)
 	}
-	if len(ids) == sessionPageSize {
-		last := ids[len(ids)-1]
+	if len(list) == sessionPageSize {
+		last := list[len(list)-1].ID
 		next, err := read(last)
 		if err != nil {
 			return nil, acp.NewInternalError("Cannot list gateway sessions")
@@ -980,6 +1014,9 @@ func (a *acpPilot) prompt(ctx context.Context, params json.RawMessage) (any, *ac
 		if refusal != nil {
 			return nil, refusal
 		}
+		if strings.TrimSpace(prompt) == statusCommand {
+			return a.statusTurn(ctx, ingress.SessionID)
+		}
 	}
 
 	work, stop := context.WithCancel(ctx)
@@ -992,6 +1029,7 @@ func (a *acpPilot) prompt(ctx context.Context, params json.RawMessage) (any, *ac
 	if refusal != nil {
 		return nil, refusal
 	}
+	a.rememberTitle(session, promptTitle(prompt, parts))
 
 	base := "http://arclet/session/" + string(session)
 	ref := acpTurnRef{Session: session, Request: request}
@@ -1061,6 +1099,14 @@ func (a *acpPilot) prompt(ctx context.Context, params json.RawMessage) (any, *ac
 		// Keep the recovery ID if the only result would be an RPC error
 		// whose delivery the SDK does not acknowledge.
 		return nil, acpTurnError("Turn failed; check history before continuing", session, request)
+	}
+	if reason == acp.StopReasonEndTurn {
+		if err := a.announceFirstTitle(work, session); err != nil {
+			return nil, acpTurnError("Turn committed but its title could not be sent", session, request)
+		}
+	}
+	if err := a.announceUsage(work, session); err != nil {
+		return nil, acpTurnError("Turn committed but its context meter could not be sent", session, request)
 	}
 	encodedRef, err := json.Marshal(ref)
 	if err != nil {

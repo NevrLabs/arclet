@@ -1334,12 +1334,6 @@ func (l *Lease) runTurn(ctx context.Context, t *task) error {
 	}
 	messages = append(messages, user(note))
 	messages = append(messages, st.Msgs...)
-	if rev.id != 0 {
-		ok, err := l.recordContext(ctx, t, contextEvent{disposition: "context_used", reason: "dispatch", revision: &rev.id})
-		if err != nil || !ok {
-			return err
-		}
-	}
 	if l.draining.Load() {
 		return l.drainAttempt(ctx, t, nil)
 	}
@@ -1355,6 +1349,16 @@ func (l *Lease) runTurn(ctx context.Context, t *task) error {
 		return l.refuseContext(ctx, t, "context_budget_exceeded", "projection", map[string]any{
 			"estimate": estimate, "limit": policy.Tokens,
 		})
+	}
+	// Record the dispatched projection with its estimate so a reader can meter
+	// context. Every dispatch records, not only one over a summary revision.
+	var revision *int64
+	if rev.id != 0 {
+		revision = &rev.id
+	}
+	ok, err := l.recordContext(ctx, t, contextEvent{disposition: "context_used", reason: "dispatch", revision: revision, after: &estimate})
+	if err != nil || !ok {
+		return err
 	}
 	return l.streamModel(modelContext(ctx, policy, profile, request, messages), opener, t, request, func(text string, raw json.RawMessage) error {
 		var calls []toolCall

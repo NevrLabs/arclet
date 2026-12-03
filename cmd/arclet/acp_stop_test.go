@@ -115,6 +115,9 @@ func (g *acpFakeGateway) client(t *testing.T) *http.Client {
 			}
 			next["request"] = path[2]
 			return reply(http.StatusOK, next)
+		case r.Method == http.MethodGet && len(path) == 3 && path[2] == "status":
+			// No estimator in this fake: the meter reports nothing.
+			return reply(http.StatusOK, sessionStatus{})
 		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/model/input-capabilities"):
 			return reply(http.StatusNotFound, nil)
 		}

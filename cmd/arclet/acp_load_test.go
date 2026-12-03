@@ -67,7 +67,7 @@ func TestACPLoadUnknownDoesNotOpenSession(t *testing.T) {
 		t.Fatalf("unknown session was opened: %q", frames)
 	}
 	p.load(5, "known")
-	if frames := p.until(5); len(frames) != 1 || !bytes.Contains(frames[0], []byte(`"arclet.dev/loadedSession":`)) {
+	if frames := p.until(5); !bytes.Contains(frames[0], []byte(`"arclet.dev/loadedSession":`)) {
 		t.Fatalf("known session with empty history must load: %q", frames)
 	}
 	g.mu.Lock()
@@ -218,7 +218,15 @@ func (p *acpPeer) replayed(session string, frames [][]byte) []string {
 				}
 			}
 		}
-		if json.Unmarshal(frame, &n) != nil || n.Method != "session/update" || n.Params.SessionID != session || n.Params.Update.Content.Type != "text" {
+		if json.Unmarshal(frame, &n) != nil || n.Method != "session/update" || n.Params.SessionID != session {
+			p.t.Fatalf("unexpected update: %s", frame)
+		}
+		// Session metadata and the context meter are not transcript text.
+		if n.Params.Update.Kind == "session_info_update" || n.Params.Update.Kind == "available_commands_update" ||
+			n.Params.Update.Kind == "usage_update" {
+			continue
+		}
+		if n.Params.Update.Content.Type != "text" {
 			p.t.Fatalf("unexpected update: %s", frame)
 		}
 		updates = append(updates, n.Params.Update.Kind+":"+n.Params.Update.Content.Text)

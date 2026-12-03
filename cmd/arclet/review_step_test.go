@@ -307,7 +307,7 @@ func TestReviewStepDisplay(t *testing.T) {
 		second := stepFrame(t, p)
 		f.committedTool(session, request, task, 0)
 		close(f.answer)
-		frames := p.until(3)
+		frames := textFrames(p.until(3))
 		stepTerminal(t, frames[0], "end_turn", request)
 		f.committedTool(session, request, task, 1)
 		if !bytes.Contains(second, []byte(stepDraft)) || !bytes.Contains(second, []byte(`"sessionUpdate":"agent_message_chunk"`)) {
@@ -369,7 +369,7 @@ func TestReviewStepRecovery(t *testing.T) {
 			f.committedTool(session, request, task, 0)
 			if !kill {
 				p.write(map[string]any{"jsonrpc": "2.0", "method": "session/cancel", "params": map[string]string{"sessionId": session}})
-				frames := p.until(3)
+				frames := textFrames(p.until(3))
 				stepTerminal(t, frames[0], "cancelled", request)
 				close(f.answer)
 				if live := f.live(session, request, ""); live.State != "cancelled" || live.Text != "" || len(frames) != 1 {
@@ -387,7 +387,7 @@ func TestReviewStepRecovery(t *testing.T) {
 			stepWait(t, "recovered attempt's committed draft", func() bool { return f.live(session, request, "").Text == "Retry draft" })
 			notice := stepFrame(t, p)
 			close(f.answer)
-			frames := p.until(3)
+			frames := textFrames(p.until(3))
 			stepTerminal(t, frames[0], "end_turn", request)
 			f.committedTool(session, request, task, 1)
 			if f.calls.Load() != 3 || f.continuations.Load() != 2 {

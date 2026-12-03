@@ -73,6 +73,9 @@ func TestACPEditorConnectionLoss(t *testing.T) {
 					return response(204, "")
 				case r.Method == http.MethodGet && strings.HasSuffix(path, "/model/input-capabilities"):
 					return response(404, "")
+				case r.Method == http.MethodGet && strings.HasSuffix(path, "/status"):
+					// No estimator in this fake: the meter reports nothing.
+					return response(200, `{"used":0,"size":0}`)
 				default:
 					t.Error("unexpected gateway traffic")
 					return response(404, "")
