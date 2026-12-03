@@ -199,3 +199,34 @@ This is the final paper round. Precision items are acceptance gates (G1–G9), n
   - read back the unchanged stored request/coverage identities, pending args/offers and approval bytes;
   - make the controls reach the intended boundary, not fail at setup or auth.
 
+## 13. Owner amendments v1.5 (§12 confirmation `docs/spikes/2026-12-04-redaction/confirm-review.md`, HOLD → applied). Binding over §12. Paper rounds end here
+
+The remaining findings are precise and each has an exact fix, so I apply them here. From now on the implementation's RED/GREEN gates and an independent implementation review are the proof. There is no further design round.
+
+- **F1 Message field boundary.** Mask only three things: `messages[].content` text, the text payloads of `text` and `text_file` parts, and replayed `tool_calls[].function.arguments` (rule below). Every other message key or structural string is scanned but never rewritten; a match refuses `redaction_unavailable`. That covers role, part type, call type, names, IDs and image URLs.
+- **F2 Replay arguments: decode, project, re-marshal.** This replaces the review's "refuse non-canonical escapes". The arguments are already-validated JSON. Decode them, project each **string value** with the matcher, and scan keys and non-string scalars (numbers, booleans) without rewriting them; a match refuses. Then re-encode with `json.Marshal`. Non-canonical spellings (`\/`, `\u00XX`) are thereby normalized before matching, and a marker can only land inside a JSON string. Revalidate the result with the adapter's existing syntax check and 16 KiB limit before the proof and the send. If it fails, refuse `redaction_unavailable`; never send raw. Only the outgoing copy changes: stored args, pending calls and approval bytes are untouched.
+- **F3 Matcher semantics.** No `strings.Replacer`. On the original text:
+  1. Collect every exact-needle occurrence, including overlapping starts (`strings.Index` stepping by one byte from each hit).
+  2. Collect every shape-regex span.
+  3. Union the intersecting spans and emit one marker per merged span.
+  4. **Output check:** if any exact needle occurs in the projected text, refuse `redaction_unavailable`. This includes needles created by a marker, e.g. a stored value `REDACTED`. Never re-replace.
+  
+  Shape rules accept 0, 1, 3 or 7 backslashes before a quote in key/assignment arms (escape depths 0–3).
+- **F4 Coverage claim.** Exact matching covers raw text and up to three canonical Go JSON-escape passes in inspectable text, plus decoded replay arguments. Residuals:
+  - non-JSON tool encodings, such as `web_fetch`'s quoted diagnostics and URL serialization;
+  - clip fragments cut before projection;
+  - opaque images.
+- **F5 Bounds.** Keep the 8 MiB encoded-input limit and the depth limit of 32. Add three work and allocation limits, all enforced during projection: at most 256 MiB of cumulative matcher work (counting byte comparisons, regex input and the output check), at most 1 M spans, and an 8 MiB projected-output cap checked before allocation. The SQL pre-decrypt cap charges every selected column, including name and `provider_origin`. The 2 s deadline is retained.
+- **F6 Merge matrix (adds to G1–G9).**
+  - Turn POSTs: fresh, resumed and imported-history.
+  - Summary POSTs on both opener forms, where the form is eligible.
+  - Paired call IDs and neutral canaries in tool-result and replay captures.
+  - A clean allowlisted `run_tests` control.
+  - Shape-key tests at escape depths 0–3.
+  - An overlap test (`ABCDEFGH` + `EFGHIJKLM` leaves no tail), and a marker-collision test (stored `REDACTED` refuses).
+  - Zero-POST refusals for a replay-argument hit in a key or number, for an invalid argument, and for argument growth over 16 KiB.
+
+**Build split (two PRs, one builder each, sequential):**
+- **R1:** `internal/redact` (matcher, inventory snapshot, bounds) and the projection wiring at the three callers (A1/E2), with gates G1–G6, G9 and F6.
+- **R2:** the marker guard (A4/E4), with gates G7 and G8.
+
