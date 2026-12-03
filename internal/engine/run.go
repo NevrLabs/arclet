@@ -16,6 +16,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/NevrLabs/arclet/internal/memory"
+	"github.com/NevrLabs/arclet/internal/workspace"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 )
@@ -86,9 +87,9 @@ func committedApproval(cp []byte, session string, root, task int64, phase int, b
 		}
 		return c.Descriptor
 	}
-	if workspaceVariant(c.Operation) {
-		p, _, ok := checkedWriteReview(c.Operation, d.Review)
-		if !ok || p.bind() != d.Bind || root == task {
+	if workspace.WriteVariant(c.Operation) {
+		p, _, ok := workspace.CheckedWriteReview(c.Operation, d.Review)
+		if !ok || p.Bind() != d.Bind || root == task {
 			return nil
 		}
 		return c.Descriptor
@@ -141,13 +142,13 @@ func (l *Lease) publishApproval(ctx context.Context, tx pgx.Tx, t *task, out *Ou
 			return ErrFenced
 		}
 		hash, d.Operation, d.Review = p.Bind(), mustJSON(p), mustJSON(r)
-	} else if workspaceVariant(d.Operation) {
-		p, r, ok := checkedWriteReview(d.Operation, d.Review)
+	} else if workspace.WriteVariant(d.Operation) {
+		p, r, ok := workspace.CheckedWriteReview(d.Operation, d.Review)
 		var in toolInput
 		if !ok || t.kind != "tool" || t.parent == nil || json.Unmarshal(t.input, &in) != nil || in.Tool != p.Tool || in.Authority != p.Authority {
 			return ErrFenced
 		}
-		hash, d.Operation, d.Review = p.bind(), mustJSON(p), mustJSON(r)
+		hash, d.Operation, d.Review = p.Bind(), mustJSON(p), mustJSON(r)
 	} else if toolCallVariant(d.Operation) {
 		p, r, ok := checkedToolCallReview(d.Operation, d.Review)
 		var in toolInput
@@ -526,7 +527,7 @@ func (t Tool) authority() string {
 		if t.Schema == nil || !t.write.enabled() {
 			return ""
 		}
-		return callDigest(string(mustJSON([]any{t.Version, t.replay(), t.Description, t.Schema, t.Scope, writeFormat})))
+		return callDigest(string(mustJSON([]any{t.Version, t.replay(), t.Description, t.Schema, t.Scope, workspace.WriteFormat})))
 	}
 	if t.Schema == nil || t.Run == nil {
 		return ""
@@ -546,7 +547,7 @@ func reservedToolName(name string) bool {
 func (e *Engine) CheckMCPTools(next map[string]Tool) error {
 	decls := make([]any, 0, len(next))
 	for name, tool := range next {
-		if _, exists := e.Tools[name]; exists || reservedToolName(name) || isWorkspaceWrite(name) {
+		if _, exists := e.Tools[name]; exists || reservedToolName(name) || workspace.IsWrite(name) {
 			return errors.New("mcp tool alias collision")
 		}
 		decls = append(decls, toolDeclaration(name, tool.Description, tool.Schema))
@@ -557,7 +558,7 @@ func (e *Engine) CheckMCPTools(next map[string]Tool) error {
 		ordinary++
 	}
 	for name, t := range e.Tools {
-		if !reservedToolName(name) && (!isWorkspaceWrite(name) || t.write != nil) && t.Schema != nil &&
+		if !reservedToolName(name) && (!workspace.IsWrite(name) || t.write != nil) && t.Schema != nil &&
 			(t.Run != nil || t.write != nil || name == runTestsName && e.runTests != nil && t.Scope != "") {
 			ordinary++
 		}
@@ -600,7 +601,7 @@ func (e *Engine) builtinTool(name string) (Tool, bool) {
 		return Tool{}, false
 	}
 	t, ok := e.Tools[name]
-	if isWorkspaceWrite(name) && t.write == nil {
+	if workspace.IsWrite(name) && t.write == nil {
 		return Tool{}, false
 	}
 	return t, ok

@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/NevrLabs/arclet/internal/memory"
+	"github.com/NevrLabs/arclet/internal/workspace"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -1139,7 +1140,7 @@ func (l *Lease) run(ctx context.Context, t *task) error {
 	if parsedTool && writeInput.Tool == memory.ToolName {
 		return l.runStandingWrite(ctx, t, writeInput)
 	}
-	if parsedTool && isWorkspaceWrite(writeInput.Tool) {
+	if parsedTool && workspace.IsWrite(writeInput.Tool) {
 		if t.approvalWake() || t.phase != 0 {
 			return l.resumeWorkspaceWrite(ctx, t, writeInput)
 		}
@@ -1224,7 +1225,7 @@ func (l *Lease) finishAttempt(ctx context.Context, t *task, out Outcome, extra f
 	var in toolInput
 	toolChild := t.kind == "tool" && t.parent != nil && json.Unmarshal(t.input, &in) == nil
 	editor := out.kind == outDone && toolChild && in.Tool == editorToolName
-	writeChild := toolChild && (isWorkspaceWrite(in.Tool) || in.Tool == memory.ToolName)
+	writeChild := toolChild && (workspace.IsWrite(in.Tool) || in.Tool == memory.ToolName)
 	approvalChild := false
 	if toolChild && t.approvalWake() {
 		var cp approvalCheckpoint
@@ -1550,7 +1551,7 @@ func (e *Engine) Signal(ctx context.Context, session, request, sender string, ta
 			decision, _ := value.(string)
 			if descriptor == nil || wrongBind || (decision != "allow_once" && decision != "reject_once") ||
 				(variant == memory.Format && sender != memorySender()) ||
-				(decision == "allow_once" && (variant == writeFormat && !writeReviewAllows(descriptor) ||
+				(decision == "allow_once" && (variant == workspace.WriteFormat && !writeReviewAllows(descriptor) ||
 					variant == memory.Format && !memoryReviewAllows(descriptor))) {
 				st = Rejected
 				return nil
@@ -1632,15 +1633,15 @@ func (e *Engine) approvalInstall(cp []byte) (variant string, authorized bool) {
 		tool, known, _ := e.registeredTool(p.Tool)
 		return toolCallFormat, known && managedToolPolicy(p.Tool) && matchesToolOffer(p.Authority, tool.authority())
 	}
-	if !workspaceVariant(c.Operation) {
+	if !workspace.WriteVariant(c.Operation) {
 		return "", true
 	}
-	var plan writePlan
+	var plan workspace.WritePlan
 	if json.Unmarshal(c.Operation, &plan) != nil {
-		return writeFormat, false
+		return workspace.WriteFormat, false
 	}
 	tool, _, _ := e.registeredTool(plan.Tool)
-	return writeFormat, tool.write != nil && tool.write.scope == plan.Scope && tool.authority() == plan.Authority &&
+	return workspace.WriteFormat, tool.write != nil && tool.write.scope == plan.Scope && tool.authority() == plan.Authority &&
 		plan.Post.UID == uint32(os.Geteuid())
 }
 
