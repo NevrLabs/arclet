@@ -554,6 +554,16 @@ func databaseCommand(ctx context.Context, cmd string) error {
 	if _, err := configureSessionWorkspaces(e, home); err != nil {
 		return err
 	}
+	key, err := secrets.ReadKey(home)
+	if err != nil {
+		return err
+	}
+	clearRedaction, err := e.BindRedaction(ctx, key)
+	clear(key)
+	if err != nil {
+		return err
+	}
+	defer clearRedaction()
 	return serveGateway(ctx, e, catalog, true)
 }
 

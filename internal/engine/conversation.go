@@ -578,6 +578,9 @@ type inputProjection struct {
 	image, textFile bool
 }
 
+// Source-kind authority comes from the typed parts: text_file and text share
+// a wire type. Redaction cannot change any part kind, URL or route. Bind this
+// metadata to the exact projected request sent to the opener.
 func modelContext(ctx context.Context, policy contextPolicy, profile *InputProfile, request json.RawMessage, messages []message) context.Context {
 	ctx = context.WithValue(ctx, contextBudgetKey{}, policy)
 	var projection inputProjection
@@ -1359,6 +1362,11 @@ func (l *Lease) runTurn(ctx context.Context, t *task) error {
 			"estimate": estimate, "limit": policy.Tokens,
 		})
 	}
+	request, err = l.e.projectModelRequest(ctx, request)
+	if err != nil {
+		return l.refuseRedaction(ctx, t)
+	}
+	estimate = contextEstimate(len(request), len(messages), len(decls))
 	// Meter the dispatched projection for the ACP context meter. It is advisory
 	// and in-process, and only the user-facing root turn sets it.
 	if t.kind == TurnKind && t.parent == nil {

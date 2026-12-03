@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/NevrLabs/arclet/internal/engine"
+	"github.com/NevrLabs/arclet/internal/redact"
 	"github.com/NevrLabs/arclet/internal/secrets"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -135,6 +136,10 @@ func doctorChecks(ctx context.Context) []check {
 		add("server encoding", encoding, encErr)
 		schemaErr := schemaCheck(ctx, pool)
 		add("schema", "arclet_core current", schemaErr)
+		if schemaErr == nil && key != nil {
+			_, count, err := redact.Snapshot(ctx, pool, key)
+			add("redaction", fmt.Sprintf("%d stored value(s) under 8 bytes", count), err)
+		}
 		if schemaErr == nil {
 			var count int
 			err := pool.QueryRow(ctx, `SELECT count(DISTINCT session_id) FROM arclet_core.session_tool_rule
