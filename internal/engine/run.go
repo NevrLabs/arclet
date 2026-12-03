@@ -511,7 +511,6 @@ type Tool struct {
 	Scope            string                     // stable identity of the authority behind this registration
 	memory           bool                       // dedicated standing-memory child; no generic Run
 	write            *workspaceWrites
-	runTests         *runTestsRegistration
 }
 
 func (t Tool) replay() string {
@@ -523,12 +522,6 @@ func (t Tool) replay() string {
 
 // authority binds the registration to the declaration sent with the request.
 func (t Tool) authority() string {
-	if t.runTests != nil {
-		if t.Scope == "" || !t.runTests.qualified() {
-			return ""
-		}
-		return callDigest(string(mustJSON([]any{t.Version, t.replay(), t.Description, t.Schema, t.Scope, runTestsProfile})))
-	}
 	if t.write != nil {
 		if t.Schema == nil || !t.write.enabled() {
 			return ""
@@ -561,7 +554,7 @@ func (e *Engine) CheckMCPTools(next map[string]Tool) error {
 	}
 	for name, t := range e.Tools {
 		if !reservedToolName(name) && (!isWorkspaceWrite(name) || t.write != nil) && t.Schema != nil &&
-			(t.Run != nil || t.write != nil || t.runTests != nil && t.Scope != "") {
+			(t.Run != nil || t.write != nil || name == runTestsName && e.runTests != nil && t.Scope != "") {
 			ordinary++
 		}
 	}
@@ -662,8 +655,8 @@ func (l *Lease) runTool(ctx context.Context, t *task) (Outcome, error) {
 		return l.runEditorTool(ctx, t)
 	}
 	tool, known, mcp := l.e.registeredTool(in.Tool)
-	if tool.runTests != nil {
-		return l.runTestsChild(ctx, t, in, tool)
+	if known && !mcp && in.Tool == runTestsName && l.e.runTests != nil {
+		return l.runTestsChild(ctx, t, in, tool, l.e.runTests)
 	}
 	turnChild := t.parent != nil
 	managed := turnChild && managedToolPolicy(in.Tool)

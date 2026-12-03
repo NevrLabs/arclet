@@ -1,6 +1,6 @@
 //go:build linux
 
-package engine
+package sandbox
 
 import (
 	"context"
@@ -102,12 +102,12 @@ func runTestsEmpty(dir *os.File) (bool, error) {
 			return false, nil
 		}
 	}
-	return false, errRunTestsCleanup
+	return false, ErrCleanup
 }
 
 func runTestsKill(dir *os.File, deadline time.Time) error {
 	if runTestsWriteAt(dir, "cgroup.kill", "1") != nil {
-		return errRunTestsCleanup
+		return ErrCleanup
 	}
 	for time.Now().Before(deadline) {
 		empty, err := runTestsEmpty(dir)
@@ -119,7 +119,7 @@ func runTestsKill(dir *os.File, deadline time.Time) error {
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
-	return errRunTestsCleanup
+	return ErrCleanup
 }
 
 func runTestsUnlink(parent, dir *os.File, name string) error {
@@ -127,7 +127,7 @@ func runTestsUnlink(parent, dir *os.File, name string) error {
 	var pinned, live unix.Stat_t
 	if unix.Fstat(int(dir.Fd()), &pinned) != nil || unix.Fstatat(int(parent.Fd()), name, &live, unix.AT_SYMLINK_NOFOLLOW) != nil ||
 		pinned.Dev != live.Dev || pinned.Ino != live.Ino {
-		return errRunTestsCleanup
+		return ErrCleanup
 	}
 	return unix.Unlinkat(int(parent.Fd()), name, unix.AT_REMOVEDIR)
 }
@@ -201,7 +201,7 @@ func runTestsSafeBind(dir *os.File, path string, protected []string, system bool
 	}) == nil
 }
 
-func prepareRunTestsLinux(c *runTestsConfig, p *runTestsPlan) (*runTestsJob, error) {
+func prepareRunTestsLinux(c *Config, p *Plan) (*Job, error) {
 	parent, pst, err := runTestsCgroupParent(c.parent)
 	if err != nil {
 		return nil, errRunTestsCgroup
@@ -226,13 +226,13 @@ func prepareRunTestsLinux(c *runTestsConfig, p *runTestsPlan) (*runTestsJob, err
 		defer leaf.Close()
 		defer parent.Close()
 		if empty, err := runTestsEmpty(leaf); err != nil || !empty || runTestsUnlink(parent, leaf, p.Leaf) != nil {
-			return errRunTestsCleanup
+			return ErrCleanup
 		}
 		return nil
 	}
-	failed := func(err error) (*runTestsJob, error) {
+	failed := func(err error) (*Job, error) {
 		if cleanup() != nil {
-			return nil, errRunTestsCleanup
+			return nil, ErrCleanup
 		}
 		return nil, err
 	}
@@ -256,23 +256,23 @@ func prepareRunTestsLinux(c *runTestsConfig, p *runTestsPlan) (*runTestsJob, err
 	// leaf can leave a pending kill that hits the next atomically placed task.
 	kill, err := unix.Openat(int(leaf.Fd()), "cgroup.kill", unix.O_WRONLY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
 	if err != nil {
-		return failed(errRunTestsCleanup)
+		return failed(ErrCleanup)
 	}
 	unix.Close(kill)
-	return &runTestsJob{cleanup: cleanup, launch: func(ctx context.Context, argv []string, start func(func() error) error) runTestsResult {
+	return &Job{Cleanup: cleanup, Launch: func(ctx context.Context, argv []string, start func(func() error) error) Result {
 		return launchRunTestsLinux(ctx, c, leaf, cleanup, argv, start)
 	}}, nil
 }
 
-func recoverRunTestsLinux(home string, p runTestsPlan) error {
+func recoverRunTestsLinux(home string, p Plan) error {
 	prefix := "arclet-c9-" + runTestsHomeTag(home) + "-"
-	if p.Profile != runTestsProfile || !runTestsBootID.MatchString(p.Boot) || !strings.HasPrefix(p.Leaf, prefix) ||
+	if p.Profile != Profile || !runTestsBootID.MatchString(p.Boot) || !strings.HasPrefix(p.Leaf, prefix) ||
 		!runTestsLeafID.MatchString(strings.TrimPrefix(p.Leaf, prefix)) || p.Inode == 0 || p.ParentInode == 0 {
-		return errRunTestsCleanup
+		return ErrCleanup
 	}
 	boot := runTestsBoot()
 	if boot == "" {
-		return errRunTestsCleanup
+		return ErrCleanup
 	}
 	if boot != p.Boot {
 		return nil // A prior boot's processes and cgroup identities are gone.
@@ -282,46 +282,46 @@ func recoverRunTestsLinux(home string, p runTestsPlan) error {
 		return nil
 	}
 	if err != nil {
-		return errRunTestsCleanup
+		return ErrCleanup
 	}
 	defer parent.Close()
 	if uint64(pst.Dev) != p.ParentDevice || pst.Ino != p.ParentInode {
-		return errRunTestsCleanup
+		return ErrCleanup
 	}
 	leaf, err := runTestsDirAt(parent, p.Leaf)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
 	if err != nil {
-		return errRunTestsCleanup
+		return ErrCleanup
 	}
 	defer leaf.Close()
 	var st unix.Stat_t
 	if unix.Fstat(int(leaf.Fd()), &st) != nil || uint64(st.Dev) != p.Device || st.Ino != p.Inode {
-		return errRunTestsCleanup
+		return ErrCleanup
 	}
 	if runTestsKill(leaf, time.Now().Add(runTestsCleanup)) != nil {
-		return errRunTestsCleanup
+		return ErrCleanup
 	}
 	return runTestsUnlink(parent, leaf, p.Leaf)
 }
 
-func qualifyRunTestsLinux(c *runTestsConfig) (string, error) {
-	if !c.current() || os.Geteuid() == 0 {
+func qualifyRunTestsLinux(c *Config) (string, error) {
+	if !c.Current() || os.Geteuid() == 0 {
 		return "config", errRunTestsConfig
 	}
-	p := runTestsPlan{Leaf: "arclet-c9-probe-" + strconv.FormatUint(uint64(time.Now().UnixNano()), 16)}
+	p := Plan{Leaf: "arclet-c9-probe-" + strconv.FormatUint(uint64(time.Now().UnixNano()), 16)}
 	job, err := prepareRunTestsLinux(c, &p)
 	switch {
-	case errors.Is(err, errRunTestsCleanup):
-		return "kill-empty", errRunTestsCleanup
+	case errors.Is(err, ErrCleanup):
+		return "kill-empty", ErrCleanup
 	case err != nil:
 		return "cgroup", errRunTestsCgroup
 	}
-	defer job.cleanup()
+	defer job.Cleanup()
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 	defer cancel()
-	r := job.launch(ctx, nil, func(effect func() error) error { return effect() })
+	r := job.Launch(ctx, nil, func(effect func() error) error { return effect() })
 	switch r.Status {
 	case "qualified":
 		return "", nil
@@ -334,7 +334,7 @@ func qualifyRunTestsLinux(c *runTestsConfig) (string, error) {
 	case "limits_failed":
 		return "limits", errRunTestsLimits
 	case "cleanup_unverified":
-		return "kill-empty", errRunTestsCleanup
+		return "kill-empty", ErrCleanup
 	default:
 		return "bwrap", errRunTestsBwrap
 	}
@@ -349,11 +349,11 @@ func runTestsTrustedExecutable(path string) bool {
 	return info.Sys().(*syscall.Stat_t).Uid == 0
 }
 
-func launchRunTestsLinux(ctx context.Context, c *runTestsConfig, leaf *os.File, cleanup func() error, argv []string, start func(func() error) error) (result runTestsResult) {
+func launchRunTestsLinux(ctx context.Context, c *Config, leaf *os.File, cleanup func() error, argv []string, start func(func() error) error) (result Result) {
 	result.Status = "launcher_failed"
 	defer func() {
 		if cleanup() != nil {
-			result = runTestsResult{Status: "cleanup_unverified", Duration: result.Duration}
+			result = Result{Status: "cleanup_unverified", Duration: result.Duration}
 		}
 	}()
 	if !runTestsTrustedExecutable(runTestsBwrap) || !runTestsTrustedExecutable("/usr/bin/prlimit") {
@@ -430,11 +430,11 @@ func launchRunTestsLinux(ctx context.Context, c *runTestsConfig, leaf *os.File, 
 	if err := start(func() error {
 		if ctx.Err() != nil {
 			result.Status = "qualification_deadline"
-			return errRunTestsNotStarted
+			return ErrNotStarted
 		}
-		if !c.current() {
+		if !c.Current() {
 			result.Status = "binding_changed"
-			return errRunTestsNotStarted
+			return ErrNotStarted
 		}
 		started = time.Now()
 		if err := cmd.Start(); err != nil {
@@ -473,8 +473,8 @@ func launchRunTestsLinux(ctx context.Context, c *runTestsConfig, leaf *os.File, 
 			// an already empty group is not a capability test.
 			result.Status = "qualified"
 		} else if err := start(func() error {
-			if ctx.Err() != nil || !c.current() {
-				return errRunTestsNotStarted
+			if ctx.Err() != nil || !c.Current() {
+				return ErrNotStarted
 			}
 			_, err := writeRelease.Write([]byte{'R'})
 			return err
@@ -499,7 +499,7 @@ func launchRunTestsLinux(ctx context.Context, c *runTestsConfig, leaf *os.File, 
 	deadline := time.Now().Add(runTestsCleanup)
 	defer func() { result.Duration = time.Since(started).Milliseconds() }()
 	if runTestsKill(leaf, deadline) != nil {
-		return runTestsResult{Status: "cleanup_unverified"}
+		return Result{Status: "cleanup_unverified"}
 	}
 	writeRelease.Close()
 	if !waited {
@@ -508,17 +508,17 @@ func launchRunTestsLinux(ctx context.Context, c *runTestsConfig, leaf *os.File, 
 		select {
 		case processErr = <-wait:
 		case <-t.C:
-			return runTestsResult{Status: "cleanup_unverified"}
+			return Result{Status: "cleanup_unverified"}
 		}
 	}
 	_ = readOutput.SetReadDeadline(deadline)
 	select {
 	case err := <-drained:
 		if err != nil {
-			return runTestsResult{Status: "cleanup_unverified"}
+			return Result{Status: "cleanup_unverified"}
 		}
 	case <-time.After(max(0, time.Until(deadline))):
-		return runTestsResult{Status: "cleanup_unverified"}
+		return Result{Status: "cleanup_unverified"}
 	}
 	if result.Status != "running" && result.Status != "timeout" {
 		return result
@@ -541,11 +541,11 @@ func launchRunTestsLinux(ctx context.Context, c *runTestsConfig, leaf *os.File, 
 		}
 	}
 	if marker[0] != 'X' || cmd.ProcessState == nil {
-		return runTestsResult{Status: "launcher_failed"}
+		return Result{Status: "launcher_failed"}
 	}
 	ws, ok := cmd.ProcessState.Sys().(syscall.WaitStatus)
 	if !ok || !ws.Exited() {
-		return runTestsResult{Status: "launcher_failed"}
+		return Result{Status: "launcher_failed"}
 	}
 	code := ws.ExitStatus()
 	result.Status, result.Exit = "exited", &code

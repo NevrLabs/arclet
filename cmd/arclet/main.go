@@ -29,6 +29,7 @@ import (
 
 	"github.com/NevrLabs/arclet/internal/engine"
 	"github.com/NevrLabs/arclet/internal/openai"
+	"github.com/NevrLabs/arclet/internal/sandbox"
 	"github.com/NevrLabs/arclet/internal/secrets"
 	"github.com/NevrLabs/arclet/internal/tools"
 	"github.com/jackc/pgx/v5"
@@ -47,7 +48,7 @@ type turn struct {
 }
 
 func main() {
-	if code, guest := engine.RunTestsGuest(os.Args[1:]); guest {
+	if code, guest := sandbox.RunTestsGuest(os.Args[1:]); guest {
 		os.Exit(code)
 	}
 	if len(os.Args) == 2 && os.Args[1] == "acp" {

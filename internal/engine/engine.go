@@ -115,6 +115,7 @@ type Engine struct {
 
 	// Workspace is bound at startup independently of the tool registry.
 	Workspace WorkspaceBinding
+	runTests  *runTestsRegistration // bound at startup with the workspace
 
 	ContextTokens int            // zero uses the default; set before admitting work
 	InputProfile  *InputProfile  // immutable operator-installed route; nil means text only
