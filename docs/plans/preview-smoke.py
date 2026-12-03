@@ -138,7 +138,10 @@ def acp_client(binary, home):
             assert caps['sessionCapabilities']['list'] == {}
             opened, updates = call(2, 'session/new', {'cwd': home, 'mcpServers': []})
             session = opened['result']['sessionId']
-            assert re.fullmatch(r'[a-f0-9]{32}', session) and not updates
+            assert re.fullmatch(r'[a-f0-9]{32}', session)
+            assert [u['update']['sessionUpdate'] for u in updates] == ['available_commands_update'], updates
+            assert updates[0]['update']['availableCommands'] == [
+                {'description': 'Show Arclet session status', 'name': 'status'}], updates
             yield child, send, call, session
         finally:
             if child.poll() is None:
@@ -165,12 +168,17 @@ def acp_smoke(binary, env, turns=(('first', 'one'), ('acp-second', 'acp-two'))):
         return session
 
 
+def acp_transcript(updates):
+    """Client-rendered transcript chunks, without session advisories."""
+    return [u for u in updates if u['update']['sessionUpdate'] in ('user_message_chunk', 'agent_message_chunk')]
+
+
 def acp_text(session, updates):
-    for params in updates:
+    for params in acp_transcript(updates):
         assert params['sessionId'] == session
         assert params['update']['sessionUpdate'] == 'agent_message_chunk'
         assert params['update']['content']['type'] == 'text'
-    return ''.join(params['update']['content']['text'] for params in updates)
+    return ''.join(params['update']['content']['text'] for params in acp_transcript(updates))
 
 
 def acp_stream_stop(binary, home, path, query, provider, cli):
@@ -202,7 +210,7 @@ def acp_stream_stop(binary, home, path, query, provider, cli):
         try:
             done, chunks = call(3, 'session/prompt', text_prompt(session, 'stream fixture'), release)
             assert acp_text(session, chunks) == 'partial 🌈 then final'
-            assert len(chunks) == 2 and done['result']['stopReason'] == 'end_turn'
+            assert len(acp_transcript(chunks)) == 2 and done['result']['stopReason'] == 'end_turn'
             request = done['result']['_meta']['arclet.dev/turn']['requestId']
             finished = f'/session/{session}/{request}'
             assert operation('POST', finished + '/cancel') == operation('GET', finished)
@@ -213,6 +221,8 @@ def acp_stream_stop(binary, home, path, query, provider, cli):
 
             def stop(params):
                 nonlocal sent
+                if params['update']['sessionUpdate'] != 'agent_message_chunk':
+                    return
                 assert not sent, 'cancelled prompt emitted additional reply text'
                 check_live(params)
                 send('session/cancel', {'sessionId': session})
@@ -261,11 +271,12 @@ def acp_load_smoke(binary, home, cli, provider):
         ):
             loaded, updates = call(request, 'session/load', {'sessionId': target, 'cwd': home, 'mcpServers': []})
             assert loaded.get('result', {}).get('_meta') == {'arclet.dev/loadedSession': target}, loaded
-            assert len({update['update']['messageId'] for update in updates}) == len(expected)
+            replayed = acp_transcript(updates)
+            assert len({update['update']['messageId'] for update in replayed}) == len(expected)
             assert all(update['sessionId'] == target and update['update']['content']['type'] == 'text'
-                       for update in updates)
+                       for update in replayed)
             assert [(update['update']['sessionUpdate'], update['update']['content']['text'])
-                    for update in updates] == expected, f'wrong ACP replay for {target}'
+                    for update in replayed] == expected, f'wrong ACP replay for {target}'
         refused, updates = call(6, 'session/load', {'sessionId': 'missing-acp-history', 'cwd': home})
         assert refused['error']['code'] == -32002 and not updates
         child.stdin.close()
