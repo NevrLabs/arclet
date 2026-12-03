@@ -15,6 +15,48 @@ import (
 	"time"
 )
 
+func TestSessionWorkspaceShellStaysOnDefault(t *testing.T) {
+	parent := os.Getenv("ARCLET_TEST_RUN_TESTS_CGROUP")
+	if parent == "" {
+		t.Skip("requires a delegated cgroup v2 parent")
+	}
+	ctx := t.Context()
+	e := newEngine(t, newDB(t), "session-shell", fastLimits())
+	fixture, root, home := workspaceBindingFixture(t)
+	e.Workspace = fixture.Workspace
+	config := filepath.Join(home, "shell.json")
+	must(t, os.WriteFile(config, fmt.Appendf(nil, `{"cgroup_parent":%q,"templates":{"probe":{"argv":["/usr/bin/true"]}}}`, parent), 0600))
+	must(t, e.RegisterShell(ctx, true, config, root, home, nil))
+	for _, mode := range []string{"default", "cwd", "disabled"} {
+		t.Run(mode, func(t *testing.T) {
+			must(t, e.CreateSession(ctx, mode))
+			bound, scope := root, e.Workspace.Scope
+			if mode == "cwd" {
+				bound, scope = t.TempDir(), "different-root"
+			}
+			fixtureWorkspacePin(t, e, mode, mode, bound, scope)
+			must(t, e.SetSessionToolRule(ctx, mode, shellName, ToolApproved))
+			marker := "ran-" + mode
+			l, id := workspaceTurn(t, e, mode, "r", shellName, fmt.Sprintf(`{"command":%q}`, "printf x >"+marker))
+			defer l.Release(ctx)
+			must(t, l.Drive(ctx))
+			offered := false
+			for _, decl := range e.Model.(*toolModel).reqs[0].Tools {
+				offered = offered || decl.Function.Name == shellName
+			}
+			count := q[int](t, e, `SELECT count(*) FROM arclet_core.intent i JOIN arclet_core.task c ON c.id=i.task_id WHERE c.parent_id=$1 AND i.tool='shell'`, id)
+			data, err := os.ReadFile(filepath.Join(root, marker))
+			if mode == "default" {
+				if !offered || count != 1 || err != nil || string(data) != "x" {
+					t.Fatalf("default shell did not launch: offered=%v intents=%d file=%q err=%v", offered, count, data, err)
+				}
+			} else if offered || count != 0 || !errors.Is(err, os.ErrNotExist) {
+				t.Errorf("non-default shell reached startup workspace: offered=%v intents=%d file=%q err=%v", offered, count, data, err)
+			}
+		})
+	}
+}
+
 func TestShellLive(t *testing.T) {
 	parent := os.Getenv("ARCLET_TEST_RUN_TESTS_CGROUP")
 	if parent == "" {

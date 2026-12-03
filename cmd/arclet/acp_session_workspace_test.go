@@ -47,6 +47,7 @@ func newWorkspaceACP(t *testing.T) *workspaceACPFixture {
 	t.Setenv("ARCLET_MODEL", "fixture")
 	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
+			Tools []struct{ Function struct{ Name string } }
 			Messages []struct {
 				Role    string
 				Content json.RawMessage
@@ -69,6 +70,15 @@ func newWorkspaceACP(t *testing.T) *workspaceACPFixture {
 				name, args = "search", `{"path":"same.txt","pattern":"project-"}`
 			case "edit":
 				name, args = "write_file", `{"path":"same.txt","content":"edited"}`
+			case "test default":
+				name, args = "run_tests", `{"name":"probe"}`
+				offered := false
+				for _, d := range req.Tools {
+					offered = offered || d.Function.Name == name
+				}
+				if !offered {
+					t.Error("run_tests was not offered in legacy configuration")
+				}
 			}
 			fmt.Fprintf(w, "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"fixture\",\"type\":\"function\",\"function\":{\"name\":%q,\"arguments\":%q}}]}}]}\n\ndata: {\"choices\":[{\"delta\":{},\"finish_reason\":\"tool_calls\"}]}\n\n", name, args)
 		} else {
@@ -214,7 +224,7 @@ func TestACPSessionWorkspaceDeniedDoesNotFallBack(t *testing.T) {
 	}
 	stepMust(t, os.Symlink(f.defaultRoot, link))
 	stepMust(t, os.Symlink(f.a, good))
-	for _, cwd := range []string{f.defaultRoot, prefix, link, os.Getenv("ARCLET_HOME"), f.db.Config().ConnConfig.Host, f.a + "/missing", git} {
+	for _, cwd := range []string{f.defaultRoot, prefix, link, os.Getenv("ARCLET_HOME"), f.db.Config().ConnConfig.Host, git} {
 		res := f.open(p, 2, cwd)
 		f.prompt(p, 3, res.Result.SessionID, "read", false)
 		f.prompt(p, 4, res.Result.SessionID, "edit", false)
@@ -268,9 +278,17 @@ func TestACPSessionWorkspaceLoadPreservesPin(t *testing.T) {
 	load(a, f.a, true)
 	load(a, f.b, false)
 	load(disabled, f.a, true)
-	load("legacy", f.b, true)
+	legacyPeer := connectACPPeer(t, f.ctx, client)
+	legacy, _ := workspaceRPC(legacyPeer, 2, "session/load", "legacy", f.b)
+	if legacy.Error != nil || string(legacy.Result.Meta[acpWorkspaceMetaKey]) != `{"mode":"default"}` {
+		t.Errorf("legacy load lacked default compatibility marker: error=%+v meta=%s", legacy.Error, legacy.Result.Meta[acpWorkspaceMetaKey])
+	}
 	if f.pin("legacy") != "" || !strings.Contains(f.pin(disabled), "disabled") {
 		t.Error("load changed legacy or disabled workspace authority")
+	}
+	f.prompt(legacyPeer, 3, "legacy", "read", false)
+	if !strings.Contains(f.result("legacy", "read_file"), "default-marker") {
+		t.Error("legacy first turn did not use the default root")
 	}
 	stepMust(t, os.Rename(f.a, f.a+"-moved"))
 	load(a, f.a, false)
@@ -287,6 +305,55 @@ func TestACPSessionWorkspaceLoadPreservesPin(t *testing.T) {
 	t.Setenv("ARCLET_WORKSPACE_ROOTS", f.b)
 	client, _ = f.start()
 	load(replacement, f.a, false)
+}
+
+func TestACPSessionWorkspaceVerificationFailure(t *testing.T) {
+	f := newWorkspaceACP(t)
+	client, _ := f.start()
+	p := connectACPPeer(t, f.ctx, client)
+	bound := f.open(p, 2, f.a).Result.SessionID
+	stepMust(t, os.Rename(f.allowed, f.allowed+"-away"))
+	stepMust(t, os.MkdirAll(f.a, 0700)) // The path resolves, but the startup anchor no longer matches.
+	res, updates := workspaceRPC(p, 3, "session/new", "", f.a)
+	if res.Error == nil || res.Error.Code != -32603 || len(updates) != 0 {
+		t.Errorf("unverifiable anchor did not refuse admission: error=%+v updates=%d", res.Error, len(updates))
+	}
+	var sessions int
+	stepMust(t, f.db.QueryRow(f.ctx, `SELECT count(*) FROM arclet_core.session`).Scan(&sessions))
+	if sessions != 1 {
+		t.Errorf("verification failure persisted a session: count=%d", sessions)
+	}
+	loader := connectACPPeer(t, f.ctx, client)
+	res, updates = workspaceRPC(loader, 2, "session/load", bound, f.a)
+	if res.Error == nil || res.Error.Code != -32603 || len(updates) != 0 {
+		t.Errorf("unverifiable anchor did not return a retryable load error: error=%+v updates=%d", res.Error, len(updates))
+	}
+	denied := f.open(p, 4, f.defaultRoot)
+	if meta := string(denied.Result.Meta[acpWorkspaceMetaKey]); meta != `{"mode":"disabled","reason":"policy"}` || !strings.Contains(f.pin(denied.Result.SessionID), `"disabled"`) {
+		t.Errorf("outside cwd did not persist a policy-disabled binding: %s", meta)
+	}
+}
+
+func TestACPSessionWorkspaceStatusUsesDurablePin(t *testing.T) {
+	f := newWorkspaceACP(t)
+	client, _ := f.start()
+	p := connectACPPeer(t, f.ctx, client)
+	for _, tc := range []struct{ cwd, workspace string }{{f.defaultRoot, "disabled"}, {f.a, "cwd (" + f.a + ")"}} {
+		s := f.open(p, 2, tc.cwd).Result.SessionID
+		p.write(map[string]any{"jsonrpc": "2.0", "id": 3, "method": "session/prompt", "params": map[string]any{
+			"sessionId": s, "prompt": []map[string]string{{"type": "text", "text": "/status"}},
+		}})
+		frames := p.until(3)
+		var text strings.Builder
+		for _, u := range sessionUpdates(t, frames[1:]) {
+			if u.Params.Update.Kind == "agent_message_chunk" {
+				text.WriteString(u.Params.Update.Content.Text)
+			}
+		}
+		if !strings.Contains(text.String(), "workspace: "+tc.workspace+"\n") || tc.workspace == "disabled" && strings.Contains(text.String(), tc.cwd) {
+			t.Errorf("status did not report the durable workspace %q: %s", tc.workspace, text.String())
+		}
+	}
 }
 
 func TestACPSessionWorkspaceLostCreateReply(t *testing.T) {
