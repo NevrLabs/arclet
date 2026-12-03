@@ -898,6 +898,7 @@ func TestReplay(t *testing.T) {
 		{"version change without declared compatibility", Tool{Version: 1, Replay: "safe"}, &Tool{Version: 2, Replay: "safe"}, false},
 		{"declared compatible, safe both times", Tool{Version: 1, Replay: "safe"}, &Tool{Version: 2, Replay: "safe", CompatibleWith: compat1}, true},
 		{"tool removed", Tool{Version: 1, Replay: "safe"}, nil, false},
+		{"HTTP MCP safe tool never reruns", Tool{Version: 1, Replay: "safe", MCPNoReplay: true}, &Tool{Version: 1, Replay: "safe", MCPNoReplay: true}, false},
 	}
 	for i, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

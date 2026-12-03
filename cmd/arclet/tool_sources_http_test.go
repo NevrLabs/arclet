@@ -217,7 +217,7 @@ func TestToolSourceHTTPCalls(t *testing.T) {
 
 func TestToolSourceHTTPRefusals(t *testing.T) {
 	t.Run("invalid-config", func(t *testing.T) {
-		for _, endpoint := range []string{"http://example.test/mcp", "https://u:p@example.test/mcp", "https://example.test/mcp#"} {
+		for _, endpoint := range []string{"http://example.test/mcp", "https://u:p@example.test/mcp", "https://example.test/mcp#", "https://example.test/mcp?key=x"} {
 			err := tools.ValidateMCPConfig("fixture", []byte(registryHTTPConfig(t, endpoint, "")))
 			if err == nil || err.Error() != "invalid MCP tool source config" {
 				t.Fatal("unsafe endpoint wasn't refused generically")
@@ -227,7 +227,8 @@ func TestToolSourceHTTPRefusals(t *testing.T) {
 			t.Fatalf("valid HTTPS endpoint was not accepted: %v", err)
 		}
 	})
-	for _, mode := range []string{"other-origin", "redirect"} {
+	// 303 is followed as a bodyless GET even without GetBody, so only CheckRedirect stops it.
+	for _, mode := range []string{"other-origin", "redirect", "see-other"} {
 		t.Run(mode, func(t *testing.T) {
 			dsn := registryDB(t)
 			t.Setenv("ARCLET_ALLOW_PLAINTEXT_SECRET", "1")
@@ -243,7 +244,11 @@ func TestToolSourceHTTPRefusals(t *testing.T) {
 				if r.Header.Get("Authorization") != "Bearer synthetic-token" {
 					t.Error("bound request had no expected bearer")
 				}
-				http.Redirect(w, r, destination.URL+"/mcp", http.StatusTemporaryRedirect)
+				status := http.StatusTemporaryRedirect
+				if mode == "see-other" {
+					status = http.StatusSeeOther
+				}
+				http.Redirect(w, r, destination.URL+"/mcp", status)
 			}))
 			defer origin.Close()
 			bind, wantRequests, want := origin.URL, int32(1), "fixture: mcp initialize refused\n"
