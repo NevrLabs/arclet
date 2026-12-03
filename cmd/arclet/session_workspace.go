@@ -41,7 +41,7 @@ func configureSessionWorkspaces(e *engine.Engine, home string) (bool, error) {
 	if root != "" {
 		_, b, closeRoot, err := open(root, false)
 		if err != nil {
-			return false, err
+			return false, errors.New("cannot verify ARCLET_WORKSPACE directory or its separation from ARCLET_HOME and PostgreSQL sockets")
 		}
 		closeRoot()
 		binding = b
