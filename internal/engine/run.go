@@ -732,7 +732,7 @@ func (l *Lease) runTool(ctx context.Context, t *task) (Outcome, error) {
 			return nil // Publish the approval instead of committing an intent.
 		}
 		intentReplay := tool.replay()
-		if mcp && tool.MCPNoReplay {
+		if tool.MCPNoReplay {
 			intentReplay = "unsafe" // keep the approval policy, but never retry an HTTP intent
 		}
 		_, err = tx.Exec(ctx, `INSERT INTO arclet_core.intent(task_id, tool, tool_version, replay, args, op_key)
