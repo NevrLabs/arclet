@@ -1,0 +1,113 @@
+# Secret and PII redaction at egress (W2-C · SR-10)
+
+**Design only, not run.** Basis: Arclet `fb279df` (`origin/main`, tag `v0.14.0`), read from a clean worktree at that commit; every `path:line` below is from those bytes. Supersedes `redaction-layer-design.md` (basis `c2d9f21`) as the build basis and carries its review's amendments M1 and m1–m4 (`docs/plans/redaction-layer-design-review.md:100–106`). **Not verified:** the brief's "gap G11" label — no feature map containing `G11` exists at `fb279df` or on `origin/feat/session-workspace`; the in-repo anchor is backlog row SR-10 (`docs/plans/backlog.md:72`).
+
+**In flight:** `origin/feat/session-workspace` @ `06acfce` sits on `fb279df` and edits `internal/engine/{engine,run,conversation,workspace_undo,run_tests,shell}.go`, `internal/tools/tools.go` and `cmd/arclet/{main,acp}.go`. Spot-checked anchors below still exist there verbatim but shift (`tools.go` +33, `workspace_undo.go` +31, `engine.go` +7…+14, `run.go` +1…+9, `conversation.go` +2…+3, `acp.go` −1…+19, `main.go` −6…−8, `run_tests.go` +1…+8, `shell.go` +5, `workspace_write_recovery_test.go` −1): re-derive every range from adopted bytes, and land after that branch — both designs edit `submitTx`.
+
+## 1. Problem, with evidence
+A credential that enters Arclet today is stored and echoed unchanged. The only content detector is the write-tool card filter (`internal/engine/workspace_undo.go:611–618`); the only secret-path guard refuses the install key file (`internal/tools/tools.go:178–180`); the search design states "no automatic secret redaction" (`docs/plans/session-search-design.md:29`); the security review's "never reaches a result or transcript" control covers Arclet's own provider token only (`docs/plans/security-review-2c1bd3e.md:32`). "Covered by" names the slice (§7) that closes the row; "inherits" needs no edit because the stored bytes are already protected.
+
+| # | Egress | Raw path on `fb279df` | Covered by |
+|---|---|---|---|
+| 1 | Model request | prompt, checkpoint messages and history assembled at `internal/engine/conversation.go:1145–1161` and `internal/engine/conversation.go:1303–1336`; opened at `internal/engine/run.go:1628`; body marshalled at `internal/openai/client.go:199–218` | 2, 3, 4 |
+| 2 | Tool result → `task.result`, parent `signal_value` → model | returns at `internal/engine/run.go:819` (direct, unbounded) and `internal/engine/run.go:828` (every `read_file`, `search`, `web_fetch`, MCP and recall result from `tool.Run`, `internal/engine/run.go:790`), `internal/engine/shell.go:149`, `internal/engine/run_tests.go:243`, `internal/engine/run.go:1070` (editor); tool errors become results verbatim (`internal/engine/run.go:813–817`); all reach `finishAttempt` (`internal/engine/engine.go:1225`) then `finishDone` (`internal/engine/engine.go:1136–1141`) | 2 |
+| 3 | Transcript rows | prompt and inbox entry `internal/engine/engine.go:379–386`; answer, outbox and delivery receipt `internal/engine/run.go:1810–1828`; live text `internal/engine/run.go:1693`; aborted entry `internal/engine/engine.go:801–809`; summary `internal/engine/run.go:1576–1579` | 3, 2, 4; live and answer text: 5 |
+| 4 | History replay into the model | `historyPairs` (`internal/engine/conversation.go:788–820`, native rows and imported archive) → `messages()` (`internal/engine/conversation.go:726–732`) at `internal/engine/conversation.go:1327–1334`; compaction quote (`internal/engine/conversation.go:938–960`, sent from `internal/engine/run.go:1516`); wake reply (`internal/engine/conversation.go:1190–1201`) | 4 |
+| 5 | ACP client | replay `cmd/arclet/acp.go:868–927`; live `cmd/arclet/acp.go:1427–1444`; summary `cmd/arclet/acp.go:813–817`; card diffs `cmd/arclet/toolcards.go:113–117` | inherits |
+| 6 | Gateway JSON → CLI, TUI, ACP | `cmd/arclet/main.go:1504–1536`, `cmd/arclet/main.go:1574–1683`, `cmd/arclet/main.go:1779–1885`, after SQL clips at `cmd/arclet/main.go:1469`, `cmd/arclet/main.go:1499–1501`, `cmd/arclet/main.go:1627`; `show` (`cmd/arclet/main.go:317–326`); `cmd/arclet/tui.go:496–502` | inherits |
+| 7 | `session_search` | headline and match text computed in SQL (`internal/engine/search.go:38–70`); owner CLI (`cmd/arclet/search.go:80–92`); model recall tool (`internal/tools/session_recall.go:35–52`) | recall via row 2; CLI keeps pre-layer rows raw |
+| 8 | Memory | `/remember` note (`internal/engine/conversation.go:70–92`) becomes a prompt prefix (`internal/engine/conversation.go:1118–1124`); standing-memory write (`internal/engine/memory.go:155–161`); block sent in every request (`internal/engine/conversation.go:1133–1135`) | 3, 4 |
+| 9 | Child-session report | parent prompt built from the child reply (`internal/engine/session_children.go:61–86`) | 3 |
+| 10 | Messaging outbox | committed at `internal/engine/run.go:1813–1828`; body re-read and byte-compared (`internal/engine/run.go:463`, `internal/engine/run.go:479`) | inherits |
+| 11 | Logs, trace, CLI errors | labels and counts (`internal/engine/engine.go:155–159`); IDs only (`internal/engine/run.go:1291`, `internal/engine/run.go:1592`); error text (`internal/engine/session_children.go:98`, `cmd/arclet/tool_sources.go:334`, `cmd/arclet/main.go:64–66`, `cmd/arclet/acp.go:152`) | these sites print IDs and error text only; inherits |
+| 12 | At rest, backups | `pg_dump` (`cmd/arclet/backup.go:328`); rows written before cutover | residual (§8.4) |
+
+## 2. Decision
+**Mask once at ingress — before the first persistence and before the first model request — so every egress inherits protected bytes.** One package, two write seams and one read projection:
+
+- **Seam A — `internal/redact`** owns detection, replacement, limits and counts: `Protect(text)` on one decoded string unit, `ProtectValue(v)` on a decoded tool result (string values only; never keys, IDs, op keys or serialized JSON). Classes: `secret` (exact bytes of stored secrets) and `credential` (shapes).
+- **Seam B — tool results.** At the head of `finishAttempt`, where an outcome is already rewritten (`internal/engine/engine.go:1225–1229`), for `kind='tool'` tasks with a `Done` outcome, before the settlement transaction opens. One funnel covers all five return sites in row 2 and any future tool. Every other `task.result` writer stores fixed engine strings (`internal/engine/engine.go:437`, `internal/engine/engine.go:451`, `internal/engine/engine.go:1102–1103`, `internal/engine/run.go:886`, `internal/engine/run.go:1026`) or the compaction summary (row 3).
+- **Seam C — admission.** In `submitTx`, fresh-insert branch only, after `payload_hash` is taken over the original request (`internal/engine/engine.go:310`), so dedupe and conflict detection are byte-unchanged: the turn prompt and text parts via the `media` rebuild (`internal/engine/engine.go:353–377`), the `memory` JSON-string input, and the child-report `reply` before its envelope is built (`internal/engine/session_children.go:61–76`).
+- **Seam D — stored history.** Project a copy right after each `historyPairs` call (`internal/engine/conversation.go:1264`, `internal/engine/run.go:1388`), for both summaries (`internal/engine/conversation.go:1310`, `internal/engine/run.go:1516`) and for the wake reply (`internal/engine/conversation.go:1191`). Budget, selection and wire bytes use the projected copy; only `coverageOf` (`internal/engine/conversation.go:761–773`) and the `ReadCompactedHistory` check (`internal/engine/conversation.go:898–899`) hash the stored copy, so A6 coverage receipts still verify. This also covers pre-layer rows and imported Hermes history, and lets a later detector upgrade act retroactively.
+- **Reuse.** `toolCardCredential` moves into `internal/redact`; `toolCardSafeText` and `toolCardSafePath` (`internal/engine/workspace_undo.go:615–638`) call it. Cards keep their suppress-both-sides rule (`internal/engine/workspace_undo.go:605`): one detector, two policies.
+
+The brief's axes:
+- **Mask or refuse.** Mask conversation text and keep the rest of the unit. Refuse — withhold the whole unit with a fixed `redaction_unavailable` — only when masking is not safe. Never rewrite effect bytes. Never mask an operator approval review (`cmd/arclet/acp.go:1754–1767`): the operator must approve exact bytes.
+- **Pipeline position.** Mask before persistence: no raw transcript, no second copy to protect. Raw bytes remain only where they must execute or verify — intent args, write content, undo pre-images, approval operations, `payload_hash`, pending readbacks.
+- **What the model sees.** `[REDACTED:secret]` or `[REDACTED:credential]` in place of the match; everything else in the unit is intact. Deterministic, no keyed tag (prior review m1).
+- **Effect guard.** The model cannot reproduce masked bytes. A model tool call whose arguments contain the marker is refused before intent (`internal/engine/run.go:675`, fixed reply `redaction_placeholder`), so a whole-file rewrite can never replace a real secret with a marker. An `edit_file` anchored on a masked line fails closed as `old_string` not found. Cost: editing text that literally contains `[REDACTED:` is refused.
+- **False positives.** Exact values of 8 bytes or more always match. Shape classes are the existing list (`internal/engine/workspace_undo.go:613`) plus Google `AIza…`, Stripe `s[kr]_live_`, GitLab `glpat-`, JWT `eyJ….eyJ….…` and Slack/Discord webhook URLs, tightened where it over-matches prose and code: `bearer` and bare assignment values need at least 16 chars of `[A-Za-z0-9_+/=.-]` with a digit and a letter, or a quoted literal of 8 chars or more. `null`, `""`, `$VAR`, `process.env.X` and calls never match. An unterminated private-key block masks to the end of the unit. Example keys in documentation are masked too.
+- **Performance bound.** One unit is at most 64 KiB of decoded UTF-8. Per turn: 16 KiB prompt, 32 results × 64 KiB (`internal/engine/conversation.go:36–38`), plus at most the context budget of history per model request. Structural limits gate; latency is measured (`tr("redact-us")`), not gated (prior review m2). Exact matching is a plain loop over the inventory — `ponytail:` switch to one multi-pattern pass only if the trace shows it.
+- **Exact-value inventory.** A bounded reader beside `readRecord` (`internal/secrets/store.go:304–310`): at most 128 rows of at most 4 KiB (`internal/secrets/store.go:27–30`), unsealed in-process with the install key the gateway already reads (`cmd/arclet/main.go:888–893`). The snapshot refreshes at seam entry when older than 2 s (one indexed SELECT). Plaintext is never logged or returned, but it sits in the gateway heap between refreshes — the SR-06 trusted-tier caveat (`docs/plans/security-review-2c1bd3e.md:18`).
+- **Operator override.** `ARCLET_REDACT_OFF=secret,credential`: startup only, strict parse, an unknown class refuses startup, and `arclet status` (`cmd/arclet/doctor.go:256–329`) prints `redaction off (…)`. No per-turn, per-session or model-reachable bypass.
+- **Provider residual — decided.** Masking happens before the model request: it is built only from admitted prompts, funnel-protected results and projected history, so the provider receives placeholders. Still exposed to the provider: fragments cut by tool-side clips (`internal/sandbox/shell.go:80–98`, `internal/sandbox/run_tests.go:332–352`, `internal/tools/fetch.go:166`, `internal/tools/mcp_stdio.go:828`, `internal/engine/search.go:68–70`), deliberately split or encoded secrets, operator-authored input, replies checkpointed in turns that were in flight at cutover, and model-originated text until slice 5.
+
+Out of scope: operator approval reviews, editor MCP frames relayed to the client without storage (`cmd/arclet/acp.go:2027–2082`), operator-authored skills, schedules and memory adoption (`internal/engine/schedule.go:239`, `internal/engine/skill.go:81`), `pg_dump` archives.
+
+## 3. Alternatives rejected
+- Mask at each read/egress (gateway history and live, ACP, CLI, TUI, search, outbox): ten-plus call sites, raw secrets stay at rest, and SQL `left()` clips before any hook could run.
+- Refuse every result that contains a secret: drops the useful output around it. Refusal stays only for unsafe masking.
+- Per-site protection of the direct path and the shared bound helper (earlier design): shell, `run_tests` and the editor receipt each need remembering; the funnel is structural.
+- Schema marker plus legacy-only projection: a migration, and no retroactive detector upgrades; projecting every pair costs at most the context budget per request.
+- HMAC-keyed placeholders: no consumer in these slices (prior review m1).
+- Streaming protection now: needs carry state across deltas; after slices 2–4 no ingress secret can reach model output.
+- Email, phone, NIK and NPWP in slice 1: author emails dominate repository metadata; a measured false-positive baseline comes first (prior review M1).
+- Refusing the whole turn when the layer is unavailable: withholds clean sibling results; unit-level withhold is enough.
+
+## 4. Changes
+- **Schema:** none. No migration; the `context_event.disposition` CHECK is untouched (`internal/engine/migrations/0007_context_event.sql:8–9`).
+- **State (in memory):** `Engine.Redact *redact.Protector`, bound by `serveGateway` after tool registration and before the listener (`cmd/arclet/main.go:871–874`). Nil is an explicit embedder and test opt-out, impossible on the shipping gateway.
+- **Protocol:** model-visible fixed strings `{"error":"redaction_unavailable"}` and `{"error":"redaction_placeholder"}`; admission refusal reason `redaction_unavailable`, mapped to HTTP 503 in `inputRefusalStatus` (`cmd/arclet/main.go:606–616`) and to ACP `-32602` through `inputRPCRefusal` (`cmd/arclet/acp.go:1156–1168`); placeholders appear in prompts, results, history and ACP text; `arclet status` gains a `redaction` row; environment variable `ARCLET_REDACT_OFF`.
+- **Audit:** `tr("redact", n)` plus one `log.Printf` per unit with a hit — surface, outcome and class counts, never values, offsets or lengths. A withheld result is itself durable evidence.
+- **Files:** new `internal/redact/`; edit `internal/secrets/store.go`, `internal/engine/engine.go`, `internal/engine/run.go`, `internal/engine/conversation.go`, `internal/engine/session_children.go`, `internal/engine/memory.go`, `internal/engine/workspace_undo.go`, `cmd/arclet/main.go`, `cmd/arclet/acp.go`, `cmd/arclet/doctor.go`.
+
+## 5. Fail-closed rules
+1. `serveGateway` returns before any socket exists when the protector or its first inventory cannot be built.
+2. An unreadable, unauthentic or oversized inventory (more than 128 rows), or a snapshot older than 2 s whose refresh failed, makes every seam withhold `redaction_unavailable`. Never raw.
+3. Withhold the unit when it exceeds 64 KiB, is not valid UTF-8, contains NUL, nests deeper than 32 JSON levels, or when a masked value would equal a sibling string.
+4. A stored secret shorter than 8 bytes cannot be exact-matched: `arclet status` and `doctor` report it; it is never silently ignored.
+5. An unterminated private-key block masks to the end of the unit.
+6. A marker that reaches an effect argument is refused (`redaction_placeholder`); a standing-memory write refuses the same way (`internal/engine/memory.go:155–161`), because approved text must equal stored text.
+7. A projection failure in slice 4 refuses the turn (`redaction_unavailable`); it never falls back to stored bytes and never reads as compaction.
+8. No raw fallback and no runtime bypass. An exposed credential still needs rotation.
+
+## 6. RED-first tests
+Each row must fail on `fb279df` at the named assertion, never at compile or setup; where a test needs the new constructor, the fixture brief stages that binding. Controls stay green before and after.
+
+| # | Test (package) | Behavioural failure on `fb279df` |
+|---|---|---|
+| R1 | `TestToolResultSecretNeverStored` (`internal/engine`): `read_file` over a file holding a non-shape stored secret and a `ghp_…` value, scripted `toolModel` as in `internal/engine/workspace_write_recovery_test.go:225–232` | `FAIL: secret persisted in task.result` — raw bytes in `task.result` and in the parent `signal_value` |
+| R2 | `TestProviderRequestHasPlaceholders` (`internal/engine`): capture the follow-up request after R1's child settles | `FAIL: secret reached model request` |
+| R3 | `TestPromptSecretMaskedAtAdmission` (`internal/engine`): `SubmitTurn` with the secret in the prompt | `FAIL: secret persisted in task.input` — inbox entry and model request are raw too |
+| R4 | `TestMemoryNoteAndChildReportMasked` (`internal/engine`): a `/remember` note and a child report carrying the secret | `FAIL: secret persisted in memory input`; `FAIL: secret reached parent prompt` |
+| R5 | `TestRedactionUnavailableWithholds` (`internal/engine`): corrupt the sealed row, then repeat R1 | `FAIL: raw result served while redaction unavailable` |
+| R6 | `TestPlaceholderInToolArgsRefused` (`internal/engine`): the scripted model calls `write_file` with the marker in `content` | `FAIL: marker reached write intent` |
+| R7 | `TestLegacyHistoryProjectedIntoModelRequest` (`internal/engine`): a stored native row and an imported archive row hold the secret; submit a new turn | `FAIL: legacy secret reached model request` |
+| R8 | `TestCompactionSummaryMasked` (`internal/engine`): the scripted provider returns a summary containing an `sk-…` value | `FAIL: secret persisted in summary` |
+| R9 | `TestGatewayBindsRedaction` (`cmd/arclet`): start `serve` (`cmd/arclet/main.go:796`), then POST a prompt containing the secret | `FAIL: gateway served a prompt without redaction` |
+| R10 | `TestRedactionStatusAndOverride` (`cmd/arclet`): `ARCLET_REDACT_OFF=credential`, then `arclet status` | `FAIL: status lacks redaction row` |
+| C1 | Controls, green on `fb279df`: `TestToolCardDiff` (`internal/engine/workspace_write_recovery_test.go:205–254`); `intent.args` byte-identical to the model's arguments; `token = load(x)` and `"password": null` not masked; approval review text unchanged | — |
+
+Detector tables live in `internal/redact/redact_test.go` (new package, so no `fb279df` RED).
+
+## 7. Slice plan
+| Slice | Scope | Files | RED |
+|---|---|---|---|
+| 1 | Detectors (moved list, additions, tightenings), `Protect`, counts, inventory reader | new `internal/redact/`, `internal/secrets/store.go`, `internal/engine/workspace_undo.go` (import swap only) | unit tables; C1 stays green |
+| 2 | Seam B, gateway binding, effect guard, status row, audit | `internal/engine/engine.go`, `internal/engine/run.go`, `cmd/arclet/main.go`, `cmd/arclet/doctor.go` | R1, R2, R5, R6, R9, R10 |
+| 3 | Seam C and the refusal mapping | `internal/engine/engine.go`, `internal/engine/session_children.go`, `cmd/arclet/main.go`, `cmd/arclet/acp.go` | R3, R4 |
+| 4 | Seam D and the standing-memory refusal | `internal/engine/conversation.go`, `internal/engine/run.go`, `internal/engine/memory.go` | R7, R8 |
+| 5 | Model output: line-framed live text with private-key carry, answer text, tool-call arguments refused | `internal/engine/run.go`, `internal/engine/conversation.go` | new REDs |
+| 6 | PII classes — `+62` phone, email, then NIK, NPWP, card — per the rules in `docs/plans/redaction-layer-design.md:35–36`, behind a measured false-positive gate and per-class `ARCLET_REDACT_OFF` | `internal/redact/`, `cmd/arclet/` | new REDs |
+
+Slices 2–4 each leave the tree shippable. Slices 5 and 6 wait on §8.6 and §8.7.
+
+## 8. Open questions for the owner
+1. **G11 mapping.** The label is not in the repo. Confirm it is backlog SR-10.
+2. **Inventory failure.** Refuse startup and withhold (chosen), or keep serving keyless local models with redaction marked unavailable?
+3. **Placeholders.** Plain class markers (prior review m1), or the keyed stable tags named in the SR-10 row?
+4. **Pre-cutover rows.** ACP replay, CLI, TUI, `arclet search` and dumps stay raw for rows written before cutover. Commission a reviewed rewrite or retention tool, or accept with rotation?
+5. **Short stored secrets.** Report them (chosen), or refuse to store a secret under 8 bytes?
+6. **Model-output streaming (slice 5).** Line-framed protection adds up to one line of latency. Accept, or drop slice 5 as provider-origin risk only?
+7. **PII timing (slice 6).** Are `+62` phone and NIK/NPWP required before the Terminus cutover, or is the credential class enough for v1?
+8. **Operator extras.** Is an owner-only file of additional exact values needed for keys that appear in old transcripts but are not in the store?
