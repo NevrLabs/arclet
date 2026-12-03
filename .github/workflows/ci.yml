@@ -62,6 +62,8 @@ jobs:
         run: |
           sudo apt-get install -y bubblewrap
           bwrap --version
+          # Populate the directory cache before Arclet's bounded bind-input scan.
+          find /usr/bin /usr/lib /usr/lib64 -printf '%y\n' >/dev/null
           parent=/sys/fs/cgroup/arclet-ci
           printf '+cpu +memory +pids\n' | sudo tee /sys/fs/cgroup/cgroup.subtree_control
           sudo mkdir "$parent"
