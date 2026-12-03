@@ -138,7 +138,7 @@ func TestToolSourceCLIRoundTrip(t *testing.T) {
 	config := registryConfig(t, dir, filepath.Join(dir, "trace"), "old", "")
 	const deferred = "saved; applies at next start\n"
 	requireRegistryCLI(t, deferred, config, "add", "fixture")
-	requireRegistryCLI(t, "fixture\n", "", "list")
+	requireRegistryCLI(t, "fixture\tstdio\n", "", "list")
 	for _, tc := range []struct{ name, config string }{
 		{"BAD", config}, {strings.Repeat("x", 33), config},
 		{"fixture", `{"server":"wrong",` + config[1:]},
@@ -296,7 +296,7 @@ func TestToolSourceWithdrawBeforeSend(t *testing.T) {
 	dir := t.TempDir()
 	trace := filepath.Join(dir, "trace")
 	ctx := t.Context()
-	peer, added, err := tools.StartMCPStdio(ctx, ctx, "fixture", []byte(registryConfig(t, dir, trace, "old", "")))
+	peer, added, err := tools.StartMCPSource(ctx, ctx, "fixture", []byte(registryConfig(t, dir, trace, "old", "")), nil)
 	stepMust(t, err)
 	defer peer.Close()
 	// The window between Withdraw and the snapshot swap: a child may still reach Run.

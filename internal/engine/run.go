@@ -505,6 +505,7 @@ type Tool struct {
 	Description    string
 	Schema         json.RawMessage
 	MCPValidate    func(json.RawMessage) bool // D4 only: requires a durable turn offer
+	MCPNoReplay    bool                       // HTTP has no durable operation key at the peer
 	Scope          string                     // stable identity of the authority behind this registration
 	WorkspaceKey   os.FileInfo                // protected identity from the read-only workspace registration
 	memory         bool                       // dedicated standing-memory child; no generic Run
@@ -717,8 +718,12 @@ func (l *Lease) runTool(ctx context.Context, t *task) (Outcome, error) {
 		} else if ask {
 			return nil // Publish the approval instead of committing an intent.
 		}
+		intentReplay := tool.replay()
+		if tool.MCPNoReplay {
+			intentReplay = "unsafe" // keep the approval policy, but never retry an HTTP intent
+		}
 		_, err = tx.Exec(ctx, `INSERT INTO arclet_core.intent(task_id, tool, tool_version, replay, args, op_key)
-			VALUES ($1,$2,$3,$4,$5,$6)`, t.id, in.Tool, tool.Version, tool.replay(), nullJSON(in.Args), opKey)
+			VALUES ($1,$2,$3,$4,$5,$6)`, t.id, in.Tool, tool.Version, intentReplay, nullJSON(in.Args), opKey)
 		return err
 	})
 	if err != nil {

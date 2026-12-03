@@ -79,16 +79,18 @@ func runTools(ctx context.Context, args []string, in io.Reader, out io.Writer) e
 	}
 	switch args[0] {
 	case "list":
-		rows, err := pool.Query(ctx, `SELECT name FROM arclet_core.tool_source ORDER BY name COLLATE "C"`)
+		rows, err := pool.Query(ctx, `SELECT name, CASE WHEN config ? 'url' THEN 'http' ELSE 'stdio' END
+			FROM arclet_core.tool_source ORDER BY name COLLATE "C"`)
 		if err != nil {
 			return errors.New("cannot list tool sources")
 		}
-		names, err := pgx.CollectRows(rows, pgx.RowTo[string])
+		type source struct{ Name, Transport string }
+		sources, err := pgx.CollectRows(rows, pgx.RowToStructByPos[source])
 		if err != nil {
 			return errors.New("cannot list tool sources")
 		}
-		for _, name := range names {
-			if _, err := fmt.Fprintln(out, name); err != nil {
+		for _, s := range sources {
+			if _, err := fmt.Fprintf(out, "%s	%s\n", s.Name, s.Transport); err != nil {
 				return err
 			}
 		}
@@ -189,13 +191,14 @@ func refreshTools(ctx context.Context, out io.Writer, saved bool) error {
 
 type runningToolSource struct {
 	config string
-	peer   *tools.MCPStdio
+	peer   *tools.MCPSource
 	tools  map[string]engine.Tool // nil means withdrawn, awaiting confirmed cleanup
 }
 
 type toolRegistry struct {
 	gateway context.Context
 	e       *engine.Engine
+	resolve func(context.Context, string, string) (string, error)
 	mu      sync.Mutex // ponytail: serialize whole refreshes; per-source locks only if needed
 	running map[string]runningToolSource
 }
@@ -252,7 +255,7 @@ func (r *toolRegistry) reconcile(ctx context.Context) ([]toolSourceResult, error
 			results[s.name] = toolSourceResult{Name: s.name, Tools: len(active.tools)}
 			continue
 		}
-		peer, added, err := tools.StartMCPStdio(ctx, r.gateway, s.name, []byte(s.config))
+		peer, added, err := tools.StartMCPSource(ctx, r.gateway, s.name, []byte(s.config), r.resolve)
 		if err == nil {
 			// Source names cannot contain '_', so aliases from different sources are disjoint.
 			maps.Copy(next, added)
@@ -275,6 +278,7 @@ func (r *toolRegistry) reconcile(ctx context.Context) ([]toolSourceResult, error
 			continue
 		}
 		r.running[s.name] = runningToolSource{s.config, peer, added}
+		go r.watch(s.name, peer)
 		results[s.name] = toolSourceResult{Name: s.name, Tools: len(added)}
 	}
 	if err := r.e.SetMCPTools(next); err != nil {
@@ -285,6 +289,50 @@ func (r *toolRegistry) reconcile(ctx context.Context) ([]toolSourceResult, error
 		out = append(out, results[name])
 	}
 	return out, nil
+}
+
+func (r *toolRegistry) watch(name string, peer *tools.MCPSource) {
+	for {
+		select {
+		case <-r.gateway.Done():
+			return
+		case <-peer.Done():
+			return
+		case <-peer.Changes():
+			r.refreshSource(name, peer)
+		}
+	}
+}
+
+func (r *toolRegistry) refreshSource(name string, peer *tools.MCPSource) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	active := r.running[name]
+	if r.gateway.Err() != nil || active.peer != peer || active.tools == nil {
+		return
+	}
+	others := make(map[string]engine.Tool)
+	for n, s := range r.running {
+		if n != name {
+			maps.Copy(others, s.tools)
+		}
+	}
+	err := peer.Refresh(r.gateway, func(added map[string]engine.Tool) error {
+		next := maps.Clone(others)
+		maps.Copy(next, added)
+		if err := r.e.SetMCPTools(next); err != nil {
+			return err
+		}
+		active.tools = added
+		r.running[name] = active
+		return nil
+	})
+	if err != nil {
+		peer.Withdraw()
+		active.tools = nil
+		r.running[name] = active
+		log.Printf("tool source %s: %v", name, errors.Join(err, r.e.SetMCPTools(others)))
+	}
 }
 
 func (r *toolRegistry) close() error {
