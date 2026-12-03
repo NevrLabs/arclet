@@ -864,6 +864,9 @@ func serveGateway(ctx context.Context, e *engine.Engine, catalog modelCatalog, b
 		}
 		e.Tools[tools.SessionSearchName] = tools.SessionSearch(scope, search)
 	}
+	if err := registerWebFetch(e); err != nil {
+		return err
+	}
 	if info, err := os.Lstat(path); err == nil {
 		if info.Mode()&os.ModeSocket == 0 {
 			return errors.New("gateway socket path is occupied by a non-socket")
