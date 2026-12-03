@@ -23,6 +23,7 @@ import (
 )
 
 var projectionShape = "ghp_" + strings.Repeat("Ab1", 12)
+
 const projectionValue = "sample/foo"
 const projectionRefusal = "redaction_unavailable"
 
