@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"syscall"
 
 	"github.com/NevrLabs/arclet/internal/workspace"
@@ -220,6 +221,19 @@ func (e *Engine) lookupSessionTool(ctx context.Context, q contextQuery, session,
 		tool.Scope = binding.Scope
 	}
 	return tool, binding, closeRoot
+}
+
+// The caller must resolve the built-in registration and workspace first.
+func workspacePolicy(ctx context.Context, q contextQuery, session string, in toolInput, tool Tool) (string, error) {
+	p, err := sessionToolRules(ctx, q, session)
+	if err != nil {
+		return "", err
+	}
+	decision := toolDecision(p, in.Tool, tool, false)
+	if decision == ToolApproved && strings.HasPrefix(in.Authority, askOffer) {
+		decision = ToolAsk
+	}
+	return decision, nil
 }
 
 func (e *Engine) sessionTool(ctx context.Context, q contextQuery, session, name string) (Tool, bool, bool, WorkspaceBinding, func() error) {

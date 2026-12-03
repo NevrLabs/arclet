@@ -202,7 +202,7 @@ func toolDeclaration(name, description string, schema json.RawMessage) any {
 	return map[string]any{"type": "function", "function": fn}
 }
 
-func (e *Engine) toolDecls(ctx context.Context, session string, memoryAllowed bool, rules []ToolRule) ([]any, map[string]string) {
+func (e *Engine) toolDecls(ctx context.Context, session string, memoryAllowed bool, rules sessionPolicy) ([]any, map[string]string) {
 	var out []any
 	offered := make(map[string]string)
 	mcp := e.mcpSnapshot()
@@ -1286,7 +1286,7 @@ func (l *Lease) runTurn(ctx context.Context, t *task) error {
 			return err
 		}
 	}
-	rules, err := l.e.SessionToolRules(ctx, l.Session)
+	rules, err := sessionToolRules(ctx, l.e.Pool, l.Session)
 	if err != nil {
 		return err
 	}

@@ -721,6 +721,11 @@ func (l *Lease) runTool(ctx context.Context, t *task) (Outcome, error) {
 		if !allowed || !validArgs {
 			return nil
 		}
+		if !mcp && in.Tool == shellName {
+			if _, _, refusal = planToolCall(in); refusal != "" {
+				return nil
+			}
+		}
 		if managed && t.phase != 0 {
 			refusal, err = l.toolCallApproval(ctx, tx, t, in)
 			if err != nil || refusal != "" {

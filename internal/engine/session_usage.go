@@ -34,7 +34,7 @@ func (e *Engine) ContextUsage(session string) (used, size int) {
 // The conditional memory and editor declarations depend on per-turn authority,
 // so they are not counted.
 func (e *Engine) SessionToolCount(ctx context.Context, session string) (int, error) {
-	rules, err := e.SessionToolRules(ctx, session)
+	rules, err := sessionToolRules(ctx, e.Pool, session)
 	if err != nil {
 		return 0, err
 	}

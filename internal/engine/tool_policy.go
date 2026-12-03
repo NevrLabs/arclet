@@ -52,26 +52,39 @@ func (e *Engine) SetSessionToolRule(ctx context.Context, session, pattern, decis
 }
 
 func (e *Engine) SessionToolRules(ctx context.Context, session string) ([]ToolRule, error) {
-	return sessionToolRules(ctx, e.Pool, session)
+	p, err := sessionToolRules(ctx, e.Pool, session)
+	return p.rules, err
 }
 
-func sessionToolRules(ctx context.Context, db contextQuery, session string) ([]ToolRule, error) {
-	rows, err := db.Query(ctx, `SELECT coalesce(r.pattern,''), coalesce(r.decision,'') FROM arclet_core.session s
+type sessionPolicy struct {
+	mode  string
+	rules []ToolRule
+}
+
+func sessionToolRules(ctx context.Context, db contextQuery, session string) (sessionPolicy, error) {
+	var p sessionPolicy
+	rows, err := db.Query(ctx, `SELECT s.approval_mode, coalesce(r.pattern,''), coalesce(r.decision,'') FROM arclet_core.session s
 		LEFT JOIN arclet_core.session_tool_rule r ON r.session_id=s.id WHERE s.id=$1 ORDER BY r.pattern COLLATE "C"`, session)
 	if err != nil {
-		return nil, err
+		return p, err
 	}
-	rules, err := pgx.CollectRows(rows, pgx.RowToStructByPos[ToolRule])
-	if err != nil {
-		return nil, err
+	defer rows.Close()
+	for rows.Next() {
+		var r ToolRule
+		if err := rows.Scan(&p.mode, &r.Pattern, &r.Decision); err != nil {
+			return p, err
+		}
+		if r.Pattern != "" {
+			p.rules = append(p.rules, r)
+		}
 	}
-	if len(rules) == 0 {
-		return nil, ErrSessionNotFound
+	if err := rows.Err(); err != nil {
+		return p, err
 	}
-	if rules[0].Pattern == "" {
-		return nil, nil
+	if p.mode == "" {
+		return p, ErrSessionNotFound
 	}
-	return rules, nil
+	return p, nil
 }
 
 func managedToolPolicy(name string) bool {
@@ -79,16 +92,17 @@ func managedToolPolicy(name string) bool {
 	return !reservedToolName(name) && !workspace.IsWrite(name) && name != runTestsName
 }
 
-func toolDecision(rules []ToolRule, name string, tool Tool, mcp bool) string {
-	if !managedToolPolicy(name) {
+func toolDecision(p sessionPolicy, name string, tool Tool, mcp bool) string {
+	write := !mcp && workspace.IsWrite(name)
+	if !write && !managedToolPolicy(name) {
 		return ToolApproved
 	}
 	decision := ToolApproved
-	if name == shellName || mcp && tool.replay() == "unsafe" {
+	if write && p.mode != ApprovalAcceptEdits || name == shellName || mcp && tool.replay() == "unsafe" {
 		decision = ToolAsk
 	}
 	best := 0
-	for _, rule := range rules {
+	for _, rule := range p.rules {
 		if rule.Pattern == name {
 			return rule.Decision
 		}

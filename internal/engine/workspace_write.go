@@ -60,13 +60,16 @@ func escapeReview(text string, limit int) (string, bool) { return reviewtext.Esc
 
 func equalWriteJSON(a, b []byte) bool { return strictjson.Equal(a, b) }
 
+var errWorkspaceDenied = errors.New("workspace write denied by session policy")
+var errWorkspaceAsk = errors.New("workspace write requires review")
+
 func (l *Lease) prepareWorkspaceWrite(ctx context.Context, t *task, in toolInput) (Outcome, error) {
 	if t.parent == nil {
 		return writeError("workspace_write_requires_turn", false), nil
 	}
 	tool, known, mcp, binding, closeRead := l.e.sessionTool(ctx, l.e.Pool, l.Session, in.Tool)
 	closeRead()
-	if !known || mcp || in.Authority == "" || in.Authority != writeAuthority(tool) {
+	if !known || mcp || !matchesToolOffer(in.Authority, writeAuthority(tool)) {
 		// Phase-zero replays also reach here after restarting with writes off.
 		var stored bool
 		if err := l.e.Pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM arclet_core.intent WHERE task_id=$1)`, t.id).Scan(&stored); err != nil {
@@ -142,6 +145,13 @@ func (l *Lease) prepareWorkspaceWrite(ctx context.Context, t *task, in toolInput
 	if code != "" {
 		return writeError(code, false), nil
 	}
+	decision, err := workspacePolicy(ctx, l.e.Pool, l.Session, in, tool)
+	if err != nil {
+		return Outcome{}, err
+	}
+	if decision == ToolDenied {
+		return writeError("tool not offered", false), nil
+	}
 	if pre.WriteImage != nil && post == before {
 		return Done(json.RawMessage(`{"status":"unchanged"}`)), nil
 	}
@@ -154,7 +164,7 @@ func (l *Lease) prepareWorkspaceWrite(ctx context.Context, t *task, in toolInput
 	if !w.enabled() || ctx.Err() != nil {
 		return writeError("workspace_path_refused", false), nil
 	}
-	if len(before) <= workspace.WriteLimit {
+	if decision == ToolApproved && len(before) <= workspace.WriteLimit {
 		stored = newUndoRecord(key, l.e, plan, before, stamp)
 		stored.rootPath = binding.Path
 		overlap, err := l.journalWrite(ctx, t, in, plan, stored)
@@ -166,7 +176,9 @@ func (l *Lease) prepareWorkspaceWrite(ctx context.Context, t *task, in toolInput
 				return Outcome{}, err
 			}
 			return l.applyAutoWrite(ctx, t, in, w, p, plan, stored, a, pre, before, stamp, closeRoot)
-		case !errors.Is(err, errJournalUnavailable) || ctx.Err() != nil:
+		case errors.Is(err, errWorkspaceDenied):
+			return writeError("tool not offered", false), nil
+		case ctx.Err() != nil || !errors.Is(err, errJournalUnavailable) && !errors.Is(err, errWorkspaceAsk):
 			return Outcome{}, err
 		}
 	}
@@ -175,6 +187,9 @@ func (l *Lease) prepareWorkspaceWrite(ctx context.Context, t *task, in toolInput
 
 func workspaceWriteReview(plan workspace.WritePlan, before, post string) Outcome {
 	plan, r := workspace.ReviewWrite(plan, before, post)
+	if !r.Complete {
+		return writeError("workspace_review_incomplete", false)
+	}
 	return Sleep(map[string]any{"approval_draft": map[string]any{"operation": plan, "review": r}}, approvalSignal, time.Time{}).Bound(plan.Bind())
 }
 
@@ -218,7 +233,7 @@ type workspaceIntent struct {
 
 // Lock lease (Commit) -> exact admitted waiting root -> running child. The
 // locked snapshots also prove the original offer, committed wake, and receipt.
-func (l *Lease) workspaceFence(ctx context.Context, tx pgx.Tx, t *task, in toolInput, plan workspace.WritePlan) error {
+func (l *Lease) workspaceFence(ctx context.Context, tx pgx.Tx, t *task, in toolInput, plan workspace.WritePlan, alreadyApplied bool) error {
 	if t.parent == nil || t.kind != "tool" {
 		return ErrFenced
 	}
@@ -268,8 +283,20 @@ func (l *Lease) workspaceFence(ctx context.Context, tx pgx.Tx, t *task, in toolI
 	}
 	tool, known, mcp, binding, closeRoot := l.e.sessionTool(ctx, tx, l.Session, in.Tool)
 	closeRoot()
-	if !known || mcp || binding.Scope != plan.Scope || writeAuthority(tool) != plan.Authority || l.draining.Load() {
+	if !known || mcp || binding.Scope != plan.Scope || !matchesToolOffer(plan.Authority, writeAuthority(tool)) || l.draining.Load() {
 		return ErrFenced
+	}
+	if !alreadyApplied {
+		decision, err := workspacePolicy(ctx, tx, l.Session, in, tool)
+		if err != nil {
+			return err
+		}
+		if decision == ToolDenied {
+			return errWorkspaceDenied
+		}
+		if decision == ToolAsk && plan.Format == autoWriteFormat {
+			return errWorkspaceAsk
+		}
 	}
 	if plan.Format == autoWriteFormat {
 		if t.phase != 0 || bind != nil || deadline != nil || string(cp) != "null" || string(t.cp) != "null" {
@@ -349,7 +376,7 @@ func (l *Lease) resumeWorkspaceWrite(ctx context.Context, t *task, in toolInput)
 		return finish(unconfirmed)
 	}
 	a, code := workspace.DecodeWriteArgs(in.Tool, string(in.Args))
-	if code != "" || in.Tool != plan.Tool || in.Authority != plan.Authority || writeAuthority(tool) != plan.Authority ||
+	if code != "" || in.Tool != plan.Tool || in.Authority != plan.Authority || !matchesToolOffer(plan.Authority, writeAuthority(tool)) ||
 		binding.Scope != plan.Scope || a.Path != plan.Path || !reflect.DeepEqual(a.Fingerprints(in.Tool), plan.Args) {
 		return finish(badPlan)
 	}
@@ -414,7 +441,7 @@ func (l *Lease) resumeWorkspaceWrite(ctx context.Context, t *task, in toolInput)
 		defer cancel()
 		var reason string
 		err := l.Commit(query, func(tx pgx.Tx) error {
-			if err := l.workspaceFence(query, tx, t, in, plan); err != nil {
+			if err := l.workspaceFence(query, tx, t, in, plan, already); err != nil {
 				return err
 			}
 			var found bool
@@ -442,6 +469,9 @@ func (l *Lease) resumeWorkspaceWrite(ctx context.Context, t *task, in toolInput)
 	}
 	if !replay {
 		reason, err := fence(true)
+		if errors.Is(err, errWorkspaceDenied) {
+			return finish(writeError("tool not offered", false))
+		}
 		if err != nil {
 			return err
 		}
@@ -482,7 +512,9 @@ func (l *Lease) resumeWorkspaceWrite(ctx context.Context, t *task, in toolInput)
 		if !stage.Matches(p) {
 			return finish(unconfirmed)
 		}
-		if err := start(); err != nil {
+		if err := start(); errors.Is(err, errWorkspaceDenied) {
+			return finish(unconfirmed)
+		} else if err != nil {
 			return err
 		}
 		if !w.enabled() {
