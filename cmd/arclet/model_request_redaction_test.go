@@ -50,10 +50,35 @@ func TestModelRequestRedaction(t *testing.T) {
 				}
 				posts <- string(body)
 				w.Header().Set("Content-Type", "text/event-stream")
-				if strings.Contains(string(body), `"content":"read fixture"`) && !strings.Contains(string(body), `"role":"tool"`) {
-					fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"fixture-call\",\"type\":\"function\",\"function\":{\"name\":\"read_file\",\"arguments\":\"{\\\"path\\\":\\\"sample\\\\/foo\\\"}\"}}]}}]}\n\ndata: {\"choices\":[{\"delta\":{},\"finish_reason\":\"tool_calls\"}]}\n\n")
+				post := string(body)
+				var req struct{ Messages []struct{ Role, Content json.RawMessage } }
+				if json.Unmarshal(body, &req) != nil || len(req.Messages) == 0 {
+					t.Error("provider received malformed request")
+					return
+				}
+				last := string(req.Messages[len(req.Messages)-1].Content)
+				name, args := "", ""
+				switch last {
+				case `"read fixture"`:
+					name, args = "read_file", `{"path":"sample\/foo"}`
+				case `"delegate fixture"`:
+					name, args = "session_start", `{"prompt":"child fixture"}`
+				case `"run clean fixture"`:
+					name, args = "run_tests", `{"name":"probe"}`
+				}
+				if name != "" {
+					encoded, _ := json.Marshal(args)
+					fmt.Fprintf(w, "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"fixture-call\",\"type\":\"function\",\"function\":{\"name\":%q,\"arguments\":%s}}]}}]}\n\ndata: {\"choices\":[{\"delta\":{},\"finish_reason\":\"tool_calls\"}]}\n\n", name, encoded)
 				} else {
-					fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"fixture answer\"},\"finish_reason\":\"stop\"}]}\n\n")
+					answer := "fixture answer"
+					if last == `"child fixture"` {
+						answer = `report-neutral other"<canary`
+					}
+					if strings.Contains(post, "Child session report") {
+						answer = "report handled"
+					}
+					encoded, _ := json.Marshal(answer)
+					fmt.Fprintf(w, "data: {\"choices\":[{\"delta\":{\"content\":%s},\"finish_reason\":\"stop\"}]}\n\n", encoded)
 				}
 				fmt.Fprint(w, "data: [DONE]\n\n")
 			}))
@@ -91,6 +116,12 @@ func TestModelRequestRedaction(t *testing.T) {
 			t.Setenv("ARCLET_WORKSPACE", root)
 			stepMust(t, os.Mkdir(filepath.Join(root, "sample"), 0700))
 			stepMust(t, os.WriteFile(filepath.Join(root, projectionValue), []byte("file-neutral "+projectionValue+" "+projectionShape), 0600))
+			if parent := os.Getenv("ARCLET_TEST_RUN_TESTS_CGROUP"); parent != "" {
+				path := filepath.Join(home, "run-tests.json")
+				config := fmt.Sprintf(`{"cgroup_parent":%q,"templates":{"probe":{"argv":["/usr/bin/dash","-c","printf clean-suite-ran"]}}}`, parent)
+				stepMust(t, os.WriteFile(path, []byte(config), 0600))
+				t.Setenv("ARCLET_RUN_TESTS", path)
+			}
 			requireRegistryCLI(t, "saved; applies at next start\n", registryConfig(t, root, filepath.Join(root, "mcp-trace"), "declaration-neutral "+projectionValue, ""), "add", "fixture")
 			done := make(chan error, 1)
 			gatewayCtx, stop := context.WithCancel(ctx)
@@ -173,7 +204,7 @@ func TestModelRequestRedaction(t *testing.T) {
 				mask(t, body[0], "archive-neutral [REDACTED:secret]", "archive answer", "after import")
 			})
 			t.Run("compaction", func(t *testing.T) {
-				seed("compact", "oldest-neutral "+projectionValue+strings.Repeat("x", 5000), 3, 1800)
+				seed("compact", "oldest-neutral "+projectionValue+strings.Repeat("x", 3000), 4, 1800)
 				got := send(t, "compact", "first", "compact fixture")
 				body := drain()
 				if got.Text != "fixture answer" || len(body) != 2 || !strings.Contains(body[0], "Summarize facts, decisions") {
@@ -211,6 +242,36 @@ func TestModelRequestRedaction(t *testing.T) {
 				}
 				mask(t, body[0], "caption-neutral [REDACTED:secret]", "attachment-neutral [REDACTED:credential]", `"url":"data:image/png;base64,`+data+`"`)
 			})
+			t.Run("child-report", func(t *testing.T) {
+				got := send(t, "delegator", "first", "delegate fixture")
+				if got.Text != "fixture answer" {
+					t.Fatalf("setup: delegate failed (%q)", got.Error)
+				}
+				stepWait(t, "parent report settlement", func() bool {
+					var ok bool
+					return pool.QueryRow(ctx, `SELECT EXISTS(SELECT FROM arclet_core.task WHERE session_id='delegator' AND result->>'text'='report handled')`).Scan(&ok) == nil && ok
+				})
+				for _, post := range drain() {
+					if strings.Contains(post, "Child session report") {
+						mask(t, post, "report-neutral [REDACTED:secret]")
+						if strings.Contains(post, "canary") {
+							t.Error("escaped secret reached child report POST")
+						}
+						return
+					}
+				}
+				t.Fatal("setup: no parent report POST")
+			})
+			t.Run("run-tests-control", func(t *testing.T) {
+				if os.Getenv("ARCLET_TEST_RUN_TESTS_CGROUP") == "" {
+					t.Skip("requires CI sandbox")
+				}
+				got := send(t, "suite", "first", "run clean fixture")
+				body := drain()
+				if got.Text != "fixture answer" || len(body) != 2 || !strings.Contains(body[1], "clean-suite-ran") {
+					t.Fatal("allowlisted suite did not reach the paired provider result")
+				}
+			})
 			if route == "default" {
 				t.Run("legacy", func(t *testing.T) {
 					for name, input := range map[string]string{
@@ -240,13 +301,39 @@ func TestModelRequestRedaction(t *testing.T) {
 					}
 				})
 			}
+			failedSummary := func(t *testing.T, session, disposition, reason string) {
+				t.Helper()
+				got := send(t, session, "first", "compact fixture")
+				var failure string
+				var published int
+				stepMust(t, pool.QueryRow(ctx, `SELECT coalesce((SELECT reason FROM arclet_core.context_event WHERE session_id=$1 AND disposition=$2 LIMIT 1), ''),
+					(SELECT count(*) FROM arclet_core.context_event WHERE session_id=$1 AND disposition='compacted')`, session, disposition).Scan(&failure, &published))
+				if body := drain(); got.Error != disposition || failure != reason || published != 0 || len(body) != 0 {
+					t.Errorf("wrong summary failure: result %q, reason %q, receipts %d, POSTs %d", got.Error, failure, published, len(body))
+				}
+			}
+			t.Run("summary-growth", func(t *testing.T) {
+				seed("growth", strings.Repeat(projectionValue+" ", 500), 3, 1800)
+				failedSummary(t, "growth", "context_budget_exceeded", "summary_request")
+			})
+			t.Run("schema-key", func(t *testing.T) {
+				requireRegistryCLI(t, "saved; applies at next start\n", registryConfig(t, root, filepath.Join(root, "mcp-trace"), "schema-neutral", "redaction-key"), "add", "fixture")
+				_, err := registryCLI(t, "", "refresh")
+				stepMust(t, err)
+				got := send(t, "schema", "first", "schema fixture")
+				if body := drain(); got.Error != projectionRefusal || len(body) != 0 {
+					t.Errorf("missing schema refusal: result %q, POSTs %d", got.Error, len(body))
+				}
+			})
 			t.Run("corrupt-inventory", func(t *testing.T) {
+				seed("corrupt-summary", "oldest-neutral "+projectionValue+strings.Repeat("x", 3000), 4, 1800)
 				_, err := pool.Exec(ctx, `UPDATE arclet_core.secrets SET sealed=set_byte(sealed,0,get_byte(sealed,0)#1) WHERE name='standby'`)
 				stepMust(t, err)
 				got := send(t, "corrupt", "first", "refusal fixture")
 				if body := drain(); got.Error != projectionRefusal || len(body) != 0 {
 					t.Errorf("missing inventory refusal: result %q, POSTs %d", got.Error, len(body))
 				}
+				failedSummary(t, "corrupt-summary", "context_compaction_failed", projectionRefusal)
 			})
 		})
 	}

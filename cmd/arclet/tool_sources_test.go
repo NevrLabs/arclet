@@ -82,6 +82,9 @@ func init() {
 			if mode == "mutates" {
 				decl["annotations"] = map[string]bool{"readOnlyHint": false}
 			}
+			if mode == "redaction-key" {
+				decl["inputSchema"] = json.RawMessage(`{"type":"object","properties":{"sample/foo":{"type":"string"}}}`)
+			}
 			result = map[string]any{"tools": []any{decl}}
 		case "tools/call":
 			fmt.Fprintln(f, "call "+description)
