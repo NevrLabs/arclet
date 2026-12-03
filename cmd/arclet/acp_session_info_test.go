@@ -64,8 +64,8 @@ func titlesOf(t *testing.T, frames [][]byte) []string {
 	t.Helper()
 	var titles []string
 	for _, u := range sessionUpdates(t, frames) {
-		if u.Update.Kind == "session_info_update" && u.Update.Title != nil {
-			titles = append(titles, *u.Update.Title)
+		if u.Params.Update.Kind == "session_info_update" && u.Params.Update.Title != nil {
+			titles = append(titles, *u.Params.Update.Title)
 		}
 	}
 	return titles
@@ -74,11 +74,36 @@ func titlesOf(t *testing.T, frames [][]byte) []string {
 func usageOf(t *testing.T, frames [][]byte) (used, size []int64) {
 	t.Helper()
 	for _, u := range sessionUpdates(t, frames) {
-		if u.Update.Kind == "usage_update" && u.Update.Used != nil && u.Update.Size != nil {
-			used, size = append(used, *u.Update.Used), append(size, *u.Update.Size)
+		if u.Params.Update.Kind == "usage_update" && u.Params.Update.Used != nil && u.Params.Update.Size != nil {
+			used, size = append(used, *u.Params.Update.Used), append(size, *u.Params.Update.Size)
 		}
 	}
 	return used, size
+}
+
+// textFrames drops the session metadata and context-meter notices, keeping the
+// response frame first and the transcript text updates after it.
+func textFrames(frames [][]byte) [][]byte {
+	kept := make([][]byte, 0, len(frames))
+	for i, frame := range frames {
+		if i != 0 {
+			var n struct {
+				Method string
+				Params struct {
+					Update struct {
+						Kind string `json:"sessionUpdate"`
+					}
+				}
+			}
+			if json.Unmarshal(frame, &n) == nil && n.Method == "session/update" &&
+				(n.Params.Update.Kind == "session_info_update" || n.Params.Update.Kind == "available_commands_update" ||
+					n.Params.Update.Kind == "usage_update") {
+				continue
+			}
+		}
+		kept = append(kept, frame)
+	}
+	return kept
 }
 
 func taskRows(t *testing.T, ctx context.Context, e *engine.Engine, session string) int {
@@ -153,8 +178,8 @@ func TestACPSessionPolish(t *testing.T) {
 	}
 	var status strings.Builder
 	for _, u := range sessionUpdates(t, frames[1:]) {
-		if u.Update.Kind == "agent_message_chunk" {
-			status.WriteString(u.Update.Content.Text)
+		if u.Params.Update.Kind == "agent_message_chunk" {
+			status.WriteString(u.Params.Update.Content.Text)
 		}
 	}
 	for _, want := range []string{session, "model:", "workspace: /", "context:", "tools:"} {
@@ -211,7 +236,7 @@ func TestACPSessionPolish(t *testing.T) {
 	}
 	commands = false
 	for _, u := range sessionUpdates(t, loaded[1:]) {
-		if u.Update.Kind == "available_commands_update" {
+		if u.Params.Update.Kind == "available_commands_update" {
 			commands = true
 		}
 	}
