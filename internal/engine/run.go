@@ -511,7 +511,6 @@ type Tool struct {
 	ReplyLimit       int                        // encoded turn reply bytes; zero uses the reservation
 	MCPNoReplay      bool                       // HTTP has no durable operation key at the peer
 	Scope            string                     // stable identity of the authority behind this registration
-	write            *workspaceWrites
 }
 
 func (t Tool) replay() string {
@@ -523,12 +522,6 @@ func (t Tool) replay() string {
 
 // authority binds the registration to the declaration sent with the request.
 func (t Tool) authority() string {
-	if t.write != nil {
-		if t.Schema == nil || !t.write.enabled() {
-			return ""
-		}
-		return callDigest(string(mustJSON([]any{t.Version, t.replay(), t.Description, t.Schema, t.Scope, workspace.WriteFormat})))
-	}
 	if t.Schema == nil || t.Run == nil {
 		return ""
 	}
@@ -558,8 +551,9 @@ func (e *Engine) CheckMCPTools(next map[string]Tool) error {
 		ordinary++
 	}
 	for name, t := range e.Tools {
-		if !reservedToolName(name) && (!workspace.IsWrite(name) || t.write != nil) && t.Schema != nil &&
-			(t.Run != nil || t.write != nil || name == runTestsName && e.runTests != nil && t.Scope != "") {
+		write := e.writeRegistration(name, false) != nil
+		if !reservedToolName(name) && (!workspace.IsWrite(name) || write) && t.Schema != nil &&
+			(t.Run != nil || write || name == runTestsName && e.runTests != nil && t.Scope != "") {
 			ordinary++
 		}
 	}
@@ -601,7 +595,7 @@ func (e *Engine) builtinTool(name string) (Tool, bool) {
 		return Tool{}, false
 	}
 	t, ok := e.Tools[name]
-	if workspace.IsWrite(name) && t.write == nil {
+	if workspace.IsWrite(name) && e.writeRegistration(name, false) == nil {
 		return Tool{}, false
 	}
 	return t, ok

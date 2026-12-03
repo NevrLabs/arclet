@@ -15,55 +15,12 @@ import (
 
 	"github.com/NevrLabs/arclet/internal/workspace"
 	"github.com/jackc/pgx/v5"
-	"golang.org/x/sys/unix"
 )
 
 const autoWriteFormat = "workspace-auto-write/v1"
 
 var errJournalUnavailable = errors.New("workspace undo journal unavailable before intent")
 var errUndoRefused = errors.New("workspace undo refused: missing, changed, superseded or unresolved operation")
-
-type writeStamp struct {
-	id           [2]uint64
-	mtime, ctime unix.Timespec
-}
-
-func stampOf(st unix.Stat_t) writeStamp {
-	return writeStamp{[2]uint64{uint64(st.Dev), uint64(st.Ino)}, st.Mtim, st.Ctim}
-}
-
-func fileWriteStamp(f *os.File) (writeStamp, error) {
-	var st unix.Stat_t
-	err := unix.Fstat(int(f.Fd()), &st)
-	return stampOf(st), err
-}
-
-func writeIdentity(id [2]uint64) string { return fmt.Sprintf("%d:%d", id[0], id[1]) }
-
-func (s writeStamp) String() string {
-	return fmt.Sprintf("%s:%d:%d:%d:%d", writeIdentity(s.id), s.mtime.Sec, s.mtime.Nsec, s.ctime.Sec, s.ctime.Nsec)
-}
-
-func (w *workspaceWrites) lock() (*os.File, error) {
-	f, err := openWriteAt(int(w.root.Fd()), ".", unix.O_RDONLY|unix.O_DIRECTORY, 0)
-	if err != nil {
-		return nil, err
-	}
-	// ponytail: one writer per workspace; narrow only if contention warrants it.
-	if err := unix.Flock(int(f.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
-		f.Close()
-		return nil, err
-	}
-	return f, nil
-}
-
-func (w *workspaceWrites) sameParent(ctx context.Context, plan workspace.WritePlan) bool {
-	p, id, err := w.parent(ctx, plan.Path)
-	if p != nil {
-		p.Close()
-	}
-	return err == nil && id == plan.Parent
-}
 
 func insertWorkspaceIntent(ctx context.Context, tx pgx.Tx, id int64, plan workspace.WritePlan, args json.RawMessage, key string) error {
 	_, err := tx.Exec(ctx, `INSERT INTO arclet_core.intent(task_id,tool,tool_version,replay,args,op_key,workspace_order)
@@ -110,7 +67,7 @@ type undoRecord struct {
 	preStamp, applyStage, postStamp, restoreStage *string
 }
 
-func newUndoRecord(key string, e *Engine, plan workspace.WritePlan, before string, stamp writeStamp) undoRecord {
+func newUndoRecord(key string, e *Engine, plan workspace.WritePlan, before string, stamp workspace.WriteStamp) undoRecord {
 	u := undoRecord{key: key, scope: plan.Scope, path: plan.Path, disposition: "pending", postHash: plan.Post.SHA256, absent: plan.Pre.WriteImage == nil}
 	if e.standing != nil {
 		u.install = e.standing.scope
@@ -222,7 +179,7 @@ func (l *Lease) journalWrite(ctx context.Context, t *task, in toolInput, plan wo
 }
 
 func (l *Lease) applyAutoWrite(ctx context.Context, t *task, in toolInput, w *workspaceWrites, p *os.File,
-	plan workspace.WritePlan, u undoRecord, a workspace.WriteArgs, current workspace.WritePre, text string, stamp writeStamp) (Outcome, error) {
+	plan workspace.WritePlan, u undoRecord, a workspace.WriteArgs, current workspace.WritePre, text string, stamp workspace.WriteStamp) (Outcome, error) {
 	conflict := writeError("workspace_conflict", true)
 	unconfirmed := writeError("workspace_effect_unconfirmed", true)
 	if l.e.standing == nil || u.install != l.e.standing.scope || u.disposition != "pending" {
@@ -231,9 +188,9 @@ func (l *Lease) applyAutoWrite(ctx context.Context, t *task, in toolInput, w *wo
 	leaf := path.Base(plan.Path)
 	// A post-image is evidence of our rename only if it has the recorded
 	// stage identity. Equal bytes in a third inode cannot settle this intent.
-	already := current.WriteImage != nil && *current.WriteImage == plan.Post && u.applyStage != nil && *u.applyStage == writeIdentity(stamp.id)
-	preMatches := func(im workspace.WritePre, bytes string, stamp writeStamp) bool {
-		return reflect.DeepEqual(im, plan.Pre) && (u.absent || (u.preStamp != nil && *u.preStamp == stamp.String() && bytes == string(u.before)))
+	already := current.MatchesApplied(plan.Post, stamp, u.applyStage)
+	preMatches := func(im workspace.WritePre, bytes string, stamp workspace.WriteStamp) bool {
+		return im.MatchesAutoPre(plan.Pre, bytes, string(u.before), stamp, u.preStamp, u.absent)
 	}
 	if !already && !preMatches(current, text, stamp) {
 		return conflict, nil
@@ -270,21 +227,21 @@ func (l *Lease) applyAutoWrite(ctx context.Context, t *task, in toolInput, w *wo
 		if code != "" || int64(len(post)) != plan.Post.Length || callDigest(post) != plan.Post.SHA256 {
 			return conflict, nil
 		}
-		stage, err := w.stage(ctx, p, plan.Path, u.key, post, plan.Post)
+		stage, err := w.Stage(ctx, p, plan.Path, u.key, post, plan.Post)
 		if err != nil {
 			return unconfirmed, nil
 		}
-		defer stage.remove(p)
-		stageID := writeIdentity(stage.id)
+		defer stage.Remove(p)
+		stageID := stage.Identity()
 		if err := fence(&stageID); err != nil {
 			return Outcome{}, err
 		}
 		u.applyStage = &stageID
-		if err := w.event(ctx, "before_start", u.key); err != nil {
+		if err := w.Event(ctx, "before_start", u.key); err != nil {
 			return Outcome{}, err
 		}
-		im, bytes, now, err := w.stampedSnapshot(ctx, p, leaf, false)
-		if err != nil || !w.sameParent(ctx, plan) || !preMatches(im, bytes, now) || !stage.matches(p) {
+		im, bytes, now, err := w.StampedSnapshot(ctx, p, leaf, false)
+		if err != nil || !w.SameParent(ctx, plan) || !preMatches(im, bytes, now) || !stage.Matches(p) {
 			return conflict, nil
 		}
 		if err := fence(nil); err != nil {
@@ -293,22 +250,21 @@ func (l *Lease) applyAutoWrite(ctx context.Context, t *task, in toolInput, w *wo
 		if !w.enabled() || ctx.Err() != nil || l.ctx.Err() != nil || l.draining.Load() {
 			return unconfirmed, nil
 		}
-		if err := unix.Renameat(int(p.Fd()), stage.name, int(p.Fd()), leaf); err != nil {
+		if err := stage.Rename(p, leaf); err != nil {
 			return unconfirmed, nil
 		}
-		stage.name = ""
-		if err := w.event(ctx, "renamed", u.key); err != nil {
+		if err := w.Event(ctx, "renamed", u.key); err != nil {
 			return Outcome{}, err
 		}
 	} else if err := fence(nil); err != nil {
 		return Outcome{}, err
 	}
-	final, _, stamp, err := w.stampedSnapshot(ctx, p, leaf, true)
-	if err != nil || !w.sameParent(ctx, plan) || final.WriteImage == nil || *final.WriteImage != plan.Post ||
-		*u.applyStage != writeIdentity(stamp.id) {
+	final, _, stamp, err := w.StampedSnapshot(ctx, p, leaf, true)
+	if err != nil || !w.SameParent(ctx, plan) || final.WriteImage == nil || *final.WriteImage != plan.Post ||
+		*u.applyStage != stamp.Identity() {
 		return unconfirmed, nil
 	}
-	if err := w.event(ctx, "before_dirsync", u.key); err != nil {
+	if err := w.Event(ctx, "before_dirsync", u.key); err != nil {
 		return Outcome{}, err
 	}
 	if p.Sync() != nil {
@@ -332,11 +288,12 @@ func (l *Lease) applyAutoWrite(ctx context.Context, t *task, in toolInput, w *wo
 // UndoWorkspaceWrite is offline only. The caller holds the gateway home lock
 // and registered the same scoped workspace used at gateway startup.
 func (e *Engine) UndoWorkspaceWrite(ctx context.Context, home, key string, taskID int64) error {
-	w := e.Tools["write_file"].write
-	if w == nil || !w.enabled() {
+	_, known, mcp := e.registeredTool("write_file")
+	w := e.writeRegistration("write_file", mcp)
+	if !known || w == nil || !w.enabled() {
 		return errUndoRefused
 	}
-	lock, err := w.lock()
+	lock, err := w.Lock()
 	if err != nil {
 		return errors.New("workspace undo cannot acquire workspace lock")
 	}
@@ -369,7 +326,7 @@ func (e *Engine) UndoWorkspaceWrite(ctx context.Context, home, key string, taskI
 	if overlap, err := unresolvedWorkspaceUndo(ctx, e.Pool, key, u.scope); err != nil || overlap {
 		return errUndoRefused
 	}
-	p, id, err := w.parent(ctx, plan.Path)
+	p, id, err := w.Parent(ctx, plan.Path)
 	if err != nil {
 		return errUndoRefused
 	}
@@ -382,15 +339,11 @@ func (e *Engine) UndoWorkspaceWrite(ctx context.Context, home, key string, taskI
 
 func (e *Engine) restoreWorkspaceWrite(ctx context.Context, w *workspaceWrites, p *os.File, plan workspace.WritePlan, u undoRecord) error {
 	leaf := path.Base(plan.Path)
-	matchesPost := func(im workspace.WritePre, stamp writeStamp) bool {
-		return im.WriteImage != nil && *im.WriteImage == plan.Post && u.postStamp != nil && *u.postStamp == stamp.String()
+	matchesPost := func(im workspace.WritePre, stamp workspace.WriteStamp) bool {
+		return im.MatchesUndoPost(plan.Post, stamp, u.postStamp)
 	}
-	matchesRestore := func(im workspace.WritePre, text string, stamp writeStamp) bool {
-		if u.absent {
-			return im.WriteImage == nil
-		}
-		return reflect.DeepEqual(im, plan.Pre) && text == string(u.before) &&
-			u.restoreStage != nil && *u.restoreStage == writeIdentity(stamp.id)
+	matchesRestore := func(im workspace.WritePre, text string, stamp workspace.WriteStamp) bool {
+		return im.MatchesRestore(plan.Pre, text, string(u.before), stamp, u.restoreStage, u.absent)
 	}
 	durable := func(next string, stage *string) error {
 		err := pgx.BeginFunc(ctx, e.Pool, func(tx pgx.Tx) error {
@@ -411,7 +364,7 @@ func (e *Engine) restoreWorkspaceWrite(ctx context.Context, w *workspaceWrites, 
 		u.disposition, u.restoreStage = next, stage
 		return nil
 	}
-	im, text, stamp, err := w.stampedSnapshot(ctx, p, leaf, false)
+	im, text, stamp, err := w.StampedSnapshot(ctx, p, leaf, false)
 	if err != nil {
 		return errUndoRefused
 	}
@@ -424,29 +377,26 @@ func (e *Engine) restoreWorkspaceWrite(ctx context.Context, w *workspaceWrites, 
 				return err
 			}
 		}
-		var stage writeStage
+		var stage workspace.WriteStage
 		if !u.absent {
-			stage, err = w.stage(ctx, p, plan.Path, u.key, string(u.before), *plan.Pre.WriteImage)
+			stage, err = w.Stage(ctx, p, plan.Path, u.key, string(u.before), *plan.Pre.WriteImage)
 			if err != nil {
 				return errors.New("workspace undo could not stage the pre-image")
 			}
-			defer stage.remove(p)
-			stageID := writeIdentity(stage.id)
+			defer stage.Remove(p)
+			stageID := stage.Identity()
 			if err := durable("restoring", &stageID); err != nil {
 				return err
 			}
 		}
-		current, _, now, err := w.stampedSnapshot(ctx, p, leaf, false)
-		if err != nil || !matchesPost(current, now) || !w.sameParent(ctx, plan) || !w.enabled() || ctx.Err() != nil {
+		current, _, now, err := w.StampedSnapshot(ctx, p, leaf, false)
+		if err != nil || !matchesPost(current, now) || !w.SameParent(ctx, plan) || !w.enabled() || ctx.Err() != nil {
 			return errUndoRefused
 		}
 		if u.absent {
-			err = unix.Unlinkat(int(p.Fd()), leaf, 0)
-		} else if stage.matches(p) {
-			err = unix.Renameat(int(p.Fd()), stage.name, int(p.Fd()), leaf)
-			if err == nil {
-				stage.name = ""
-			}
+			err = workspace.UnlinkWrite(p, leaf)
+		} else if stage.Matches(p) {
+			err = stage.Rename(p, leaf)
 		} else {
 			return errUndoRefused
 		}
@@ -454,8 +404,8 @@ func (e *Engine) restoreWorkspaceWrite(ctx context.Context, w *workspaceWrites, 
 			return errors.New("workspace undo filesystem effect unconfirmed; retry with the same operation key")
 		}
 	}
-	im, text, stamp, err = w.stampedSnapshot(ctx, p, leaf, true)
-	if err != nil || !matchesRestore(im, text, stamp) || !w.sameParent(ctx, plan) || p.Sync() != nil {
+	im, text, stamp, err = w.StampedSnapshot(ctx, p, leaf, true)
+	if err != nil || !matchesRestore(im, text, stamp) || !w.SameParent(ctx, plan) || p.Sync() != nil {
 		return errors.New("workspace undo filesystem effect unconfirmed; retry with the same operation key")
 	}
 	return durable("restored", u.restoreStage)
@@ -536,7 +486,7 @@ func (e *Engine) ReadToolCards(ctx context.Context, tx pgx.Tx, session, request 
 			card.Status = "in_progress"
 		}
 		tool, _, mcp := e.registeredTool(in.Tool)
-		if !mcp && tool.Scope != "" && in.Authority != "" && in.Authority == tool.authority() {
+		if !mcp && tool.Scope != "" && in.Authority != "" && in.Authority == e.toolAuthority(in.Tool, tool, mcp) {
 			if in.Tool == "read_file" {
 				if loc, ok := toolCardReadLocation(in.Args); ok {
 					card.Locations = append(card.Locations, loc)
@@ -610,7 +560,8 @@ func toolCardReadLocation(raw json.RawMessage) (ToolCardLocation, bool) {
 }
 
 func (e *Engine) toolCardEdit(ctx context.Context, tx pgx.Tx, session string, child int64, in toolInput, tool Tool, args workspace.WriteArgs, diffs bool) (*ToolCardDiff, int64, error) {
-	if tool.write == nil || e.standing == nil {
+	w := e.writeRegistration(in.Tool, false) // The caller already required a built-in.
+	if w == nil || e.standing == nil {
 		return nil, 0, nil
 	}
 	// An expired settled row may still be present until the next write prunes
@@ -620,7 +571,7 @@ func (e *Engine) toolCardEdit(ctx context.Context, tx pgx.Tx, session string, ch
 		JOIN arclet_core.workspace_undo u USING (op_key)
 		WHERE i.task_id=$1 AND u.install_scope=$2 AND u.root_scope=$3
 		AND (u.disposition='restoring' OR (u.disposition IN ('applied','restored')
-			AND u.settled_at >= transaction_timestamp() - interval '30 days')))`, child, e.standing.scope, tool.write.scope).Scan(&retained)
+			AND u.settled_at >= transaction_timestamp() - interval '30 days')))`, child, e.standing.scope, w.scope).Scan(&retained)
 	if err != nil || !retained {
 		return nil, 0, err
 	}
@@ -631,7 +582,7 @@ func (e *Engine) toolCardEdit(ctx context.Context, tx pgx.Tx, session string, ch
 	if err != nil {
 		return nil, 0, err
 	}
-	if u.key != fmt.Sprintf("%s:%d", session, child) || u.install != e.standing.scope || u.scope != tool.write.scope ||
+	if u.key != fmt.Sprintf("%s:%d", session, child) || u.install != e.standing.scope || u.scope != w.scope ||
 		u.path != args.Path || u.tool != in.Tool || u.version != tool.Version || u.postStamp == nil || u.applyStage == nil ||
 		!strings.HasPrefix(*u.postStamp, *u.applyStage+":") ||
 		(u.disposition != "applied" && u.disposition != "restoring" && u.disposition != "restored") {

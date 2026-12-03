@@ -55,16 +55,19 @@ func TestWorkspaceBindingWritesRefuseProtectedIdentity(t *testing.T) {
 	closeRoot, err := e.RegisterWorkspaceWrites(root, func() bool { return true }, nil)
 	must(t, err)
 	t.Cleanup(func() { must(t, closeRoot()) })
-	w := e.Tools["write_file"].write
-	_, _, err = w.snapshot(t.Context(), w.root, "ordinary", false)
+	w := e.writes
+	p, _, err := w.Parent(t.Context(), "ordinary")
 	must(t, err)
-	_, _, err = w.snapshot(t.Context(), w.root, "same-file", false)
+	defer p.Close()
+	_, _, err = w.Snapshot(t.Context(), p, "ordinary", false)
+	must(t, err)
+	_, _, err = w.Snapshot(t.Context(), p, "same-file", false)
 	if !errors.Is(err, syscall.EPERM) {
 		t.Fatalf("multiple links: want EPERM, got %v", err)
 	}
 	// With one link left, only the pinned key identity can reject the file.
 	must(t, os.Remove(key))
-	_, _, err = w.snapshot(t.Context(), w.root, "same-file", false)
+	_, _, err = w.Snapshot(t.Context(), p, "same-file", false)
 	if !errors.Is(err, syscall.EPERM) {
 		t.Fatalf("same protected inode with one link: want EPERM, got %v", err)
 	}

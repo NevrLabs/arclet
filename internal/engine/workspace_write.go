@@ -1,13 +1,10 @@
 package engine
 
 import (
-	"bytes"
 	"context"
-	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path"
 	"path/filepath"
@@ -16,8 +13,6 @@ import (
 	"strings"
 	"syscall"
 	"time"
-	"unicode/utf8"
-	"unsafe"
 
 	"github.com/jackc/pgx/v5"
 	"golang.org/x/sys/unix"
@@ -28,13 +23,9 @@ import (
 )
 
 type workspaceWrites struct {
-	root       *os.File
-	dir, scope string
-	dev        uint64
-	mount      string
-	key        os.FileInfo
-	enabled    func() bool
-	observe    func(context.Context, string, string) error
+	*workspace.Writer
+	scope   string
+	enabled func() bool
 }
 
 // RegisterWorkspaceWrites pins the Arclet-local directory before starting workers.
@@ -55,7 +46,7 @@ func (e *Engine) RegisterWorkspaceWrites(root string, enabled func() bool, obser
 			}
 		}
 	}
-	f, err := openWriteAt(unix.AT_FDCWD, dir, unix.O_RDONLY|unix.O_DIRECTORY, 0)
+	f, err := workspace.OpenWriteAt(unix.AT_FDCWD, dir, unix.O_RDONLY|unix.O_DIRECTORY, 0)
 	if err != nil {
 		return nil, refused
 	}
@@ -82,28 +73,34 @@ func (e *Engine) RegisterWorkspaceWrites(root string, enabled func() bool, obser
 		f.Close()
 		return nil, errors.New("workspace write tools already registered")
 	}
-	mount, err := writeMount(f)
+	writer, err := workspace.NewWriter(f, dir, uint64(st.Dev), e.Workspace.Key, observe)
 	if err != nil {
 		f.Close()
 		return nil, refused
 	}
-	w := &workspaceWrites{root: f, dir: dir, scope: scope, dev: uint64(st.Dev), mount: mount,
-		key: e.Workspace.Key, enabled: enabled, observe: observe}
+	e.writes = &workspaceWrites{Writer: writer, scope: scope, enabled: enabled}
 	// These descriptions are part of the persisted v1 offer hash.
-	e.Tools["write_file"] = Tool{Version: 1, Replay: "unsafe", Scope: scope, write: w,
+	e.Tools["write_file"] = Tool{Version: 1, Replay: "unsafe", Scope: scope,
 		Description: "Create or replace a workspace text file after review and one-time approval.",
 		Schema:      json.RawMessage(`{"type":"object","properties":{"path":{"type":"string"},"content":{"type":"string"}},"required":["path","content"],"additionalProperties":false}`)}
-	e.Tools["edit_file"] = Tool{Version: 1, Replay: "unsafe", Scope: scope, write: w,
+	e.Tools["edit_file"] = Tool{Version: 1, Replay: "unsafe", Scope: scope,
 		Description: "Replace exactly one occurrence of old_string in a workspace text file after review and one-time approval.",
 		Schema:      json.RawMessage(`{"type":"object","properties":{"path":{"type":"string"},"old_string":{"type":"string"},"new_string":{"type":"string"}},"required":["path","old_string","new_string"],"additionalProperties":false}`)}
 	return f.Close, nil
 }
 
-func (w *workspaceWrites) event(ctx context.Context, name, value string) error {
-	if w.observe != nil {
-		return w.observe(ctx, name, value)
+func (e *Engine) writeRegistration(name string, mcp bool) *workspaceWrites {
+	if workspace.IsWrite(name) && !mcp {
+		return e.writes
 	}
 	return nil
+}
+
+func (w *workspaceWrites) authority(t Tool) string {
+	if t.Schema == nil || !w.enabled() {
+		return ""
+	}
+	return callDigest(string(mustJSON([]any{t.Version, t.replay(), t.Description, t.Schema, t.Scope, workspace.WriteFormat})))
 }
 
 // Shared with engine approvals, definitions, and tool cards.
@@ -113,193 +110,13 @@ func escapeReview(text string, limit int) (string, bool) { return reviewtext.Esc
 
 func equalWriteJSON(a, b []byte) bool { return strictjson.Equal(a, b) }
 
-func openWriteAt(dir int, name string, flags int, mode uint32) (*os.File, error) {
-	fd, err := unix.Openat(dir, name, flags|unix.O_CLOEXEC|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_NOCTTY, mode)
-	if err != nil {
-		return nil, err
-	}
-	return os.NewFile(uintptr(fd), name), nil
-}
-
-func writeDirID(f *os.File) ([2]uint64, error) {
-	var st unix.Stat_t
-	err := unix.Fstat(int(f.Fd()), &st)
-	return [2]uint64{uint64(st.Dev), uint64(st.Ino)}, err
-}
-
-// Device IDs alone miss bind mounts on Linux. Require an actual mount ID there.
-func writeMount(f *os.File) (string, error) {
-	if runtime.GOOS != "linux" {
-		return "", nil
-	}
-	info, err := os.ReadFile(fmt.Sprintf("/proc/self/fdinfo/%d", f.Fd()))
-	if err != nil {
-		return "", err
-	}
-	for line := range strings.SplitSeq(string(info), "\n") {
-		if id, ok := strings.CutPrefix(line, "mnt_id:\t"); ok && id != "" {
-			return id, nil
-		}
-	}
-	return "", unix.ENOTSUP
-}
-
-func (w *workspaceWrites) parent(ctx context.Context, target string) (*os.File, [2]uint64, error) {
-	pinned, err := w.root.Stat()
-	current, currentErr := os.Lstat(w.dir)
-	if err != nil || currentErr != nil || !os.SameFile(pinned, current) {
-		return nil, [2]uint64{}, unix.ESTALE
-	}
-	p, err := openWriteAt(int(w.root.Fd()), ".", unix.O_RDONLY|unix.O_DIRECTORY, 0)
-	if err != nil {
-		return nil, [2]uint64{}, err
-	}
-	for _, part := range strings.Split(path.Dir(target), "/") {
-		if part == "." {
-			break
-		}
-		if ctx.Err() != nil {
-			p.Close()
-			return nil, [2]uint64{}, context.Cause(ctx)
-		}
-		next, err := openWriteAt(int(p.Fd()), part, unix.O_RDONLY|unix.O_DIRECTORY, 0)
-		if err != nil {
-			p.Close()
-			return nil, [2]uint64{}, err
-		}
-		id, err := writeDirID(next)
-		protected := gitEntry(p, id)
-		p.Close()
-		mount, mountErr := writeMount(next)
-		if err != nil || protected || mountErr != nil || mount != w.mount || id[0] != w.dev {
-			next.Close()
-			return nil, [2]uint64{}, unix.EXDEV
-		}
-		p = next
-	}
-	id, err := writeDirID(p)
-	if err != nil {
-		p.Close()
-		return nil, id, err
-	}
-	return p, id, nil
-}
-
-// Also reject filesystem-equivalent aliases (e.g. on a case-insensitive volume).
-func gitEntry(parent *os.File, id [2]uint64) bool {
-	var st unix.Stat_t
-	err := unix.Fstatat(int(parent.Fd()), ".git", &st, unix.AT_SYMLINK_NOFOLLOW)
-	if err != nil {
-		return !errors.Is(err, unix.ENOENT)
-	}
-	return id == stampOf(st).id
-}
-
-// Reject access metadata rather than silently dropping it on replacement.
-func plainWriteMetadata(fd int) bool {
-	if n, err := unix.Flistxattr(fd, nil); err != nil || n != 0 {
-		return false
-	}
-	if runtime.GOOS != "darwin" {
-		return true
-	} // Linux ACLs are xattrs.
-	// Darwin ACLs and file flags are separate from xattrs. fgetattrlist:
-	// bitmapcount=5, common=FLAGS|EXTENDED_SECURITY; output is length, flags,
-	// and an attrreference (offset, length). An empty reference means no ACL.
-	attrs := [6]uint32{5, 0x00040000 | 0x00400000}
-	var out [4]uint32
-	const fgetattrlist, reportFullSize = 228, 4
-	_, _, errno := syscall.Syscall6(fgetattrlist, uintptr(fd), uintptr(unsafe.Pointer(&attrs)), uintptr(unsafe.Pointer(&out)), unsafe.Sizeof(out), reportFullSize, 0)
-	return errno == 0 && out[0] >= uint32(unsafe.Sizeof(out)) && out[1] == 0 && out[3] == 0
-}
-
-func workspaceImage(f *os.File, w *workspaceWrites) (workspace.WriteImage, error) {
-	var st unix.Stat_t
-	fd := int(f.Fd())
-	if err := unix.Fstat(fd, &st); err != nil {
-		return workspace.WriteImage{}, err
-	}
-	mount, err := writeMount(f)
-	if err != nil || mount != w.mount || uint64(st.Dev) != w.dev || st.Nlink != 1 ||
-		uint32(st.Mode)&^uint32(0777) != unix.S_IFREG || st.Uid != uint32(os.Geteuid()) || !plainWriteMetadata(fd) {
-		return workspace.WriteImage{}, unix.EPERM
-	}
-	if w.key != nil {
-		fi, err := f.Stat()
-		if err != nil || os.SameFile(w.key, fi) {
-			return workspace.WriteImage{}, unix.EPERM
-		}
-	}
-	if st.Size < 0 || st.Size > workspace.WriteReviewPreLimit {
-		return workspace.WriteImage{}, errWriteSize
-	}
-	return workspace.WriteImage{Length: st.Size, Mode: uint32(st.Mode) & 0777, UID: st.Uid, GID: st.Gid}, nil
-}
-
-var errWriteSize = errors.New(workspace.WriteSizeCode)
-
-func (w *workspaceWrites) snapshot(ctx context.Context, p *os.File, leaf string, syncFile bool) (workspace.WritePre, string, error) {
-	pre, text, _, err := w.stampedSnapshot(ctx, p, leaf, syncFile)
-	return pre, text, err
-}
-
-func (w *workspaceWrites) stampedSnapshot(ctx context.Context, p *os.File, leaf string, syncFile bool) (workspace.WritePre, string, writeStamp, error) {
-	if ctx.Err() != nil {
-		return workspace.WritePre{}, "", writeStamp{}, context.Cause(ctx)
-	}
-	var st unix.Stat_t
-	err := unix.Fstatat(int(p.Fd()), leaf, &st, unix.AT_SYMLINK_NOFOLLOW)
-	if errors.Is(err, unix.ENOENT) {
-		return workspace.WritePre{}, "", writeStamp{}, nil
-	}
-	if err != nil || st.Mode&unix.S_IFMT != unix.S_IFREG || st.Nlink != 1 || uint64(st.Dev) != w.dev || gitEntry(p, stampOf(st).id) {
-		return workspace.WritePre{}, "", writeStamp{}, unix.EPERM
-	}
-	f, err := openWriteAt(int(p.Fd()), leaf, unix.O_RDONLY, 0)
-	if err != nil {
-		return workspace.WritePre{}, "", writeStamp{}, err
-	}
-	defer f.Close()
-	im, err := workspaceImage(f, w)
-	if err != nil {
-		return workspace.WritePre{}, "", writeStamp{}, err
-	}
-	if opened, err := fileWriteStamp(f); err != nil || opened != stampOf(st) {
-		return workspace.WritePre{}, "", writeStamp{}, unix.ESTALE
-	}
-	buf := make([]byte, int(im.Length))
-	if _, err := io.ReadFull(f, buf); err != nil {
-		return workspace.WritePre{}, "", writeStamp{}, err
-	}
-	var extra [1]byte
-	if n, err := f.Read(extra[:]); n != 0 || err != io.EOF {
-		return workspace.WritePre{}, "", writeStamp{}, unix.EIO
-	}
-	if !utf8.Valid(buf) || bytes.IndexByte(buf, 0) >= 0 {
-		return workspace.WritePre{}, "", writeStamp{}, unix.EINVAL
-	}
-	if ctx.Err() != nil {
-		return workspace.WritePre{}, "", writeStamp{}, context.Cause(ctx)
-	}
-	if syncFile {
-		if err := f.Sync(); err != nil {
-			return workspace.WritePre{}, "", writeStamp{}, err
-		}
-	}
-	text := string(buf)
-	im.SHA256 = callDigest(text)
-	if current, err := fileWriteStamp(f); err != nil || current != stampOf(st) {
-		return workspace.WritePre{}, "", writeStamp{}, unix.ESTALE
-	}
-	return workspace.WritePre{WriteImage: &im}, text, stampOf(st), nil
-}
-
-func (l *Lease) prepareWorkspaceWrite(ctx context.Context, t *task, in toolInput, tool Tool) (Outcome, error) {
+func (l *Lease) prepareWorkspaceWrite(ctx context.Context, t *task, in toolInput) (Outcome, error) {
 	if t.parent == nil {
 		return writeError("workspace_write_requires_turn", false), nil
 	}
-	w := tool.write
-	if w == nil || !w.enabled() || in.Authority == "" || in.Authority != tool.authority() {
+	tool, known, mcp := l.e.registeredTool(in.Tool)
+	w := l.e.writeRegistration(in.Tool, mcp)
+	if !known || w == nil || !w.enabled() || in.Authority == "" || in.Authority != w.authority(tool) {
 		// Phase-zero replays also reach here after restarting with writes off.
 		var stored bool
 		if err := l.e.Pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM arclet_core.intent WHERE task_id=$1)`, t.id).Scan(&stored); err != nil {
@@ -315,10 +132,10 @@ func (l *Lease) prepareWorkspaceWrite(ctx context.Context, t *task, in toolInput
 		return writeError(code, false), nil
 	}
 	key := fmt.Sprintf("%s:%d", l.Session, t.id)
-	if err := w.event(ctx, "before_lock", key); err != nil {
+	if err := w.Event(ctx, "before_lock", key); err != nil {
 		return Outcome{}, err
 	}
-	lock, err := w.lock()
+	lock, err := w.Lock()
 	if err != nil {
 		return writeError("workspace_lock_unavailable", false), nil
 	}
@@ -344,7 +161,7 @@ func (l *Lease) prepareWorkspaceWrite(ctx context.Context, t *task, in toolInput
 			return writeError("workspace_effect_unconfirmed", true), nil
 		}
 	}
-	p, id, err := w.parent(ctx, a.Path)
+	p, id, err := w.Parent(ctx, a.Path)
 	if err != nil {
 		if replay {
 			return conflict, nil
@@ -352,15 +169,15 @@ func (l *Lease) prepareWorkspaceWrite(ctx context.Context, t *task, in toolInput
 		return writeError("workspace_path_refused", false), nil
 	}
 	defer p.Close()
-	pre, before, stamp, err := w.stampedSnapshot(ctx, p, path.Base(a.Path), false)
+	pre, before, stamp, err := w.StampedSnapshot(ctx, p, path.Base(a.Path), false)
 	if replay {
 		if err != nil || id != plan.Parent {
 			return conflict, nil
 		}
 		return l.applyAutoWrite(ctx, t, in, w, p, plan, stored, a, pre, before, stamp)
 	}
-	if errors.Is(err, errWriteSize) {
-		return writeError(errWriteSize.Error(), false), nil
+	if errors.Is(err, workspace.ErrWriteSize) {
+		return writeError(workspace.ErrWriteSize.Error(), false), nil
 	}
 	if err != nil {
 		return writeError("workspace_path_refused", false), nil
@@ -388,7 +205,7 @@ func (l *Lease) prepareWorkspaceWrite(ctx context.Context, t *task, in toolInput
 		case err == nil && overlap:
 			return writeError("workspace_write_in_progress", false), nil
 		case err == nil:
-			if err := w.event(ctx, "intent_ack", key); err != nil {
+			if err := w.Event(ctx, "intent_ack", key); err != nil {
 				return Outcome{}, err
 			}
 			return l.applyAutoWrite(ctx, t, in, w, p, plan, stored, a, pre, before, stamp)
@@ -492,8 +309,9 @@ func (l *Lease) workspaceFence(ctx context.Context, tx pgx.Tx, t *task, in toolI
 	if !current || ctx.Err() != nil || l.ctx.Err() != nil {
 		return ErrFenced
 	}
-	tool, known, _ := l.e.registeredTool(in.Tool)
-	if !known || tool.write == nil || !tool.write.enabled() || tool.authority() != plan.Authority || l.draining.Load() {
+	tool, known, mcp := l.e.registeredTool(in.Tool)
+	w := l.e.writeRegistration(in.Tool, mcp)
+	if !known || w == nil || !w.enabled() || w.authority(tool) != plan.Authority || l.draining.Load() {
 		return ErrFenced
 	}
 	if plan.Format == autoWriteFormat {
@@ -568,13 +386,13 @@ func (l *Lease) resumeWorkspaceWrite(ctx context.Context, t *task, in toolInput)
 	if string(t.sigval) != `"allow_once"` || !review.Complete {
 		return finish(badPlan)
 	}
-	tool, known, _ := l.e.registeredTool(in.Tool)
-	if !known || tool.write == nil || !tool.write.enabled() {
+	tool, known, mcp := l.e.registeredTool(in.Tool)
+	w := l.e.writeRegistration(in.Tool, mcp)
+	if !known || w == nil || !w.enabled() {
 		return finish(unconfirmed)
 	}
-	w := tool.write
 	a, code := workspace.DecodeWriteArgs(in.Tool, string(in.Args))
-	if code != "" || in.Tool != plan.Tool || in.Authority != plan.Authority || tool.authority() != plan.Authority ||
+	if code != "" || in.Tool != plan.Tool || in.Authority != plan.Authority || w.authority(tool) != plan.Authority ||
 		w.scope != plan.Scope || a.Path != plan.Path || !reflect.DeepEqual(a.Fingerprints(in.Tool), plan.Args) {
 		return finish(badPlan)
 	}
@@ -583,10 +401,10 @@ func (l *Lease) resumeWorkspaceWrite(ctx context.Context, t *task, in toolInput)
 	if replay && (storedTool != plan.Tool || version != plan.Version || storedReplay != "unsafe" || storedKey != key || !equalWriteJSON(stored, intent)) {
 		return finish(unconfirmed)
 	}
-	if err := w.event(ctx, "before_lock", key); err != nil {
+	if err := w.Event(ctx, "before_lock", key); err != nil {
 		return err
 	}
-	lock, err := w.lock()
+	lock, err := w.Lock()
 	if err != nil {
 		return finish(writeError("workspace_lock_unavailable", replay))
 	}
@@ -598,7 +416,7 @@ func (l *Lease) resumeWorkspaceWrite(ctx context.Context, t *task, in toolInput)
 	if replay {
 		mismatch = writeError("workspace_conflict", true)
 	}
-	p, id, err := w.parent(ctx, a.Path)
+	p, id, err := w.Parent(ctx, a.Path)
 	if err != nil || id != plan.Parent {
 		if p != nil {
 			p.Close()
@@ -607,15 +425,15 @@ func (l *Lease) resumeWorkspaceWrite(ctx context.Context, t *task, in toolInput)
 	}
 	defer p.Close()
 	leaf := path.Base(a.Path)
-	pre, before, err := w.snapshot(ctx, p, leaf, false)
+	pre, before, err := w.Snapshot(ctx, p, leaf, false)
 	if err != nil {
-		if replay && !errors.Is(err, unix.EPERM) && !errors.Is(err, unix.EINVAL) && !errors.Is(err, errWriteSize) {
+		if replay && !errors.Is(err, unix.EPERM) && !errors.Is(err, unix.EINVAL) && !errors.Is(err, workspace.ErrWriteSize) {
 			return finish(unconfirmed)
 		}
 		return finish(mismatch)
 	}
 	already := replay && pre.WriteImage != nil && *pre.WriteImage == plan.Post
-	if !already && !reflect.DeepEqual(pre, plan.Pre) {
+	if !already && !pre.Matches(plan.Pre) {
 		return finish(mismatch)
 	}
 	var post string
@@ -670,12 +488,12 @@ func (l *Lease) resumeWorkspaceWrite(ctx context.Context, t *task, in toolInput)
 		if reason != "" {
 			return finish(writeError(reason, false))
 		}
-		if err := w.event(ctx, "intent_ack", key); err != nil {
+		if err := w.Event(ctx, "intent_ack", key); err != nil {
 			return err
 		}
 	}
 	start := func() error {
-		if err := w.event(ctx, "before_start", key); err != nil {
+		if err := w.Event(ctx, "before_start", key); err != nil {
 			return err
 		}
 		_, err := fence(false)
@@ -684,31 +502,24 @@ func (l *Lease) resumeWorkspaceWrite(ctx context.Context, t *task, in toolInput)
 		}
 		return context.Cause(ctx)
 	}
-	verifyDir := func() bool {
-		current, got, err := w.parent(ctx, a.Path)
-		if current != nil {
-			current.Close()
-		}
-		return err == nil && got == plan.Parent
-	}
 	if already {
 		if err := start(); err != nil {
 			return err
 		}
 	} else {
-		stage, err := w.stage(ctx, p, a.Path, key, post, plan.Post)
+		stage, err := w.Stage(ctx, p, a.Path, key, post, plan.Post)
 		if err != nil {
 			return finish(unconfirmed)
 		}
-		defer stage.remove(p)
-		if !verifyDir() {
+		defer stage.Remove(p)
+		if !w.SameParent(ctx, plan) {
 			return finish(mismatch)
 		}
-		current, _, err := w.snapshot(ctx, p, leaf, false)
-		if err != nil || !reflect.DeepEqual(current, plan.Pre) {
+		current, _, err := w.Snapshot(ctx, p, leaf, false)
+		if err != nil || !current.Matches(plan.Pre) {
 			return finish(mismatch)
 		}
-		if !stage.matches(p) {
+		if !stage.Matches(p) {
 			return finish(unconfirmed)
 		}
 		if err := start(); err != nil {
@@ -717,88 +528,20 @@ func (l *Lease) resumeWorkspaceWrite(ctx context.Context, t *task, in toolInput)
 		if !w.enabled() {
 			return finish(unconfirmed)
 		}
-		if err := unix.Renameat(int(p.Fd()), stage.name, int(p.Fd()), leaf); err != nil {
+		if err := stage.Rename(p, leaf); err != nil {
 			return finish(unconfirmed)
 		}
-		stage.name = "" // The staging pathname no longer belongs to this attempt.
-		if err := w.event(ctx, "renamed", key); err != nil {
+		if err := w.Event(ctx, "renamed", key); err != nil {
 			return finish(unconfirmed)
 		}
 	}
-	if !w.enabled() || !verifyDir() {
+	if !w.enabled() || !w.SameParent(ctx, plan) {
 		return finish(unconfirmed)
 	}
-	final, _, err := w.snapshot(ctx, p, leaf, true)
+	final, _, err := w.Snapshot(ctx, p, leaf, true)
 	if err != nil || final.WriteImage == nil || *final.WriteImage != plan.Post ||
-		w.event(ctx, "before_dirsync", key) != nil || p.Sync() != nil {
+		w.Event(ctx, "before_dirsync", key) != nil || p.Sync() != nil {
 		return finish(unconfirmed)
 	}
 	return finish(Done(json.RawMessage(`{"status":"written"}`)))
-}
-
-type writeStage struct {
-	name string
-	id   [2]uint64
-}
-
-func (s *writeStage) matches(p *os.File) bool {
-	var st unix.Stat_t
-	return s.name != "" && unix.Fstatat(int(p.Fd()), s.name, &st, unix.AT_SYMLINK_NOFOLLOW) == nil &&
-		st.Mode&unix.S_IFMT == unix.S_IFREG && st.Nlink == 1 && s.id == [2]uint64{uint64(st.Dev), uint64(st.Ino)}
-}
-
-func (s *writeStage) remove(p *os.File) {
-	if s.matches(p) {
-		_ = unix.Unlinkat(int(p.Fd()), s.name, 0)
-	}
-}
-
-func (w *workspaceWrites) stage(ctx context.Context, p *os.File, target, key, post string, want workspace.WriteImage) (writeStage, error) {
-	if ctx.Err() != nil {
-		return writeStage{}, context.Cause(ctx)
-	}
-	s := writeStage{name: workspace.StagePrefix + callDigest(key) + "-" + rand.Text()}
-	f, err := openWriteAt(int(p.Fd()), s.name, unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL, 0600)
-	if err != nil {
-		return writeStage{}, err
-	}
-	ok := false
-	defer func() {
-		if !ok {
-			_ = f.Close()
-			s.remove(p)
-		}
-	}()
-	s.id, err = writeDirID(f)
-	if err != nil {
-		return writeStage{}, err
-	}
-	if _, err := io.WriteString(f, post); err != nil {
-		return writeStage{}, err
-	}
-	if info, err := f.Stat(); err != nil {
-		return writeStage{}, err
-	} else if info.Sys().(*syscall.Stat_t).Gid != want.GID {
-		if err := f.Chown(-1, int(want.GID)); err != nil {
-			return writeStage{}, err
-		}
-	}
-	if err := f.Chmod(os.FileMode(want.Mode)); err != nil {
-		return writeStage{}, err
-	}
-	got, err := workspaceImage(f, w)
-	if err != nil || got.Mode != want.Mode || got.UID != want.UID || got.GID != want.GID || got.Length != want.Length {
-		return writeStage{}, unix.EPERM
-	}
-	if err := f.Sync(); err != nil {
-		return writeStage{}, err
-	}
-	if err := f.Close(); err != nil {
-		return writeStage{}, err
-	}
-	if err := w.event(ctx, "staged", filepath.Join(w.dir, path.Dir(target), s.name)); err != nil {
-		return writeStage{}, err
-	}
-	ok = true
-	return s, nil
 }

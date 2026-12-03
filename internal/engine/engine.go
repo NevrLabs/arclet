@@ -118,6 +118,7 @@ type Engine struct {
 	// Workspace is bound at startup independently of the tool registry.
 	Workspace WorkspaceBinding
 	runTests  *runTestsRegistration // bound at startup with the workspace
+	writes    *workspaceWrites
 
 	ContextTokens int            // zero uses the default; set before admitting work
 	InputProfile  *InputProfile  // immutable operator-installed route; nil means text only
@@ -1144,8 +1145,7 @@ func (l *Lease) run(ctx context.Context, t *task) error {
 		if t.approvalWake() || t.phase != 0 {
 			return l.resumeWorkspaceWrite(ctx, t, writeInput)
 		}
-		tool, _, _ := l.e.registeredTool(writeInput.Tool)
-		out, err := l.prepareWorkspaceWrite(ctx, t, writeInput, tool)
+		out, err := l.prepareWorkspaceWrite(ctx, t, writeInput)
 		if err != nil {
 			return err
 		}
@@ -1640,8 +1640,9 @@ func (e *Engine) approvalInstall(cp []byte) (variant string, authorized bool) {
 	if json.Unmarshal(c.Operation, &plan) != nil {
 		return workspace.WriteFormat, false
 	}
-	tool, _, _ := e.registeredTool(plan.Tool)
-	return workspace.WriteFormat, tool.write != nil && tool.write.scope == plan.Scope && tool.authority() == plan.Authority &&
+	tool, known, mcp := e.registeredTool(plan.Tool)
+	w := e.writeRegistration(plan.Tool, mcp)
+	return workspace.WriteFormat, known && w != nil && w.scope == plan.Scope && w.authority(tool) == plan.Authority &&
 		plan.Post.UID == uint32(os.Geteuid())
 }
 
