@@ -222,12 +222,19 @@ func registryStep(t *testing.T, steps <-chan registryModelStep, description stri
 	t.Helper()
 	select {
 	case s := <-steps:
-		for _, tool := range s.request.Tools {
-			if tool.Function.Name == registryAlias && description != "" && tool.Function.Description == description {
-				return s
-			}
+		want := map[string]string{"session_start": "", "session_send": "", "session_read": ""}
+		if description != "" {
+			want[registryAlias] = description
 		}
-		if description == "" && len(s.request.Tools) == 0 {
+		for _, tool := range s.request.Tools {
+			name := tool.Function.Name
+			desc, ok := want[name]
+			if !ok || desc != "" && desc != tool.Function.Description {
+				t.Fatalf("unexpected declaration %q, want fixture description %q", name, description)
+			}
+			delete(want, name)
+		}
+		if len(want) == 0 {
 			return s
 		}
 		t.Fatalf("offered %+v, want fixture description %q", s.request.Tools, description)

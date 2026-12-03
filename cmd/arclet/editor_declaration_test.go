@@ -129,7 +129,7 @@ func TestEditorDeclarationHTTP(t *testing.T) {
 	t.Cleanup(func() {
 		cancel()
 		stepMust(t, <-done)
-		if len(e.Tools) != 1 || e.Tools["ordinary"].Run == nil {
+		if len(e.Tools) != 4 || e.Tools["ordinary"].Run == nil || e.Tools[declarationName].Run != nil {
 			t.Error("declaration changed the runnable registry")
 		}
 	})
@@ -241,6 +241,7 @@ func TestEditorDeclarationHTTP(t *testing.T) {
 				t.Error("wrong paired refusal or ordinary sibling reply")
 			}
 			var ordinary, editor int
+			sessionTools := map[string]int{}
 			for _, tool := range req.Tools {
 				if tool.Type != "function" {
 					t.Errorf("model request %d contained a non-function declaration", n+1)
@@ -251,6 +252,8 @@ func TestEditorDeclarationHTTP(t *testing.T) {
 					if tool.Function.Description != "Ordinary fixture" || !reflect.DeepEqual(tool.Function.Parameters, schema) {
 						t.Error("ordinary declaration changed")
 					}
+				case "session_start", "session_send", "session_read":
+					sessionTools[tool.Function.Name]++
 				case declarationName:
 					editor++
 					if tool.Function.Description == "" || !reflect.DeepEqual(tool.Function.Parameters, map[string]any{
@@ -261,6 +264,9 @@ func TestEditorDeclarationHTTP(t *testing.T) {
 				default:
 					t.Errorf("unexpected declaration name %q", tool.Function.Name)
 				}
+			}
+			if sessionTools["session_start"] != 1 || sessionTools["session_send"] != 1 || sessionTools["session_read"] != 1 {
+				t.Errorf("session declarations = %v, want one of each", sessionTools)
 			}
 			wantEditor := 0
 			if n == 0 && declare {

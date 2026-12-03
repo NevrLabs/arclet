@@ -168,8 +168,8 @@ func TestSubagentSessionDepthAndOwnership(t *testing.T) {
 	must(t, e.CreateSession(ctx, "other"))
 	child := subagentStart(t, e, "parent:1", map[string]string{"prompt": "first"})
 	other := subagentStart(t, e, "other:2", map[string]string{"prompt": "other"})
-	if _, err := subagentRun(t, e, "session_start", child+":3", map[string]string{"prompt": "grandchild"}); err == nil {
-		t.Fatal("child session started a grandchild")
+	if _, err := subagentRun(t, e, "session_start", child+":3", map[string]string{"prompt": "grandchild"}); err != errChildDepth {
+		t.Fatalf("depth refusal = %v", err)
 	}
 	for _, pair := range [][2]string{{"grandchild", child}, {"self-parent", "self-parent"}} {
 		_, err := e.Pool.Exec(ctx, `INSERT INTO arclet_core.session(id,parent_id) VALUES ($1,$2)`, pair[0], pair[1])
@@ -184,8 +184,8 @@ func TestSubagentSessionDepthAndOwnership(t *testing.T) {
 			if tool == "session_send" {
 				args["prompt"] = "not authorized"
 			}
-			if _, err := subagentRun(t, e, tool, "parent:4", args); err == nil {
-				t.Fatalf("%s permitted on non-owned session %s", tool, target)
+			if _, err := subagentRun(t, e, tool, "parent:4", args); err != errNotOwnChild {
+				t.Fatalf("%s ownership refusal for %s = %v", tool, target, err)
 			}
 		}
 	}
@@ -285,6 +285,9 @@ func TestSubagentSessionSteeringReadAndTruncation(t *testing.T) {
 	wantEq(t, "reply truncation marker", report.Truncated, true)
 	wantEq(t, "report reply size", len(report.Reply), size)
 	wantEq(t, "report reply prefix", report.Reply, reply[:size])
+	e.Model = recordingModel(t, []testMessage{{"user", text}}, "report received")
+	subagentDrive(t, e, "parent")
+	wantEq(t, "parent report processed", q[string](t, e, `SELECT result->>'text' FROM arclet_core.task WHERE session_id='parent'`), "report received")
 
 	cursor := ""
 	var transcript strings.Builder
