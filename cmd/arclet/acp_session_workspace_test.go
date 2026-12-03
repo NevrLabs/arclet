@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -261,7 +262,7 @@ func TestACPSessionWorkspaceLoadPreservesPin(t *testing.T) {
 		p := connectACPPeer(t, f.ctx, client)
 		res, before := workspaceRPC(p, 2, "session/load", id, cwd)
 		if (res.Error == nil) != wantOK || !wantOK && (len(before) != 0 || !strings.Contains(strings.ToLower(res.Error.Message), "workspace")) {
-			t.Errorf("workspace load: success=%v history frames=%d, want success=%v", res.Error == nil, len(before), wantOK)
+			t.Errorf("workspace load: error=%+v history frames=%d, want success=%v", res.Error, len(before), wantOK)
 		}
 	}
 	load(a, f.a, true)
@@ -286,6 +287,52 @@ func TestACPSessionWorkspaceLoadPreservesPin(t *testing.T) {
 	t.Setenv("ARCLET_WORKSPACE_ROOTS", f.b)
 	client, _ = f.start()
 	load(replacement, f.a, false)
+}
+
+func TestACPSessionWorkspaceLostCreateReply(t *testing.T) {
+	f := newWorkspaceACP(t)
+	client, _ := f.start()
+	var lostID string
+	drop := &http.Client{Transport: tuiRoundTripper(func(r *http.Request) (*http.Response, error) {
+		resp, err := client.Transport.RoundTrip(r)
+		if err != nil || r.Method != http.MethodPost || !strings.HasSuffix(r.URL.Path, "/workspace") {
+			return resp, err
+		}
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			return nil, fmt.Errorf("workspace creation returned HTTP %d", resp.StatusCode)
+		}
+		lostID = strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/session/"), "/workspace")
+		return nil, io.ErrUnexpectedEOF
+	})}
+	p := connectACPPeer(t, f.ctx, drop)
+	res, updates := workspaceRPC(p, 2, "session/new", "", f.a)
+	if res.Error == nil || len(updates) != 0 || !validID(lostID) {
+		t.Fatal("lost reply exposed a session or did not reach committed creation")
+	}
+	pin := f.pin(lostID)
+	if !strings.Contains(pin, f.a) {
+		t.Fatal("lost reply left no durable project pin")
+	}
+	var leases int
+	stepMust(t, f.db.QueryRow(f.ctx, `SELECT count(*) FROM arclet_core.lease WHERE session_id=$1`, lostID).Scan(&leases))
+	if leases != 1 {
+		t.Fatal("lost reply left no unique lease")
+	}
+	var status workspaceStatus
+	err := exchangeEditor(f.ctx, client, http.MethodPost, "http://arclet/session/"+lostID+"/workspace", workspaceSelection{f.b}, &status, "", http.StatusOK)
+	if !errors.Is(err, gatewayStatus(http.StatusConflict)) || f.pin(lostID) != pin {
+		t.Fatalf("conflicting create retried against the original pin: %v", err)
+	}
+	p = connectACPPeer(t, f.ctx, client)
+	res, _ = workspaceRPC(p, 2, "session/load", lostID, f.a)
+	if res.Error != nil {
+		t.Fatalf("could not load committed creation: %+v", res.Error)
+	}
+	f.prompt(p, 3, lostID, "read", false)
+	if !strings.Contains(f.result(lostID, "read_file"), "project-A") {
+		t.Fatal("reconnect did not use the original pin")
+	}
 }
 
 func TestWorkspaceUndoUsesOperationRoot(t *testing.T) {

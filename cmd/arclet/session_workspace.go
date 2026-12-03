@@ -103,7 +103,7 @@ func (a *acpPilot) workspace(ctx context.Context, session acp.SessionId, cwd str
 			return nil, acp.NewRequestError(-32002, "Resource not found", nil)
 		}
 		if errors.Is(err, gatewayStatus(http.StatusConflict)) {
-			return nil, acp.NewInvalidRequest("Session workspace refused")
+			return nil, acp.NewRequestError(-32003, "Session workspace refused", nil)
 		}
 		return nil, acp.NewInternalError("Cannot verify session workspace")
 	}

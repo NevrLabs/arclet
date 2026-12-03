@@ -30,7 +30,12 @@ func fixtureWorkspacePin(t *testing.T, e *Engine, session, mode, root, scope str
 
 func workspaceTurn(t *testing.T, e *Engine, session, request, tool, args string) (*Lease, int64) {
 	t.Helper()
-	e.Model = &toolModel{step: oneRound(callJSON("c", tool, args))}
+	e.Model = &toolModel{step: func(msgs []wireMsg) (string, string) {
+		if msgs[len(msgs)-1].Role == "user" {
+			return "", "[" + callJSON("c", tool, args) + "]"
+		}
+		return "finished", ""
+	}}
 	id, err := e.SubmitTurn(t.Context(), session, request, tool, "")
 	must(t, err)
 	l, err := e.Acquire(t.Context(), session)
@@ -212,17 +217,76 @@ func TestWorkspaceNestedRootsShareWriteFence(t *testing.T) {
 	if !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("descendant wrote before ancestor settled: %v", err)
 	}
+
+	// Use the shipping single-engine dispatcher for the install mutex. The
+	// held lock represents another root's active write/settlement window.
+	ancestor := e.Workspace
+	e.workspaceOpen = func(path string, _ bool) (map[string]Tool, WorkspaceBinding, func() error, error) {
+		for _, binding := range []WorkspaceBinding{ancestor, b.Workspace} {
+			if binding.Path == path {
+				return nil, binding, func() error { return nil }, nil
+			}
+		}
+		return nil, WorkspaceBinding{}, nil, ErrWorkspaceRefused
+	}
+	e.workspaceWriteLock.Lock()
+	func() {
+		defer e.workspaceWriteLock.Unlock()
+		lb, id := workspaceTurn(t, e, "b", "held", "write_file", `{"path":"same.txt","content":"B"}`)
+		defer lb.Release(ctx)
+		must(t, lb.Drive(ctx))
+		if got := rawResult(t, e, workspaceChild(t, e, id)); !strings.Contains(got, "workspace_lock_unavailable") {
+			t.Fatalf("descendant did not take the install lock: %s", got)
+		}
+	}()
+	e.writeObserve = nil
+	la, err = e.Acquire(ctx, "a")
+	must(t, err)
+	must(t, la.Drive(ctx))
+	must(t, la.Release(ctx))
+	wantJSON(t, e, a, `{"status":"written"}`)
+	lb, idb = workspaceTurn(t, e, "b", "after", "write_file", `{"path":"same.txt","content":"B"}`)
+	must(t, lb.Drive(ctx))
+	must(t, lb.Release(ctx))
+	wantJSON(t, e, workspaceChild(t, e, idb), `{"status":"written"}`)
+	if err := e.UndoWorkspaceWrite(ctx, home, fmt.Sprintf("a:%d", a), a); !errors.Is(err, errUndoRefused) {
+		t.Fatalf("superseded ancestor undo: %v", err)
+	}
 }
 
 func TestSessionWorkspaceMigrationAndCLIDefault(t *testing.T) {
 	ctx := t.Context()
-	e := newEngine(t, newDB(t), "workspace-compat", fastLimits())
+	e := newEngine(t, newEmptyDB(t), "workspace-compat", fastLimits())
+	must(t, pgx.BeginFunc(ctx, e.Pool, func(tx pgx.Tx) error {
+		for i := range 17 {
+			data := migrationBytes(i)
+			if _, err := tx.Exec(ctx, string(data), pgx.QueryExecModeSimpleProtocol); err != nil {
+				return err
+			}
+			if i == 0 {
+				if _, err := tx.Exec(ctx, createLedger); err != nil {
+					return err
+				}
+			}
+			if _, err := tx.Exec(ctx, `INSERT INTO arclet_core.schema_version VALUES ($1,$2)`, i+1, callDigest(string(data))); err != nil {
+				return err
+			}
+		}
+		_, err := tx.Exec(ctx, `INSERT INTO arclet_core.session(id) VALUES ('legacy');
+			INSERT INTO arclet_core.lease(session_id) VALUES ('legacy');
+			INSERT INTO arclet_core.entry(session_id,kind,body) VALUES ('legacy','user','{"text":"keep"}');`, pgx.QueryExecModeSimpleProtocol)
+		return err
+	}))
+	wantEq(t, "0017 catalog", q[string](t, e, catalogSQL), "66ab66853ee1820add5c27b25905717b0bcbd70f956dd86cfbd6c9f277b876e7")
+	steps, err := Migrate(ctx, e.Pool, false, nil)
+	must(t, err)
+	wantEq(t, "upgrade applied only 0018", strings.Join(steps, ","), "apply 0018_session_workspace.sql")
+	wantEq(t, "legacy history", q[string](t, e, `SELECT body->>'text' FROM arclet_core.entry WHERE session_id='legacy'`), "keep")
 	fixture, root, _ := workspaceBindingFixture(t)
 	e.Workspace = fixture.Workspace
 	const query = `SELECT coalesce(workspace_binding::text,'') FROM arclet_core.session WHERE id=$1`
-	must(t, e.CreateSession(ctx, "legacy"))
 	wantEq(t, "legacy session has no inferred pin", q[string](t, e, query, "legacy"), "")
-	_, err := e.SubmitTurn(ctx, "legacy", "r", "ordinary turn", "")
+	_, err = e.SubmitTurn(ctx, "legacy", "r", "ordinary turn", "")
 	must(t, err)
 	pin := q[string](t, e, query, "legacy")
 	if !strings.Contains(pin, `"default"`) || !strings.Contains(pin, root) {

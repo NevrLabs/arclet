@@ -22,6 +22,17 @@ var dbSeq atomic.Int64
 
 func newDB(t *testing.T) string {
 	t.Helper()
+	dsn := newEmptyDB(t)
+	pool, err := Connect(t.Context(), dsn, DefaultLimits)
+	must(t, err)
+	defer pool.Close()
+	_, err = Migrate(t.Context(), pool, false, nil)
+	must(t, err)
+	return dsn
+}
+
+func newEmptyDB(t *testing.T) string {
+	t.Helper()
 	admin := os.Getenv("ARCLET_TEST_DSN")
 	if admin == "" {
 		t.Skip("ARCLET_TEST_DSN not set")
@@ -34,11 +45,6 @@ func newDB(t *testing.T) string {
 	must(t, err)
 	c.Close(ctx)
 	dsn, err := WithDatabase(admin, name)
-	must(t, err)
-	pool, err := Connect(ctx, dsn, DefaultLimits)
-	must(t, err)
-	_, err = Migrate(ctx, pool, false, nil)
-	pool.Close()
 	must(t, err)
 	t.Cleanup(func() {
 		c, err := pgx.Connect(ctx, admin)
