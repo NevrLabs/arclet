@@ -937,6 +937,9 @@ func serveGateway(ctx context.Context, e *engine.Engine, catalog modelCatalog, b
 		}
 		_ = json.NewEncoder(w).Encode(hint)
 	})
+	for _, pattern := range []string{"GET /session/{session}/approval-mode", "PUT /session/{session}/approval-mode"} {
+		mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) { serveApprovalMode(e, w, r) })
+	}
 	mux.HandleFunc("POST /session/{session}/workspace", serveSessionWorkspace(e, false))
 	mux.HandleFunc("POST /session/{session}/workspace/check", serveSessionWorkspace(e, true))
 	mux.HandleFunc("POST /session/{session}", func(w http.ResponseWriter, r *http.Request) {

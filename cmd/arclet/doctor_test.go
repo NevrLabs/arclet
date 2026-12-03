@@ -361,8 +361,8 @@ func TestDoctorHealthyRun(t *testing.T) {
 		t.Fatalf("doctor on a healthy install = %v, output:\n%s", err, out.String())
 	}
 	report := out.String()
-	if got := strings.Count(report, "OK    "); got != 9 {
-		t.Fatalf("doctor printed %d OK lines, want 9:\n%s", got, report)
+	if got := strings.Count(report, "OK    "); got != 10 {
+		t.Fatalf("doctor printed %d OK lines, want 10:\n%s", got, report)
 	}
 	if strings.Contains(report, "FAIL") {
 		t.Fatalf("doctor printed a failure on a healthy install:\n%s", report)

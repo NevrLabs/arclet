@@ -133,7 +133,19 @@ func doctorChecks(ctx context.Context) []check {
 		defer pool.Close()
 		encoding, encErr := encodingCheck(ctx, pool)
 		add("server encoding", encoding, encErr)
-		add("schema", "arclet_core current", schemaCheck(ctx, pool))
+		schemaErr := schemaCheck(ctx, pool)
+		add("schema", "arclet_core current", schemaErr)
+		if schemaErr == nil {
+			var count int
+			err := pool.QueryRow(ctx, `SELECT count(DISTINCT session_id) FROM arclet_core.session_tool_rule
+				WHERE pattern IN ('write_file','edit_file') OR (right(pattern,1)='*' AND
+				(starts_with('write_file',left(pattern,-1)) OR starts_with('edit_file',left(pattern,-1))))`).Scan(&count)
+			info := "count unavailable"
+			if err == nil {
+				info = fmt.Sprintf("%d session(s) with newly applicable workspace rules", count)
+			}
+			add("workspace approval rules", info+"; arclet tools rules <session>: wildcard allow still auto-writes in Ask, wildcard ask can park CLI/TUI writes until the deadline", nil)
+		}
 	}
 
 	// Provider endpoint/model and the plaintext-secret rule (shared with serve).

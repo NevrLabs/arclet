@@ -61,7 +61,9 @@ type acpPilot struct {
 }
 
 type acpSession struct {
-	loading           bool   // open or replay in progress, until the response is written
+	loading           bool // open or replay in progress, until the response is written
+	modeWriting       bool
+	modeUnknown       bool
 	request           string // empty = no active or unresolved turn
 	arrival           uint64 // wire order of the last reserved prompt
 	received          uint64 // most recent prompt frame, possibly not dispatched yet
@@ -369,7 +371,13 @@ func (s *acpStreams) Write(p []byte) (int, error) {
 			}
 		}
 	}
-	if terminal || refused || load {
+	var modeSession acp.SessionId
+	modeData := result.Meta
+	if message.Error != nil {
+		_ = json.Unmarshal(message.Error.Data, &modeData)
+	}
+	modeReply := json.Unmarshal(modeData[modeReplyKey], &modeSession) == nil && modeSession != ""
+	if terminal || refused || load || modeReply {
 		s.pilot.replyMu.Lock()
 		defer s.pilot.replyMu.Unlock()
 	}
@@ -386,9 +394,13 @@ func (s *acpStreams) Write(p []byte) (int, error) {
 		s.pilot.permission.sent = true // The sender is still inside this Write.
 		s.pilot.mu.Unlock()
 	}
-	if terminal || refused || load {
+	if terminal || refused || load || modeReply {
 		s.pilot.mu.Lock()
-		if terminal || refused {
+		if modeReply {
+			if state := s.pilot.sessions[modeSession]; state != nil {
+				state.modeWriting = false
+			}
+		} else if terminal || refused {
 			if state := s.pilot.sessions[ref.Session]; state != nil && state.request == ref.Request && (!refused || state.refused) {
 				state.request, state.posted, state.stopped, state.stopEditor, state.editorToken = "", nil, nil, nil, ""
 			}
@@ -520,7 +532,17 @@ func acpModelConfig(v modelView) acp.SessionConfigOption {
 }
 
 // Supply the view returned by a successful write instead of reading it again.
-func (a *acpPilot) sessionConfig(ctx context.Context, session string, skill []acp.SessionConfigOption, model *modelView) ([]acp.SessionConfigOption, *acp.RequestError) {
+func (a *acpPilot) sessionConfig(ctx context.Context, session string, skill []acp.SessionConfigOption, model *modelView, mode string) ([]acp.SessionConfigOption, *acp.RequestError) {
+	if mode == "" {
+		var err error
+		mode, err = a.approvalMode(ctx, session, "")
+		if errors.Is(err, gatewayStatus(http.StatusNotFound)) {
+			return nil, acp.NewRequestError(-32002, "Resource not found", nil)
+		}
+		if err != nil {
+			return nil, acp.NewInternalError("Approval mode unavailable")
+		}
+	}
 	if skill == nil {
 		skill = a.readSkillConfig(ctx, session)
 	}
@@ -528,7 +550,7 @@ func (a *acpPilot) sessionConfig(ctx context.Context, session string, skill []ac
 	named := a.modelPicker
 	a.mu.Unlock()
 	if !named {
-		return skill, nil
+		return append(skill, acpModeConfig(mode)), nil
 	}
 	if model == nil {
 		ctx, cancel := context.WithTimeout(ctx, time.Second)
@@ -542,7 +564,7 @@ func (a *acpPilot) sessionConfig(ctx context.Context, session string, skill []ac
 		}
 		model = &v
 	}
-	return append(skill, acpModelConfig(*model)), nil
+	return append(skill, acpModelConfig(*model), acpModeConfig(mode)), nil
 }
 
 func (a *acpPilot) setSessionConfig(ctx context.Context, params json.RawMessage) (any, *acp.RequestError) {
@@ -552,6 +574,9 @@ func (a *acpPilot) setSessionConfig(ctx context.Context, params json.RawMessage)
 		!engine.InputString(fields["configId"], &option) || !engine.InputString(fields["value"], &value) {
 		return nil, acp.NewInvalidParams("Expected sessionId, configId, and a valid skill value")
 	}
+	if option == "mode" {
+		return a.setApprovalMode(ctx, acp.SessionId(session), value)
+	}
 	a.replyMu.Lock()
 	a.mu.Lock()
 	state := a.sessions[acp.SessionId(session)]
@@ -559,11 +584,11 @@ func (a *acpPilot) setSessionConfig(ctx context.Context, params json.RawMessage)
 	modelOption := a.modelPicker && option == modelConfigID
 	a.mu.Unlock()
 	a.replyMu.Unlock()
-	if !modelOption && !skillValueOK(value) {
-		return nil, acp.NewInvalidParams("Expected sessionId, configId, and a valid skill value")
-	}
 	if state == nil || !modelOption && option != skillConfigID {
 		return nil, acp.NewRequestError(-32002, "Resource not found", nil)
+	}
+	if !modelOption && !skillValueOK(value) {
+		return nil, acp.NewInvalidParams("Expected sessionId, configId, and a valid skill value")
 	}
 	if loading {
 		return nil, acp.NewInvalidRequest("Session history has not finished loading")
@@ -606,7 +631,7 @@ func (a *acpPilot) setSessionConfig(ctx context.Context, params json.RawMessage)
 		}
 		skill = acpSkillConfig(v)
 	}
-	config, err := a.sessionConfig(ctx, session, skill, model)
+	config, err := a.sessionConfig(ctx, session, skill, model, "")
 	if err != nil {
 		return nil, err
 	}
@@ -684,10 +709,6 @@ func (a *acpPilot) newSession(ctx context.Context, params json.RawMessage) (any,
 	if req.SystemPrompt != nil {
 		return nil, acp.NewInvalidParams("system prompt overrides are not supported")
 	}
-	config, refusal := a.sessionConfig(ctx, "", nil, nil)
-	if refusal != nil {
-		return nil, refusal
-	}
 	a.mu.Lock()
 	// ponytail: cap lifetime sessions; add session/close if clients need reuse.
 	if len(a.sessions) >= maxACPSessions {
@@ -700,22 +721,23 @@ func (a *acpPilot) newSession(ctx context.Context, params json.RawMessage) (any,
 	a.sessions[id] = state
 	a.mu.Unlock()
 	meta, refusal := a.workspace(ctx, id, req.Cwd, false)
+	var config []acp.SessionConfigOption
+	if refusal == nil {
+		config, refusal = a.sessionConfig(ctx, string(id), nil, nil, "")
+	}
 	a.mu.Lock()
 	if refusal != nil {
 		delete(a.sessions, id)
 		a.mu.Unlock()
 		return nil, refusal
 	}
-	state.created, state.loading = true, offered
+	state.created = true
 	a.mu.Unlock()
 	result := acp.NewSessionResponse{SessionId: id, ConfigOptions: config, Meta: acp.Meta{}}
 	if meta != nil {
 		result.Meta[acpWorkspaceMetaKey] = meta
 	}
-	if offered {
-		ref, _ := json.Marshal(id)
-		result.Meta[acpLoadMetaKey] = ref
-	}
+	result.Meta[acpLoadMetaKey], _ = json.Marshal(id)
 	if err := a.announceCommands(ctx, id); err != nil {
 		a.mu.Lock()
 		delete(a.sessions, id)
@@ -782,7 +804,7 @@ func (a *acpPilot) loadSession(ctx context.Context, params json.RawMessage) (any
 	if meta != nil {
 		result.Meta[acpWorkspaceMetaKey] = meta
 	}
-	config, refusal := a.sessionConfig(work, string(req.SessionID), nil, nil)
+	config, refusal := a.sessionConfig(work, string(req.SessionID), nil, nil, "")
 	if refusal != nil {
 		return nil, refusal
 	}
@@ -2312,6 +2334,9 @@ func (a *acpPilot) reserveTurn(ctx context.Context, session acp.SessionId, arriv
 	}
 	if state.loading {
 		return "", acp.NewInvalidRequest("Session history has not finished loading")
+	}
+	if state.modeWriting || state.modeUnknown {
+		return "", acp.NewInvalidRequest("Approval mode is changing or needs a fresh load")
 	}
 	if arrival <= state.arrival {
 		return "", acp.NewInvalidRequest("ACP prompt arrived before the last admitted prompt")

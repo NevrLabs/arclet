@@ -136,7 +136,7 @@ func (l *Lease) journalWrite(ctx context.Context, t *task, in toolInput, plan wo
 	query, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	err = l.Commit(query, func(tx pgx.Tx) error {
-		if err := l.workspaceFence(query, tx, t, in, plan); err != nil {
+		if err := l.workspaceFence(query, tx, t, in, plan, false); err != nil {
 			return err
 		}
 		if overlap, err = workspaceWriteOverlap(query, tx, t.id, plan); err != nil || overlap {
@@ -146,38 +146,37 @@ func (l *Lease) journalWrite(ctx context.Context, t *task, in toolInput, plan wo
 			return errJournalUnavailable
 		}
 		if _, err := tx.Exec(query, `SET LOCAL synchronous_commit = on`); err != nil {
-			return errJournalUnavailable
+			return err
 		}
 		// Standing memory supplies the existing immutable-at-runtime install
 		// binding; serialize per-install budgets even across distinct roots.
 		var scope string
 		if err := tx.QueryRow(query, `SELECT encode(scope,'hex') FROM arclet_core.standing_memory WHERE singleton FOR NO KEY UPDATE`).Scan(&scope); err != nil {
-			return errJournalUnavailable
+			return err
 		}
 		if scope != u.install {
 			return ErrFenced
 		}
 		if _, err := tx.Exec(query, `DELETE FROM arclet_core.workspace_undo WHERE install_scope=$1
             AND disposition IN ('applied','restored') AND settled_at < clock_timestamp() - interval '30 days'`, u.install); err != nil {
-			return errJournalUnavailable
+			return err
 		}
 		var room bool
 		if err := tx.QueryRow(query, `SELECT count(*) < 1024 AND coalesce(sum(octet_length(pre_bytes)),0)+$2::bigint <= 67108864
-            FROM arclet_core.workspace_undo WHERE install_scope=$1`, u.install, len(u.before)).Scan(&room); err != nil || !room {
+            FROM arclet_core.workspace_undo WHERE install_scope=$1`, u.install, len(u.before)).Scan(&room); err != nil {
+			return err
+		}
+		if !room {
 			return errJournalUnavailable
 		}
 		if err := insertWorkspaceIntent(query, tx, t.id, plan, mustJSON(plan), u.key); err != nil {
-			return errJournalUnavailable
+			return err
 		}
 		_, err := tx.Exec(query, `INSERT INTO arclet_core.workspace_undo
             (op_key,install_scope,root_scope,path,pre_absent,pre_bytes,pre_mode,pre_uid,pre_gid,pre_stamp,post_sha256,root_path)
             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`, u.key, u.install, u.scope, u.path, u.absent, u.before, u.mode, u.uid, u.gid, u.preStamp, u.postHash, u.rootPath)
-		if err != nil {
-			return errJournalUnavailable
-		}
-		// Once this callback succeeds, an error from Commit is never a
-		// fallback signal. A later attempt reads the immutable intent first.
-		return nil
+		// A commit error is never a fallback signal. Recovery reads the intent first.
+		return err
 	})
 	return
 }
@@ -203,7 +202,7 @@ func (l *Lease) applyAutoWrite(ctx context.Context, t *task, in toolInput, w *wo
 		query, cancel := context.WithTimeout(ctx, 5*time.Second)
 		defer cancel()
 		return l.Commit(query, func(tx pgx.Tx) error {
-			if err := l.workspaceFence(query, tx, t, in, plan); err != nil {
+			if err := l.workspaceFence(query, tx, t, in, plan, already); err != nil {
 				return err
 			}
 			var current bool
@@ -237,7 +236,9 @@ func (l *Lease) applyAutoWrite(ctx context.Context, t *task, in toolInput, w *wo
 		}
 		defer stage.Remove(p)
 		stageID := stage.Identity()
-		if err := fence(&stageID); err != nil {
+		if err := fence(&stageID); errors.Is(err, errWorkspaceDenied) || errors.Is(err, errWorkspaceAsk) {
+			return unconfirmed, nil
+		} else if err != nil {
 			return Outcome{}, err
 		}
 		u.applyStage = &stageID
@@ -248,7 +249,9 @@ func (l *Lease) applyAutoWrite(ctx context.Context, t *task, in toolInput, w *wo
 		if err != nil || !w.SameParent(ctx, plan) || !preMatches(im, bytes, now) || !stage.Matches(p) {
 			return conflict, nil
 		}
-		if err := fence(nil); err != nil {
+		if err := fence(nil); errors.Is(err, errWorkspaceDenied) || errors.Is(err, errWorkspaceAsk) {
+			return unconfirmed, nil
+		} else if err != nil {
 			return Outcome{}, err
 		}
 		if !w.enabled() || ctx.Err() != nil || l.ctx.Err() != nil || l.draining.Load() {

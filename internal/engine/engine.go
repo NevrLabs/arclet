@@ -1298,6 +1298,21 @@ func (l *Lease) finishAttempt(ctx context.Context, t *task, out Outcome, extra f
 		if writeChild && !waiting {
 			return ErrFenced
 		}
+		if writeChild && workspace.IsWrite(in.Tool) && out.kind == outSleep && out.signal == approvalSignal {
+			tool, known, mcp, _, closeRoot := l.e.sessionTool(ctx, tx, l.Session, in.Tool)
+			closeRoot()
+			if !known || mcp || !matchesToolOffer(in.Authority, writeAuthority(tool)) {
+				out = writeError("tool not offered", false)
+			} else {
+				decision, err := workspacePolicy(ctx, tx, l.Session, in, tool)
+				if err != nil {
+					return err
+				}
+				if decision == ToolDenied {
+					out = writeError("tool not offered", false)
+				}
+			}
+		}
 		if out.memoryStep != nil {
 			in := *out.memoryStep
 			out, err = l.standingWrite(ctx, tx, t, in, t.phase != 0)
@@ -1662,7 +1677,7 @@ func (e *Engine) approvalInstall(ctx context.Context, q contextQuery, session st
 	}
 	tool, known, mcp, binding, closeRoot := e.sessionTool(ctx, q, session, plan.Tool)
 	defer closeRoot()
-	return workspace.WriteFormat, known && !mcp && binding.Scope == plan.Scope && writeAuthority(tool) == plan.Authority &&
+	return workspace.WriteFormat, known && !mcp && binding.Scope == plan.Scope && matchesToolOffer(plan.Authority, writeAuthority(tool)) &&
 		plan.Post.UID == uint32(os.Geteuid())
 }
 
