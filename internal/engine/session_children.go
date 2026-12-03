@@ -17,7 +17,7 @@ const (
 	sessionSend  = "session_send"
 	sessionRead  = "session_read"
 
-	childReportBytes    = 16 << 10
+	childReportBytes     = 16 << 10
 	maxChildReportPrompt = 6*childReportBytes + 512 // worst-case JSON escapes plus the envelope
 )
 

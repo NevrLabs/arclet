@@ -183,12 +183,12 @@ type toolCall struct {
 // and the calls of the last model step not yet answered. Pending[0] is the
 // call whose child tool task is running.
 type turnState struct {
-	Steps         int               `json:"steps"`
-	Msgs          []message         `json:"msgs"`
-	Pending       []toolCall        `json:"pending"`
-	Offered       map[string]string `json:"offered,omitempty"`
-	ContextChild  int64             `json:"context_child_id,omitempty"`
-	ContextPhase  int               `json:"context_wait_phase,omitempty"`
+	Steps        int               `json:"steps"`
+	Msgs         []message         `json:"msgs"`
+	Pending      []toolCall        `json:"pending"`
+	Offered      map[string]string `json:"offered,omitempty"`
+	ContextChild int64             `json:"context_child_id,omitempty"`
+	ContextPhase int               `json:"context_wait_phase,omitempty"`
 }
 
 func toolDeclaration(name, description string, schema json.RawMessage) any {
