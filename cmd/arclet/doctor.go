@@ -163,7 +163,8 @@ func doctorChecks(ctx context.Context) []check {
 	if cfg, err := pgxpool.ParseConfig(dsn); dsn != "" && err == nil {
 		runTestsDB = &cfg.ConnConfig.Config
 	}
-	return append(cs, runTestsDoctorChecks(home, runTestsDB)...)
+	cs = append(cs, runTestsDoctorChecks(home, runTestsDB)...)
+	return append(cs, shellDoctorChecks(home, runTestsDB)...)
 }
 
 // encodingCheck provides the separate encoding diagnostic; A7 owns readiness.

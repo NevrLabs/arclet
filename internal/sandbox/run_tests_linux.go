@@ -157,7 +157,7 @@ func runTestsCgroupParent(path string) (*os.File, unix.Stat_t, error) {
 	return os.NewFile(uintptr(fd), path), st, nil
 }
 
-func runTestsSafeBind(dir *os.File, path string, protected []string, system bool) bool {
+func runTestsSafeBind(dir *os.File, path string, protected []string, system bool, writable bool, key os.FileInfo) bool {
 	// Read actual mount topology, including same-filesystem bind mounts.
 	info, err := os.ReadFile("/proc/self/mountinfo")
 	if err != nil {
@@ -196,6 +196,14 @@ func runTestsSafeBind(dir *os.File, path string, protected []string, system bool
 		}
 		if !entry.IsDir() && !entry.Type().IsRegular() && entry.Type() != os.ModeSymlink {
 			return errRunTestsConfig
+		}
+		// A writable bind must not modify a host file reachable by another
+		// hard link. Also retain the pinned key check if its old name was removed.
+		if writable && entry.Type().IsRegular() {
+			info, err := entry.Info()
+			if err != nil || info.Sys().(*syscall.Stat_t).Nlink != 1 || key != nil && os.SameFile(info, key) {
+				return errRunTestsBwrap
+			}
 		}
 		return nil
 	}) == nil
@@ -259,14 +267,17 @@ func prepareRunTestsLinux(c *Config, p *Plan) (*Job, error) {
 		return failed(ErrCleanup)
 	}
 	unix.Close(kill)
-	return &Job{Cleanup: cleanup, Launch: func(ctx context.Context, argv []string, start func(func() error) error) Result {
-		return launchRunTestsLinux(ctx, c, leaf, cleanup, argv, start)
+	launch := func(ctx context.Context, argv []string, wall time.Duration, capture *shellCapture, start func(func() error) error) Result {
+		return launchRunTestsLinux(ctx, c, leaf, cleanup, argv, wall, capture, start)
+	}
+	return &Job{Cleanup: cleanup, launch: launch, Launch: func(ctx context.Context, argv []string, start func(func() error) error) Result {
+		return launch(ctx, argv, runTestsWall, nil, start)
 	}}, nil
 }
 
 func recoverRunTestsLinux(home string, p Plan) error {
 	prefix := "arclet-c9-" + runTestsHomeTag(home) + "-"
-	if p.Profile != Profile || !runTestsBootID.MatchString(p.Boot) || !strings.HasPrefix(p.Leaf, prefix) ||
+	if p.Profile != Profile && p.Profile != ShellProfile || !runTestsBootID.MatchString(p.Boot) || !strings.HasPrefix(p.Leaf, prefix) ||
 		!runTestsLeafID.MatchString(strings.TrimPrefix(p.Leaf, prefix)) || p.Inode == 0 || p.ParentInode == 0 {
 		return ErrCleanup
 	}
@@ -349,7 +360,7 @@ func runTestsTrustedExecutable(path string) bool {
 	return info.Sys().(*syscall.Stat_t).Uid == 0
 }
 
-func launchRunTestsLinux(ctx context.Context, c *Config, leaf *os.File, cleanup func() error, argv []string, start func(func() error) error) (result Result) {
+func launchRunTestsLinux(ctx context.Context, c *Config, leaf *os.File, cleanup func() error, argv []string, wall time.Duration, capture *shellCapture, start func(func() error) error) (result Result) {
 	result.Status = "launcher_failed"
 	defer func() {
 		if cleanup() != nil {
@@ -359,11 +370,19 @@ func launchRunTestsLinux(ctx context.Context, c *Config, leaf *os.File, cleanup 
 	if !runTestsTrustedExecutable(runTestsBwrap) || !runTestsTrustedExecutable("/usr/bin/prlimit") {
 		return result
 	}
-	for _, template := range c.templates {
-		name := template.argv[0]
+	trusted := func(name string) bool {
 		resolved, err := filepath.EvalSymlinks(name)
-		if err != nil || !strings.HasPrefix(resolved, "/usr/bin/") || !runTestsTrustedExecutable(resolved) {
+		return err == nil && strings.HasPrefix(resolved, "/usr/bin/") && runTestsTrustedExecutable(resolved)
+	}
+	if c.shell {
+		if !trusted("/bin/sh") {
 			return result
+		}
+	} else {
+		for _, template := range c.templates {
+			if !trusted(template.argv[0]) {
+				return result
+			}
 		}
 	}
 	args := []string{"--unshare-all", "--unshare-user", "--disable-userns", "--uid", "65534", "--gid", "65534", "--cap-drop", "ALL",
@@ -386,15 +405,20 @@ func launchRunTestsLinux(ctx context.Context, c *Config, leaf *os.File, cleanup 
 		if err != nil {
 			return result
 		}
+		writable := c.shell && bind[1] == "/workspace"
 		if bind[1] != runTestsGuestPath {
 			info, err := f.Stat()
 			if err != nil || bind[1] == "/workspace" && !os.SameFile(info, c.workspaceID) ||
-				!runTestsSafeBind(f, bind[0], c.protected, bind[1] != "/workspace") {
+				!runTestsSafeBind(f, bind[0], c.protected, bind[1] != "/workspace", writable, c.key) {
 				f.Close()
 				return result
 			}
 		}
-		args = append(args, "--ro-bind-fd", strconv.Itoa(3+len(inputs)), bind[1])
+		option := "--ro-bind-fd"
+		if writable {
+			option = "--bind-fd"
+		}
+		args = append(args, option, strconv.Itoa(3+len(inputs)), bind[1])
 		inputs = append(inputs, f)
 	}
 	readStatus, writeStatus, err := os.Pipe()
@@ -412,7 +436,11 @@ func launchRunTestsLinux(ctx context.Context, c *Config, leaf *os.File, cleanup 
 	inputs = append(inputs, writeStatus, readRelease)
 	// Review M1: bwrap's synthetic / and /dev are unsized tmpfs; only the 256 MiB /tmp stays writable.
 	args = append(args, "--remount-ro", "/", "--remount-ro", "/dev")
-	args = append(args, "--", "/usr/bin/prlimit", "--core=0:0", "--", runTestsGuestPath, "_run-tests-guest-v1")
+	guest := "_run-tests-guest-v1"
+	if c.shell {
+		guest = shellGuest
+	}
+	args = append(args, "--", "/usr/bin/prlimit", "--core=0:0", "--", runTestsGuestPath, guest)
 	if argv != nil {
 		args = append(args, argv...)
 	}
@@ -426,6 +454,18 @@ func launchRunTestsLinux(ctx context.Context, c *Config, leaf *os.File, cleanup 
 	cmd.Env = []string{"PATH=/usr/bin:/bin", "LC_ALL=C"}
 	cmd.SysProcAttr = &syscall.SysProcAttr{UseCgroupFD: true, CgroupFD: int(leaf.Fd())}
 	cmd.ExtraFiles, cmd.Stdout, cmd.Stderr = inputs, writeOutput, writeOutput
+	var tail runTestsTail
+	var stdout io.Writer = &tail
+	var readErr, writeErr *os.File
+	if capture != nil {
+		readErr, writeErr, err = os.Pipe()
+		if err != nil {
+			return result
+		}
+		defer readErr.Close()
+		defer writeErr.Close()
+		cmd.Stderr, stdout = writeErr, &capture.stdout
+	}
 	var started time.Time
 	if err := start(func() error {
 		if ctx.Err() != nil {
@@ -452,18 +492,28 @@ func launchRunTestsLinux(ctx context.Context, c *Config, leaf *os.File, cleanup 
 	readRelease.Close()
 	wait := make(chan error, 1)
 	go func() { wait <- cmd.Wait() }()
-	var tail runTestsTail
-	drained := make(chan error, 1)
-	go func() { _, err := io.Copy(&tail, readOutput); drained <- err }()
-	timer := time.NewTimer(max(0, time.Until(started.Add(runTestsWall))))
+	drained := make(chan error, 2)
+	go func() { _, err := io.Copy(stdout, readOutput); drained <- err }()
+	if capture != nil {
+		writeErr.Close()
+		go func() { _, err := io.Copy(&capture.stderr, readErr); drained <- err }()
+	}
+	wallDeadline := started.Add(wall)
+	timer := time.NewTimer(max(0, time.Until(wallDeadline)))
 	defer timer.Stop()
 	var ready [1]byte
 	if result.Status != "interrupted" {
-		_ = readStatus.SetReadDeadline(time.Now().Add(3 * time.Second))
+		readyDeadline := time.Now().Add(3 * time.Second)
+		if capture != nil && wallDeadline.Before(readyDeadline) {
+			readyDeadline = wallDeadline
+		}
+		_ = readStatus.SetReadDeadline(readyDeadline)
 		stopRead := context.AfterFunc(ctx, func() { _ = readStatus.SetReadDeadline(time.Now()) })
 		_, err := io.ReadFull(readStatus, ready[:])
 		stopRead()
-		if err != nil || ready[0] != 'Q' {
+		if capture != nil && !time.Now().Before(wallDeadline) {
+			result.Status = "timeout"
+		} else if err != nil || ready[0] != 'Q' {
 			result.Status = "launcher_failed"
 			if err == nil && ready[0] == 'L' {
 				result.Status = "limits_failed"
@@ -476,10 +526,16 @@ func launchRunTestsLinux(ctx context.Context, c *Config, leaf *os.File, cleanup 
 			if ctx.Err() != nil || !c.Current() {
 				return ErrNotStarted
 			}
+			if capture != nil && !time.Now().Before(wallDeadline) {
+				result.Status = "timeout"
+				return ErrNotStarted
+			}
 			_, err := writeRelease.Write([]byte{'R'})
 			return err
 		}); err != nil {
-			result.Status = "interrupted"
+			if result.Status != "timeout" {
+				result.Status = "interrupted"
+			}
 		} else {
 			result.Status = "running"
 		}
@@ -512,18 +568,29 @@ func launchRunTestsLinux(ctx context.Context, c *Config, leaf *os.File, cleanup 
 		}
 	}
 	_ = readOutput.SetReadDeadline(deadline)
-	select {
-	case err := <-drained:
-		if err != nil {
+	streams := 1
+	if capture != nil {
+		_ = readErr.SetReadDeadline(deadline)
+		streams++
+	}
+	drainTimer := time.NewTimer(max(0, time.Until(deadline)))
+	defer drainTimer.Stop()
+	for range streams {
+		select {
+		case err := <-drained:
+			if err != nil {
+				return Result{Status: "cleanup_unverified"}
+			}
+		case <-drainTimer.C:
 			return Result{Status: "cleanup_unverified"}
 		}
-	case <-time.After(max(0, time.Until(deadline))):
-		return Result{Status: "cleanup_unverified"}
 	}
 	if result.Status != "running" && result.Status != "timeout" {
 		return result
 	}
-	result.Output, result.Truncated = tail.output()
+	if capture == nil {
+		result.Output, result.Truncated = tail.output()
+	}
 	if result.Status == "timeout" {
 		return result
 	}
@@ -552,11 +619,12 @@ func launchRunTestsLinux(ctx context.Context, c *Config, leaf *os.File, cleanup 
 	return result
 }
 
-func runTestsGuestLinux(argv []string) int {
+func runTestsGuestLinux(args []string) int {
+	writable, argv := args[0] == shellGuest, args[1:]
 	// Refuse the internal command when invoked outside the assembled profile.
 	// Keep only the two handshake FDs until the test is released.
 	if unix.CloseRange(3, runTestsStatusFD-1, 0) != nil || unix.CloseRange(runTestsReleaseFD+1, 1<<32-1, 0) != nil ||
-		!runTestsGuestMounts() {
+		!runTestsGuestMounts(writable) {
 		return 125
 	}
 	defer unix.Close(runTestsStatusFD)
@@ -618,7 +686,7 @@ func runTestsGuestLinux(argv []string) int {
 	return ws.ExitStatus()
 }
 
-func runTestsGuestMounts() bool {
+func runTestsGuestMounts(writable bool) bool {
 	if os.Getuid() != 65534 || os.Getgid() != 65534 || os.Getpid() != 2 {
 		return false
 	}
@@ -630,7 +698,7 @@ func runTestsGuestMounts() bool {
 		return false
 	}
 	var w, tmp, root unix.Statfs_t
-	if unix.Statfs("/workspace", &w) != nil || w.Flags&unix.ST_RDONLY == 0 || unix.Statfs("/tmp", &tmp) != nil ||
+	if unix.Statfs("/workspace", &w) != nil || (w.Flags&unix.ST_RDONLY == 0) != writable || unix.Statfs("/tmp", &tmp) != nil ||
 		tmp.Type != unix.TMPFS_MAGIC || uint64(tmp.Bsize)*tmp.Blocks != runTestsScratch || unix.Statfs("/", &root) != nil || root.Type != unix.TMPFS_MAGIC || root.Flags&unix.ST_RDONLY == 0 {
 		return false
 	}
@@ -654,7 +722,11 @@ func runTestsGuestMounts() bool {
 				return false
 			}
 		case "/tmp", "/dev/null", "/dev/zero", "/dev/full", "/dev/random", "/dev/urandom", "/dev/tty", "/dev/pts", "/proc":
-		case "/usr/bin", "/usr/lib", "/usr/lib64", "/workspace", runTestsGuestPath:
+		case "/workspace":
+			if writable && !strings.HasPrefix(fields[5], "rw,") || !writable && !strings.HasPrefix(fields[5], "ro,") {
+				return false
+			}
+		case "/usr/bin", "/usr/lib", "/usr/lib64", runTestsGuestPath:
 			if !strings.HasPrefix(fields[5], "ro,") {
 				return false
 			}

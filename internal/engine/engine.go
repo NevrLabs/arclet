@@ -118,6 +118,7 @@ type Engine struct {
 	// Workspace is bound at startup independently of the tool registry.
 	Workspace WorkspaceBinding
 	runTests  *runTestsRegistration // bound at startup with the workspace
+	shell     *shellRegistration
 	writes    *workspaceWrites
 
 	ContextTokens int            // zero uses the default; set before admitting work
@@ -1634,8 +1635,8 @@ func (e *Engine) approvalInstall(cp []byte) (variant string, authorized bool) {
 		if json.Unmarshal(c.Operation, &p) != nil {
 			return toolCallFormat, false
 		}
-		tool, known, _ := e.registeredTool(p.Tool)
-		return toolCallFormat, known && managedToolPolicy(p.Tool) && matchesToolOffer(p.Authority, tool.authority())
+		tool, known, mcp := e.registeredTool(p.Tool)
+		return toolCallFormat, known && managedToolPolicy(p.Tool) && matchesToolOffer(p.Authority, e.toolAuthority(p.Tool, tool, mcp))
 	}
 	if !workspace.WriteVariant(c.Operation) {
 		return "", true

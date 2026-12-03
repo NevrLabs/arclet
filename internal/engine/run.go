@@ -16,6 +16,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/NevrLabs/arclet/internal/memory"
+	"github.com/NevrLabs/arclet/internal/sandbox"
 	"github.com/NevrLabs/arclet/internal/workspace"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -540,7 +541,7 @@ func reservedToolName(name string) bool {
 func (e *Engine) CheckMCPTools(next map[string]Tool) error {
 	decls := make([]any, 0, len(next))
 	for name, tool := range next {
-		if _, exists := e.Tools[name]; exists || reservedToolName(name) || workspace.IsWrite(name) {
+		if _, exists := e.Tools[name]; exists || reservedToolName(name) || workspace.IsWrite(name) || name == shellName {
 			return errors.New("mcp tool alias collision")
 		}
 		decls = append(decls, toolDeclaration(name, tool.Description, tool.Schema))
@@ -553,7 +554,7 @@ func (e *Engine) CheckMCPTools(next map[string]Tool) error {
 	for name, t := range e.Tools {
 		write := e.writeRegistration(name, false) != nil
 		if !reservedToolName(name) && (!workspace.IsWrite(name) || write) && t.Schema != nil &&
-			(t.Run != nil || write || name == runTestsName && e.runTests != nil && t.Scope != "") {
+			(t.Run != nil || write || name == runTestsName && e.runTests != nil && t.Scope != "" || name == shellName && e.shell != nil && t.Scope != "") {
 			ordinary++
 		}
 	}
@@ -659,7 +660,13 @@ func (l *Lease) runTool(ctx context.Context, t *task) (Outcome, error) {
 	}
 	turnChild := t.parent != nil
 	managed := turnChild && managedToolPolicy(in.Tool)
-	allowed := known && (!turnChild && !mcp && !tool.TurnOnly || turnChild && matchesToolOffer(in.Authority, tool.authority()))
+	shell := l.e.shell
+	if mcp || in.Tool != shellName {
+		shell = nil
+	}
+	allowed := known && (!turnChild && !mcp && !tool.TurnOnly || turnChild && matchesToolOffer(in.Authority, l.e.toolAuthority(in.Tool, tool, mcp)))
+	var shellWork shellAttempt
+	defer shellWork.cleanup()
 	drain := func() (Outcome, error) { return Outcome{kind: outNoop}, l.drainAttempt(ctx, t, nil) }
 	if mcp && l.draining.Load() {
 		return drain()
@@ -725,8 +732,17 @@ func (l *Lease) runTool(ctx context.Context, t *task) (Outcome, error) {
 		if tool.MCPNoReplay {
 			intentReplay = "unsafe" // keep the approval policy, but never retry an HTTP intent
 		}
+		var intentArgs any = nullJSON(in.Args)
+		if shell != nil {
+			var p sandbox.Plan
+			p, refusal = shellWork.prepare(shell, l.draining.Load(), in, tool)
+			if shellWork.job == nil {
+				return nil
+			}
+			intentArgs = p
+		}
 		_, err = tx.Exec(ctx, `INSERT INTO arclet_core.intent(task_id, tool, tool_version, replay, args, op_key)
-			VALUES ($1,$2,$3,$4,$5,$6)`, t.id, in.Tool, tool.Version, intentReplay, nullJSON(in.Args), opKey)
+			VALUES ($1,$2,$3,$4,$5,$6)`, t.id, in.Tool, tool.Version, intentReplay, intentArgs, opKey)
 		return err
 	})
 	if err != nil {
@@ -739,6 +755,15 @@ func (l *Lease) runTool(ctx context.Context, t *task) (Outcome, error) {
 		return drain()
 	}
 	if replay {
+		if shell != nil {
+				if err := shell.recover(ctx, l.e, t.id); err != nil {
+					if errors.Is(err, sandbox.ErrCleanup) {
+						return Done(map[string]string{"error": "cleanup_unverified"}), nil
+					}
+					return Outcome{}, err
+				}
+				return Done(json.RawMessage(interruptedResult)), nil
+			}
 		compatible := tool.Version == storedVer || (!mcp && tool.CompatibleWith != nil && tool.CompatibleWith(storedVer))
 		if !allowed || !validArgs || ask || managed && t.phase != 0 || storedReplay != "safe" || tool.replay() != "safe" || !compatible || mcp && !sameIntent {
 			return Done(json.RawMessage(interruptedResult)), nil
@@ -757,6 +782,9 @@ func (l *Lease) runTool(ctx context.Context, t *task) (Outcome, error) {
 	}
 	if ctx.Err() != nil {
 		return Outcome{}, context.Cause(ctx)
+	}
+	if shell != nil {
+		return l.runShellJob(ctx, t, in, tool, &shellWork)
 	}
 	callCtx := ctx
 	if mcp {

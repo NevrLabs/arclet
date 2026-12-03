@@ -84,7 +84,7 @@ func toolDecision(rules []ToolRule, name string, tool Tool, mcp bool) string {
 		return ToolApproved
 	}
 	decision := ToolApproved
-	if mcp && tool.replay() == "unsafe" {
+	if name == shellName || mcp && tool.replay() == "unsafe" {
 		decision = ToolAsk
 	}
 	best := 0
