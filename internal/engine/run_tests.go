@@ -291,13 +291,14 @@ func (e *Engine) RegisterRunTests(ctx context.Context, file, workspace, home str
 	if runTestsLinux.qualify != nil {
 		if file != "" {
 			if c, err := loadRunTestsConfig(file, workspace, home, sockets); err == nil {
-				// Bind to precisely the root pinned by the gateway's read tools.
+				// Require the pinned root and an install-bound scope.
 				st, ok := c.workspaceID.Sys().(*syscall.Stat_t)
 				host, hostErr := os.Hostname()
-				read := e.Tools["read_file"].Scope
-				if ok && hostErr == nil && strings.HasPrefix(read, fmt.Sprintf("%q:%d:%d:", host, st.Dev, st.Ino)) {
+				binding := e.Workspace
+				if ok && hostErr == nil && os.SameFile(binding.Root, c.workspaceID) &&
+					strings.HasPrefix(binding.Scope, fmt.Sprintf("%q:%d:%d:", host, st.Dev, st.Ino)) {
 					r.config = c
-					scope = callDigest(read + "\x00" + c.digest + "\x00" + runTestsProfile)
+					scope = callDigest(binding.Scope + "\x00" + c.digest + "\x00" + runTestsProfile)
 				}
 			}
 		}
