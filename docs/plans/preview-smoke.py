@@ -334,7 +334,8 @@ class Provider(http.server.BaseHTTPRequestHandler):
     def tool_turn(self, req):
         """Step 1 asks for two reads (one escapes the workspace); step 2 must carry both results."""
         messages = req['messages']
-        if sorted(t['function']['name'] for t in req.get('tools', [])) != ['edit_file', 'list_dir', 'read_file', 'search', 'write_file']:
+        expected = ['edit_file', 'list_dir', 'read_file', 'search', 'session_read', 'session_send', 'session_start', 'write_file']
+        if sorted(t['function']['name'] for t in req.get('tools', [])) != expected:
             self.send_error(400)
             return
         if len(messages) == 1:
