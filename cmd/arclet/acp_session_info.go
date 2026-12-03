@@ -181,11 +181,7 @@ func readSessionStatus(w http.ResponseWriter, r *http.Request, e *engine.Engine)
 		http.Error(w, "invalid session status request", http.StatusBadRequest)
 		return
 	}
-	used, size, err := e.ContextUsage(r.Context(), session)
-	if err != nil {
-		http.Error(w, "cannot read session status", http.StatusServiceUnavailable)
-		return
-	}
+	used, size := e.ContextUsage(session)
 	tools, err := e.SessionToolCount(r.Context(), session)
 	if err != nil {
 		http.Error(w, "cannot read session status", http.StatusServiceUnavailable)

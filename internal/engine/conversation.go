@@ -1334,6 +1334,12 @@ func (l *Lease) runTurn(ctx context.Context, t *task) error {
 	}
 	messages = append(messages, user(note))
 	messages = append(messages, st.Msgs...)
+	if rev.id != 0 {
+		ok, err := l.recordContext(ctx, t, contextEvent{disposition: "context_used", reason: "dispatch", revision: &rev.id})
+		if err != nil || !ok {
+			return err
+		}
+	}
 	if l.draining.Load() {
 		return l.drainAttempt(ctx, t, nil)
 	}
@@ -1350,15 +1356,10 @@ func (l *Lease) runTurn(ctx context.Context, t *task) error {
 			"estimate": estimate, "limit": policy.Tokens,
 		})
 	}
-	// Record the dispatched projection with its estimate so a reader can meter
-	// context. Every dispatch records, not only one over a summary revision.
-	var revision *int64
-	if rev.id != 0 {
-		revision = &rev.id
-	}
-	recorded, err := l.recordContext(ctx, t, contextEvent{disposition: "context_used", reason: "dispatch", revision: revision, after: &estimate})
-	if err != nil || !recorded {
-		return err
+	// Meter the dispatched projection for the ACP context meter. It is advisory
+	// and in-process, and only the user-facing root turn sets it.
+	if t.kind == TurnKind && t.parent == nil {
+		l.e.recordUsage(l.Session, estimate, policy.Tokens)
 	}
 	return l.streamModel(modelContext(ctx, policy, profile, request, messages), opener, t, request, func(text string, raw json.RawMessage) error {
 		var calls []toolCall

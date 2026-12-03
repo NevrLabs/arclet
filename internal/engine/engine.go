@@ -124,6 +124,10 @@ type Engine struct {
 	InputProfile  *InputProfile  // immutable operator-installed route; nil means text only
 	standing      *memoryInstall // bound by the standalone gateway before workers start
 
+	// Advisory last-dispatch context meter, kept in-process (see recordUsage).
+	usageMu sync.Mutex
+	usage   map[string]sessionUsage
+
 	// EditorReady waits for local holder confirmation of a picked root and
 	// returns its original deadline, or zero. Set before starting workers.
 	EditorReady func(context.Context, string, int64) time.Time

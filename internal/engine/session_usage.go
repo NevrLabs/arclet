@@ -2,32 +2,32 @@ package engine
 
 import (
 	"context"
-	"encoding/json"
-	"errors"
-
-	"github.com/jackc/pgx/v5"
 )
+
+// sessionUsage is the last dispatched projection of one session.
+type sessionUsage struct{ used, size int }
+
+// recordUsage keeps the estimate the A6 estimator measured for the dispatched
+// root turn. It is an in-process meter: a restart forgets it until the
+// session's next turn, and the value never gates dispatch.
+func (e *Engine) recordUsage(session string, used, size int) {
+	e.usageMu.Lock()
+	defer e.usageMu.Unlock()
+	if e.usage == nil {
+		e.usage = make(map[string]sessionUsage)
+	}
+	e.usage[session] = sessionUsage{used, size}
+}
 
 // ContextUsage reports the estimate of the last dispatched request for the
 // session and the budget it was measured against. Both come from the A6
 // estimator (contextEstimate: one token per compact JSON byte plus framing),
 // so they are an estimate, not a tokenizer count.
-func (e *Engine) ContextUsage(ctx context.Context, session string) (used, size int, err error) {
-	var policy json.RawMessage
-	err = e.Pool.QueryRow(ctx, `SELECT coalesce(after_estimate,0), policy FROM arclet_core.context_event
-		WHERE session_id=$1 AND disposition='context_used'
-		ORDER BY root_task_id DESC, attempt_no DESC LIMIT 1`, session).Scan(&used, &policy)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return 0, 0, nil
-	}
-	if err != nil {
-		return 0, 0, err
-	}
-	p := defaultContextPolicy()
-	if json.Unmarshal(policy, &p) != nil || !p.valid() {
-		p = defaultContextPolicy()
-	}
-	return used, p.Tokens, nil
+func (e *Engine) ContextUsage(session string) (used, size int) {
+	e.usageMu.Lock()
+	defer e.usageMu.Unlock()
+	u := e.usage[session]
+	return u.used, u.size
 }
 
 // SessionToolCount counts the tools the session's next ordinary turn offers.
