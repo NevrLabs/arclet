@@ -111,3 +111,17 @@ Slices 2–4 each leave the tree shippable. Slices 5 and 6 wait on §8.6 and §8
 6. **Model-output streaming (slice 5).** Line-framed protection adds up to one line of latency. Accept, or drop slice 5 as provider-origin risk only?
 7. **PII timing (slice 6).** Are `+62` phone and NIK/NPWP required before the Terminus cutover, or is the credential class enough for v1?
 8. **Operator extras.** Is an owner-only file of additional exact values needed for keys that appear in old transcripts but are not in the store?
+
+## 9. Owner decisions v1.1 (2026-12-04): binding over §8
+
+1. **G11 = SR-10.** G11 is the label in the owner's feature map (outside the repo); same item.
+2. **Inventory failure:** refuse startup and withhold, as chosen. No keyless-local exception.
+3. **Placeholders:** plain class markers `[REDACTED:secret]` / `[REDACTED:credential]`. No keyed tags.
+4. **Pre-cutover rows:** accepted with rotation. Seam D already protects everything sent to the model; no rewrite or retention tool. Document the residual in the release notes (operators rotate any credential known to sit in old transcripts).
+5. **Short stored secrets:** report, as chosen.
+6. **Slice 5 (model-output streaming): deferred.** After slices 2–4 no ingress secret reaches the model, so model output is a provider-origin risk only. Reopen if a measured leak appears.
+7. **Slice 6 (PII): deferred past the Terminus cutover.** The credential class is v1.
+8. **Operator extras file: no.** Old keys belong in the secret store, or get rotated.
+
+Build scope = slices 1–4. Re-derive every range from current `origin/main` (≥ `e07f90a`, which edits `submitTx`) before the fixture freeze.
+
