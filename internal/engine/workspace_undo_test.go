@@ -19,22 +19,13 @@ func TestWorkspaceUndo(t *testing.T) {
 		mode    = os.FileMode(0640)
 		session = "undo"
 	)
-	for _, scenario := range []string{"restore_and_card", "changed_post_stamp", "superseded"} {
+	for _, scenario := range []string{"restore_and_card", "changed_post_stamp", "superseded", "created_file"} {
 		t.Run(scenario, func(t *testing.T) {
 			ctx := t.Context()
-			e := newEngine(t, newDB(t), "workspace-undo", fastLimits())
-			fixture, root, home := workspaceBindingFixture(t)
-			e.Workspace = fixture.Workspace
-			must(t, os.Chmod(home, 0700))
-			must(t, e.BindStandingMemory(ctx, home, func() bool { return false }))
-			closeRoot, err := e.RegisterWorkspaceWrites(root, func() bool { return true }, nil)
-			must(t, err)
-			t.Cleanup(func() { must(t, closeRoot()) })
+			e, root, home := newWorkspaceWriteTestEngine(t, true, nil)
 			must(t, e.CreateSession(ctx, session))
 
 			target := filepath.Join(root, name)
-			must(t, os.WriteFile(target, []byte(before), mode))
-			must(t, os.Chmod(target, mode))
 			assertFile := func(want string) os.FileInfo {
 				t.Helper()
 				got, err := os.ReadFile(target)
@@ -63,6 +54,33 @@ func TestWorkspaceUndo(t *testing.T) {
 				wantJSON(t, e, child, `{"status":"written"}`)
 				return root, child
 			}
+			if scenario == "created_file" {
+				_, child := drive("r1", "write_file", `{"path":"note.txt","content":"created\n"}`)
+				got, err := os.ReadFile(target)
+				must(t, err)
+				wantEq(t, "created bytes", string(got), "created\n")
+				key := fmt.Sprintf("%s:%d", session, child)
+				wantEq(t, "absent pre-image", q[bool](t, e, `SELECT i.task_id=$2 AND i.args->>'format'='workspace-auto-write/v1'
+					AND u.path=$3 AND u.disposition='applied' AND u.pre_absent AND u.pre_bytes IS NULL
+					AND u.pre_mode IS NULL AND u.pre_uid IS NULL AND u.pre_gid IS NULL AND u.pre_stamp IS NULL
+					FROM arclet_core.workspace_undo u JOIN arclet_core.intent i USING (op_key) WHERE u.op_key=$1`, key, child, name), true)
+
+				must(t, e.UndoWorkspaceWrite(ctx, home, key, child))
+				if _, err := os.Lstat(target); !errors.Is(err, os.ErrNotExist) {
+					t.Fatalf("stat after undo = %v, want absent", err)
+				}
+				if err := e.UndoWorkspaceWrite(ctx, home, key, child); !errors.Is(err, errUndoRefused) {
+					t.Fatalf("second undo = %v, want workspace undo refusal", err)
+				}
+				if _, err := os.Lstat(target); !errors.Is(err, os.ErrNotExist) {
+					t.Fatalf("stat after refused undo = %v, want absent", err)
+				}
+				wantEq(t, "undo disposition", q[string](t, e, `SELECT disposition FROM arclet_core.workspace_undo WHERE op_key=$1`, key), "restored")
+				return
+			}
+
+			must(t, os.WriteFile(target, []byte(before), mode))
+			must(t, os.Chmod(target, mode))
 			rootTask, child := drive("r1", "edit_file", `{"path":"note.txt","old_string":"before","new_string":"after"}`)
 			post := assertFile(after)
 			key := fmt.Sprintf("%s:%d", session, child)
