@@ -28,7 +28,7 @@ const projectionRefusal = "redaction_unavailable"
 func TestModelRequestRedaction(t *testing.T) {
 	for _, route := range []string{"default", "named"} {
 		t.Run(route, func(t *testing.T) {
-			ctx, cancel := context.WithTimeout(t.Context(), 50*time.Second)
+			ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
 			defer cancel()
 			dsn := registryDB(t)
 			pool, err := engine.Connect(ctx, dsn, engine.DefaultLimits)
@@ -51,7 +51,9 @@ func TestModelRequestRedaction(t *testing.T) {
 				posts <- string(body)
 				w.Header().Set("Content-Type", "text/event-stream")
 				post := string(body)
-				var req struct{ Messages []struct{ Role, Content json.RawMessage } }
+				var req struct {
+					Messages []struct{ Content json.RawMessage }
+				}
 				if json.Unmarshal(body, &req) != nil || len(req.Messages) == 0 {
 					t.Error("provider received malformed request")
 					return
@@ -126,7 +128,14 @@ func TestModelRequestRedaction(t *testing.T) {
 			done := make(chan error, 1)
 			gatewayCtx, stop := context.WithCancel(ctx)
 			go func() { done <- run(gatewayCtx, []string{"serve"}, nil, io.Discard) }()
-			defer func() { stop(); stepMust(t, <-done) }()
+			stopGateway := func() {
+				if stop != nil {
+					stop()
+					stop = nil
+					stepMust(t, <-done)
+				}
+			}
+			defer stopGateway()
 			client, err := gatewayClient()
 			stepMust(t, err)
 			defer client.CloseIdleConnections()
@@ -166,7 +175,7 @@ func TestModelRequestRedaction(t *testing.T) {
 					t.Fatalf("setup: read_file did not reach the resumed POST (result %q, posts %d)", got.Error, len(body))
 				}
 				mask(t, body[0], "read fixture", "declaration-neutral [REDACTED:secret]")
-				mask(t, body[1], "file-neutral [REDACTED:secret] [REDACTED:credential]", `"tool_call_id":"fixture-call"`, `\"path\":\"[REDACTED:secret]\"`)
+				mask(t, body[1], "file-neutral [REDACTED:secret] [REDACTED:credential]", `"tool_call_id":"fixture-call"`, `"id":"fixture-call"`, `\"path\":\"[REDACTED:secret]\"`)
 				var intact bool
 				stepMust(t, pool.QueryRow(ctx, `SELECT checkpoint::text LIKE '%sample%' AND (checkpoint->'offered') ? 'read_file' FROM arclet_core.task WHERE session_id='file' AND kind='turn'`).Scan(&intact))
 				if !intact {
@@ -282,6 +291,8 @@ func TestModelRequestRedaction(t *testing.T) {
 						"growth":   projectionReplay(fmt.Sprintf(`{"text":%q}`, strings.Repeat(projectionValue, 1000))),
 						"oversize": `{"messages":[{"role":"user","content":"` + strings.Repeat("x", 8<<20) + `"}]}`,
 						"depth":    projectionReplay(strings.Repeat("[", 33) + `0` + strings.Repeat("]", 33)),
+						"outer-depth": `{"messages":[{"role":"user","content":"neutral"}],"tools":[{"type":"function","function":{"name":"fixture","parameters":` + strings.Repeat("[", 33) + `0` + strings.Repeat("]", 33) + `}}]}`,
+						"output-cap": `{"messages":[{"role":"user","content":"` + strings.Repeat(projectionValue, 530000) + `"}]}`,
 					} {
 						t.Run(name, func(t *testing.T) {
 							stepMust(t, e.CreateSession(ctx, "legacy"))
@@ -301,6 +312,22 @@ func TestModelRequestRedaction(t *testing.T) {
 					}
 				})
 			}
+			t.Run("assignment-escapes", func(t *testing.T) {
+				payload := `{"password":"synthetic42Value"}`
+				for depth := range 4 {
+					got := send(t, fmt.Sprint("shape-", depth), "first", "escaped-neutral "+payload)
+					body := drain()
+					if got.Text != "fixture answer" || len(body) != 1 {
+						t.Fatalf("setup: no assignment POST at depth %d", depth)
+					}
+					mask(t, body[0], "escaped-neutral", "[REDACTED:credential]")
+					if strings.Contains(body[0], "synthetic42Value") {
+						t.Errorf("assignment leaked at escape depth %d", depth)
+					}
+					encoded, _ := json.Marshal(payload)
+					payload = string(encoded[1 : len(encoded)-1])
+				}
+			})
 			failedSummary := func(t *testing.T, session, disposition, reason string) {
 				t.Helper()
 				got := send(t, session, "first", "compact fixture")
@@ -332,6 +359,30 @@ func TestModelRequestRedaction(t *testing.T) {
 					t.Errorf("missing inventory refusal: result %q, POSTs %d", got.Error, len(body))
 				}
 				failedSummary(t, "corrupt-summary", "context_compaction_failed", projectionRefusal)
+			})
+			t.Run("startup-inventory", func(t *testing.T) {
+				stopGateway()
+				path := filepath.Join(home, "gateway.sock")
+				if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+					t.Fatal(err)
+				}
+				refuse := func() {
+					t.Helper()
+					startup, cancel := context.WithTimeout(ctx, time.Second)
+					defer cancel()
+					if err := run(startup, []string{"serve"}, nil, io.Discard); err == nil || err.Error() != projectionRefusal {
+						t.Errorf("startup did not refuse the inventory: %v", err)
+					}
+					if _, err := os.Lstat(path); !os.IsNotExist(err) || len(drain()) != 0 {
+						t.Error("startup exposed a socket or dispatched a model request")
+					}
+				}
+				refuse() // invalid standby envelope
+				_, err := pool.Exec(ctx, `UPDATE arclet_core.secrets SET sealed=set_byte(sealed,0,get_byte(sealed,0)#1) WHERE name='standby'`)
+				stepMust(t, err)
+				_, err = pool.Exec(ctx, `INSERT INTO arclet_core.secrets SELECT 'overflow-'||i, sealed, provider_origin FROM arclet_core.secrets CROSS JOIN generate_series(1,124) i WHERE name='standby'`)
+				stepMust(t, err)
+				refuse() // oversized inventory
 			})
 		})
 	}
