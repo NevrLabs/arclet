@@ -789,7 +789,7 @@ func (l *Lease) workspaceFence(ctx context.Context, tx pgx.Tx, t *task, in toolI
 	if !current || ctx.Err() != nil || l.ctx.Err() != nil {
 		return ErrFenced
 	}
-	tool, known := l.e.registeredTool(in.Tool)
+	tool, known, _ := l.e.registeredTool(in.Tool)
 	if !known || tool.write == nil || !tool.write.enabled() || tool.authority() != plan.Authority || l.draining.Load() {
 		return ErrFenced
 	}
@@ -865,7 +865,7 @@ func (l *Lease) resumeWorkspaceWrite(ctx context.Context, t *task, in toolInput)
 	if string(t.sigval) != `"allow_once"` || !review.Complete {
 		return finish(badPlan)
 	}
-	tool, known := l.e.registeredTool(in.Tool)
+	tool, known, _ := l.e.registeredTool(in.Tool)
 	if !known || tool.write == nil || !tool.write.enabled() {
 		return finish(unconfirmed)
 	}

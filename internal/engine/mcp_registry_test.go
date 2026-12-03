@@ -19,7 +19,7 @@ func TestMCPRegistryRejectsStaleChildAuthority(t *testing.T) {
 				calls++
 				return "old", nil
 			})
-			old.MCPValidate = func(json.RawMessage) bool { return true }
+			old.ValidateArgs = func(json.RawMessage) bool { return true }
 			old.Scope = "old peer catalog"
 			next := old // Same declaration and version; only the catalog digest changes.
 			next.Scope = "new peer catalog"
@@ -71,7 +71,7 @@ func TestMCPRegistryWithdrawnCallSettlesInterrupted(t *testing.T) {
 	tool := schemaTool("safe", func(context.Context, json.RawMessage, string) (any, error) {
 		return nil, ErrMCPWithdrawn // the source was withdrawn before the pipe write
 	})
-	tool.MCPValidate = func(json.RawMessage) bool { return true }
+	tool.ValidateArgs = func(json.RawMessage) bool { return true }
 	tool.Scope = "peer catalog"
 	must(t, e.SetMCPTools(map[string]Tool{name: tool}))
 	e.Model = &toolModel{step: oneRound(callJSON("c1", name, "{}"))}

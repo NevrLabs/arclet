@@ -1131,7 +1131,7 @@ func (l *Lease) run(ctx context.Context, t *task) error {
 		if t.approvalWake() || t.phase != 0 {
 			return l.resumeWorkspaceWrite(ctx, t, writeInput)
 		}
-		tool, _ := l.e.registeredTool(writeInput.Tool)
+		tool, _, _ := l.e.registeredTool(writeInput.Tool)
 		out, err := l.prepareWorkspaceWrite(ctx, t, writeInput, tool)
 		if err != nil {
 			return err
@@ -1617,7 +1617,7 @@ func (e *Engine) approvalInstall(cp []byte) (variant string, authorized bool) {
 		if json.Unmarshal(c.Operation, &p) != nil {
 			return toolCallFormat, false
 		}
-		tool, known := e.registeredTool(p.Tool)
+		tool, known, _ := e.registeredTool(p.Tool)
 		return toolCallFormat, known && managedToolPolicy(p.Tool) && matchesToolOffer(p.Authority, tool.authority())
 	}
 	if !workspaceVariant(c.Operation) {
@@ -1627,7 +1627,7 @@ func (e *Engine) approvalInstall(cp []byte) (variant string, authorized bool) {
 	if json.Unmarshal(c.Operation, &plan) != nil {
 		return writeFormat, false
 	}
-	tool, _ := e.registeredTool(plan.Tool)
+	tool, _, _ := e.registeredTool(plan.Tool)
 	return writeFormat, tool.write != nil && tool.write.scope == plan.Scope && tool.authority() == plan.Authority &&
 		plan.Post.UID == uint32(os.Geteuid())
 }

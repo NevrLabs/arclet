@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
@@ -116,6 +117,33 @@ func SearchHistory(ctx context.Context, pool *pgxpool.Pool, home, query, session
 
 func validSearchArgs(query string, limit int) bool {
 	return ValidSearchQuery(query) && limit >= 1 && limit <= SearchMaxLimit
+}
+
+// BindHistorySearch captures the install identity after BindStandingMemory.
+func (e *Engine) BindHistorySearch(home string) (string, func(context.Context, string, int) ([]SearchHit, error), error) {
+	unavailable := errors.New("session search unavailable")
+	if e.standing == nil {
+		return "", nil, unavailable
+	}
+	scope := e.standing.scope
+	return scope, func(ctx context.Context, query string, limit int) ([]SearchHit, error) {
+		ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+		defer cancel()
+		if current, err := standingMemoryScope(home); err != nil || current != scope {
+			return nil, unavailable
+		}
+		// No session filter: even the current turn's committed prompt may match.
+		hits, err := searchHistoryScoped(ctx, e.Pool, scope, query, "", limit)
+		switch {
+		case errors.Is(ctx.Err(), context.DeadlineExceeded), errors.Is(err, ErrSearchTimeout):
+			return nil, ErrSearchTimeout
+		case errors.Is(err, errSearchNotIndexable):
+			return nil, errSearchNotIndexable
+		case err != nil:
+			return nil, unavailable
+		}
+		return hits, nil
+	}, nil
 }
 
 // Both callers validate their arguments and derive scope from install identity.
