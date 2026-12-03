@@ -99,6 +99,12 @@ const (
 )
 
 func objectField(parent field, obj map[string]any, key string) field {
+	// The adapter decodes some objects into structs (case-insensitively).
+	// Classify those aliases too, so a legacy spelling cannot bypass replay.
+	switch parent {
+	case requestField, messageField, callField, functionField:
+		key = strings.ToLower(key)
+	}
 	switch parent {
 	case requestField:
 		switch key {

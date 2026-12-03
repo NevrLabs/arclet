@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -21,7 +22,7 @@ import (
 	"github.com/NevrLabs/arclet/internal/secrets"
 )
 
-const projectionShape = "ghp_0123456789abcdefghij0123456789abcdef"
+var projectionShape = "ghp_" + strings.Repeat("Ab1", 12)
 const projectionValue = "sample/foo"
 const projectionRefusal = "redaction_unavailable"
 
@@ -177,12 +178,27 @@ func TestModelRequestRedaction(t *testing.T) {
 				mask(t, body[0], "read fixture", "declaration-neutral [REDACTED:secret]")
 				mask(t, body[1], "file-neutral [REDACTED:secret] [REDACTED:credential]", `"tool_call_id":"fixture-call"`, `"id":"fixture-call"`, `\"path\":\"[REDACTED:secret]\"`)
 				var intact bool
-				stepMust(t, pool.QueryRow(ctx, `SELECT checkpoint::text LIKE '%sample%' AND (checkpoint->'offered') ? 'read_file' FROM arclet_core.task WHERE session_id='file' AND kind='turn'`).Scan(&intact))
+				stepMust(t, pool.QueryRow(ctx, `SELECT (root.checkpoint->'offered') ? 'read_file'
+					AND root.checkpoint #>> '{msgs,0,tool_calls,0,function,arguments}' = $1
+					AND child.input #>> '{args,path}' = $2 AND strpos(child.result::text, $2) > 0
+					FROM arclet_core.task root JOIN arclet_core.task child ON child.parent_id=root.id
+					WHERE root.session_id='file' AND root.kind='turn' AND child.kind='tool'`, `{"path":"sample\/foo"}`, projectionValue).Scan(&intact))
 				if !intact {
 					t.Error("durable argument or offer was rewritten")
 				}
-				send(t, "native", "first", "history-neutral "+projectionValue)
+				prompt := "history-neutral " + projectionValue
+				send(t, "native", "first", prompt)
 				drain()
+				var storedPrompt string
+				var storedHash []byte
+				stepMust(t, pool.QueryRow(ctx, `SELECT task.input->>'prompt', submission.payload_hash
+					FROM arclet_core.submission JOIN arclet_core.task ON task.id=submission.task_id
+					WHERE submission.session_id='native' AND submission.request_id='first'`).Scan(&storedPrompt, &storedHash))
+				identity, _ := json.Marshal(prompt)
+				wantHash := sha256.Sum256(append([]byte("turn\x00"), identity...))
+				if storedPrompt != prompt || !bytes.Equal(storedHash, wantHash[:]) {
+					t.Error("projection changed the stored prompt or its admission identity")
+				}
 				send(t, "native", "second", "next fixture")
 				if body := drain(); len(body) != 1 {
 					t.Fatal("setup: no native-history POST")
@@ -284,15 +300,15 @@ func TestModelRequestRedaction(t *testing.T) {
 			if route == "default" {
 				t.Run("legacy", func(t *testing.T) {
 					for name, input := range map[string]string{
-						"positive": `{"messages":[{"role":"user","content":"legacy-neutral ` + projectionValue + `"}]}`,
-						"key":      projectionReplay(`{"sample\/foo":"neutral"}`),
-						"number":   projectionReplay(`{"n":12345678}`),
-						"invalid":  projectionReplay(`{"missing":}`),
-						"growth":   projectionReplay(fmt.Sprintf(`{"text":%q}`, strings.Repeat(projectionValue, 1000))),
-						"oversize": `{"messages":[{"role":"user","content":"` + strings.Repeat("x", 8<<20) + `"}]}`,
-						"depth":    projectionReplay(strings.Repeat("[", 33) + `0` + strings.Repeat("]", 33)),
+						"positive":    `{"messages":[{"role":"user","content":"legacy-neutral ` + projectionValue + `"}]}`,
+						"key":         projectionReplay(`{"sample\/foo":"neutral"}`),
+						"number":      projectionReplay(`{"n":12345678}`),
+						"invalid":     projectionReplay(`{"missing":}`),
+						"growth":      projectionReplay(fmt.Sprintf(`{"text":%q}`, strings.Repeat(projectionValue, 1000))),
+						"oversize":    `{"messages":[{"role":"user","content":"` + strings.Repeat("x", 8<<20) + `"}]}`,
+						"depth":       projectionReplay(strings.Repeat("[", 33) + `0` + strings.Repeat("]", 33)),
 						"outer-depth": `{"messages":[{"role":"user","content":"neutral"}],"tools":[{"type":"function","function":{"name":"fixture","parameters":` + strings.Repeat("[", 33) + `0` + strings.Repeat("]", 33) + `}}]}`,
-						"output-cap": `{"messages":[{"role":"user","content":"` + strings.Repeat(projectionValue, 530000) + `"}]}`,
+						"output-cap":  `{"messages":[{"role":"user","content":"` + strings.Repeat(projectionValue, 530000) + `"}]}`,
 					} {
 						t.Run(name, func(t *testing.T) {
 							stepMust(t, e.CreateSession(ctx, "legacy"))
