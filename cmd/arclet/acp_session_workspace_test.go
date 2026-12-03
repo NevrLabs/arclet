@@ -70,6 +70,18 @@ func newWorkspaceACP(t *testing.T) *workspaceACPFixture {
 				name, args = "search", `{"path":"same.txt","pattern":"project-"}`
 			case "edit":
 				name, args = "write_file", `{"path":"same.txt","content":"edited"}`
+			case "policy edit", "policy edit control":
+				name, args = "edit_file", `{"path":"same.txt","old_string":"project-B","new_string":"changed-B"}`
+				if prompt == "policy edit" {
+					args = `{"path":"same.txt","old_string":"project-A","new_string":"changed-A"}`
+				}
+				offered := false
+				for _, d := range req.Tools {
+					offered = offered || d.Function.Name == name
+				}
+				if offered != (prompt == "policy edit control") {
+					t.Errorf("edit_file offer for %s = %t", prompt, offered)
+				}
 			case "test default":
 				name, args = "run_tests", `{"name":"probe"}`
 				offered := false
