@@ -195,6 +195,11 @@ func (l *Lease) runTestsChild(ctx context.Context, t *task, in toolInput, tool T
 			if work.Err() != nil || l.ctx.Err() != nil || l.draining.Load() || r.blocked.Load() || !r.config.Current() {
 				return sandbox.ErrNotStarted
 			}
+			live, _, closeRoot := l.e.lookupSessionTool(work, tx, l.Session, in.Tool, tool, true, false)
+			closeRoot()
+			if live.Scope == "" || live.Scope != tool.Scope {
+				return sandbox.ErrNotStarted
+			}
 			var turn bool
 			if err := tx.QueryRow(work, `SELECT EXISTS (SELECT 1 FROM arclet_core.task
 				WHERE id=$1 AND session_id=$2 AND kind=$3)`, *t.parent, l.Session, TurnKind).Scan(&turn); err != nil {

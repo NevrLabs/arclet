@@ -19,8 +19,8 @@ import (
 
 type workspaceACPFixture struct {
 	*testing.T
-	db               *pgxpool.Pool
-	ctx              context.Context
+	db                *pgxpool.Pool
+	ctx               context.Context
 	defaultRoot, a, b string
 	allowed           string
 }

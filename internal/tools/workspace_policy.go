@@ -8,7 +8,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/NevrLabs/arclet/internal/engine"
-	"github.com/NevrLabs/arclet/internal/workspace"
+	workfs "github.com/NevrLabs/arclet/internal/workspace"
 )
 
 type workspaceAnchor struct {
@@ -107,6 +107,6 @@ func workspaceIdentity(root *os.Root, dir string) (os.FileInfo, string, error) {
 	if err != nil || statErr != nil || resolveErr != nil || canonical != dir || !os.SameFile(info, current) {
 		return nil, "", errWorkspace
 	}
-	mount, err := workspace.MountID(f)
+	mount, err := workfs.MountID(f)
 	return info, mount, err
 }
