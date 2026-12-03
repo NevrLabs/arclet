@@ -191,7 +191,7 @@ func legacyGuardChild(t *testing.T, l *Lease, tool, args string) *task {
 func allowGuardWrite(t *testing.T, e *Engine, l *Lease, child *task, in toolInput) *task {
 	t.Helper()
 	ctx := t.Context()
-	out, err := l.prepareWorkspaceWrite(ctx, child, in)
+	out, err := l.prepareWorkspaceWrite(ctx, child, in, false)
 	must(t, err)
 	if out.kind != outSleep {
 		t.Fatal("legacy write did not prepare an approval")
@@ -258,9 +258,9 @@ func TestRedactionGuardWorkspaceRecovery(t *testing.T) {
 					must(t, l.runAdmission(ctx, child))
 				} else {
 					if mode == "auto" {
-						_, err = l.prepareWorkspaceWrite(drive, child, in)
+						_, err = l.prepareWorkspaceWrite(drive, child, in, false)
 					} else {
-						err = l.resumeWorkspaceWrite(drive, child, in)
+						err = l.resumeWorkspaceWrite(drive, child, in, false)
 					}
 					if !errors.Is(err, lost) || hits != 1 {
 						t.Fatalf("legacy attempt did not reach fault boundary: %v", err)

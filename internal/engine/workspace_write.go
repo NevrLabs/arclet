@@ -63,8 +63,30 @@ func equalWriteJSON(a, b []byte) bool { return strictjson.Equal(a, b) }
 var errWorkspaceDenied = errors.New("workspace write denied by session policy")
 var errWorkspaceAsk = errors.New("workspace write requires review")
 
-func (l *Lease) prepareWorkspaceWrite(ctx context.Context, t *task, in toolInput) (Outcome, error) {
+func (l *Lease) runWorkspaceWrite(ctx context.Context, t *task, in toolInput, readbackOnly bool) error {
+	if !l.e.workspaceWriteLock.TryLock() {
+		return l.finishWorkspaceWrite(ctx, t, in, writeError("workspace_lock_unavailable", true))
+	}
+	defer l.e.workspaceWriteLock.Unlock()
+	if t.approvalWake() || t.phase != 0 {
+		return l.resumeWorkspaceWrite(ctx, t, in, readbackOnly)
+	}
+	out, err := l.prepareWorkspaceWrite(ctx, t, in, readbackOnly)
+	if err != nil {
+		return err
+	}
+	if out.kind == outSleep {
+		return l.finish(ctx, t, out, nil)
+	}
+	return l.finishWorkspaceWrite(ctx, t, in, out)
+}
+
+// readbackOnly may verify an existing intent, never produce a new one.
+func (l *Lease) prepareWorkspaceWrite(ctx context.Context, t *task, in toolInput, readbackOnly bool) (Outcome, error) {
 	if t.parent == nil {
+		if readbackOnly {
+			return writeError("workspace_effect_unconfirmed", true), nil
+		}
 		return writeError("workspace_write_requires_turn", false), nil
 	}
 	tool, known, mcp, binding, closeRead := l.e.sessionTool(ctx, l.e.Pool, l.Session, in.Tool)
@@ -133,7 +155,10 @@ func (l *Lease) prepareWorkspaceWrite(ctx context.Context, t *task, in toolInput
 		if err != nil || id != plan.Parent {
 			return conflict, nil
 		}
-		return l.applyAutoWrite(ctx, t, in, w, p, plan, stored, a, pre, before, stamp, closeRoot)
+		return l.applyAutoWrite(ctx, t, in, w, p, plan, stored, a, pre, before, stamp, closeRoot, readbackOnly)
+	}
+	if readbackOnly {
+		return writeError("workspace_effect_unconfirmed", true), nil
 	}
 	if errors.Is(err, workspace.ErrWriteSize) {
 		return writeError(workspace.ErrWriteSize.Error(), false), nil
@@ -175,7 +200,7 @@ func (l *Lease) prepareWorkspaceWrite(ctx context.Context, t *task, in toolInput
 			if err := w.Event(ctx, "intent_ack", key); err != nil {
 				return Outcome{}, err
 			}
-			return l.applyAutoWrite(ctx, t, in, w, p, plan, stored, a, pre, before, stamp, closeRoot)
+			return l.applyAutoWrite(ctx, t, in, w, p, plan, stored, a, pre, before, stamp, closeRoot, false)
 		case errors.Is(err, errWorkspaceDenied):
 			return writeError("tool not offered", false), nil
 		case ctx.Err() != nil || !errors.Is(err, errJournalUnavailable) && !errors.Is(err, errWorkspaceAsk):
@@ -329,7 +354,7 @@ func writeReviewAllows(raw json.RawMessage) bool {
 	return json.Unmarshal(raw, &d) == nil && d.Review.Complete
 }
 
-func (l *Lease) resumeWorkspaceWrite(ctx context.Context, t *task, in toolInput) error {
+func (l *Lease) resumeWorkspaceWrite(ctx context.Context, t *task, in toolInput, readbackOnly bool) error {
 	finish := func(out Outcome) error { return l.finishWorkspaceWrite(ctx, t, in, out) }
 	unconfirmed := writeError("workspace_effect_unconfirmed", true)
 	changed := writeError("approval_operation_changed", false)
@@ -342,6 +367,9 @@ func (l *Lease) resumeWorkspaceWrite(ctx context.Context, t *task, in toolInput)
 		return err
 	}
 	replay := err == nil
+	if readbackOnly && !replay {
+		return finish(unconfirmed)
+	}
 	badPlan := changed
 	if replay {
 		badPlan = unconfirmed
@@ -430,7 +458,7 @@ func (l *Lease) resumeWorkspaceWrite(ctx context.Context, t *task, in toolInput)
 		return finish(mismatch)
 	}
 	var post string
-	if !already {
+	if !already && !readbackOnly {
 		post, code = a.Output(in.Tool, pre, before)
 		if code != "" || int64(len(post)) != plan.Post.Length || callDigest(post) != plan.Post.SHA256 {
 			return finish(badPlan)
@@ -441,7 +469,7 @@ func (l *Lease) resumeWorkspaceWrite(ctx context.Context, t *task, in toolInput)
 		defer cancel()
 		var reason string
 		err := l.Commit(query, func(tx pgx.Tx) error {
-			if err := l.workspaceFence(query, tx, t, in, plan, already); err != nil {
+			if err := l.workspaceFence(query, tx, t, in, plan, already || readbackOnly); err != nil {
 				return err
 			}
 			var found bool
@@ -482,9 +510,17 @@ func (l *Lease) resumeWorkspaceWrite(ctx context.Context, t *task, in toolInput)
 			return err
 		}
 	}
-	start := func() error {
-		if err := w.Event(ctx, "before_start", key); err != nil {
+	if readbackOnly && !already {
+		if _, err := fence(false); err != nil {
 			return err
+		}
+		return finish(Done(json.RawMessage(interruptedResult)))
+	}
+	start := func() error {
+		if !readbackOnly {
+			if err := w.Event(ctx, "before_start", key); err != nil {
+				return err
+			}
 		}
 		_, err := fence(false)
 		if err != nil {

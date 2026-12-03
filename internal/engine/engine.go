@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/NevrLabs/arclet/internal/memory"
+	"github.com/NevrLabs/arclet/internal/redact"
 	"github.com/NevrLabs/arclet/internal/workspace"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -1154,25 +1155,14 @@ func finishDone(ctx context.Context, tx pgx.Tx, id int64, parent *int64, result 
 func (l *Lease) run(ctx context.Context, t *task) error {
 	var writeInput toolInput
 	parsedTool := t.kind == "tool" && json.Unmarshal(t.input, &writeInput) == nil
+	if parsedTool && redact.HasPlaceholder(string(writeInput.Args)) {
+		return l.refuseToolPlaceholder(ctx, t, writeInput)
+	}
 	if parsedTool && writeInput.Tool == memory.ToolName {
 		return l.runStandingWrite(ctx, t, writeInput)
 	}
 	if parsedTool && workspace.IsWrite(writeInput.Tool) {
-		if !l.e.workspaceWriteLock.TryLock() {
-			return l.finishWorkspaceWrite(ctx, t, writeInput, writeError("workspace_lock_unavailable", true))
-		}
-		defer l.e.workspaceWriteLock.Unlock()
-		if t.approvalWake() || t.phase != 0 {
-			return l.resumeWorkspaceWrite(ctx, t, writeInput)
-		}
-		out, err := l.prepareWorkspaceWrite(ctx, t, writeInput)
-		if err != nil {
-			return err
-		}
-		if out.kind == outSleep {
-			return l.finish(ctx, t, out, nil)
-		}
-		return l.finishWorkspaceWrite(ctx, t, writeInput, out)
+		return l.runWorkspaceWrite(ctx, t, writeInput, false)
 	}
 	if t.approvalWake() {
 		var cp approvalCheckpoint

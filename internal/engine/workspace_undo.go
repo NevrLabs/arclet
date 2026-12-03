@@ -182,7 +182,7 @@ func (l *Lease) journalWrite(ctx context.Context, t *task, in toolInput, plan wo
 }
 
 func (l *Lease) applyAutoWrite(ctx context.Context, t *task, in toolInput, w *workspaceWrites, p *os.File,
-	plan workspace.WritePlan, u undoRecord, a workspace.WriteArgs, current workspace.WritePre, text string, stamp workspace.WriteStamp, closeRoot func() error) (Outcome, error) {
+	plan workspace.WritePlan, u undoRecord, a workspace.WriteArgs, current workspace.WritePre, text string, stamp workspace.WriteStamp, closeRoot func() error, readbackOnly bool) (Outcome, error) {
 	conflict := writeError("workspace_conflict", true)
 	unconfirmed := writeError("workspace_effect_unconfirmed", true)
 	if l.e.standing == nil || u.install != l.e.standing.scope || u.disposition != "pending" {
@@ -202,7 +202,7 @@ func (l *Lease) applyAutoWrite(ctx context.Context, t *task, in toolInput, w *wo
 		query, cancel := context.WithTimeout(ctx, 5*time.Second)
 		defer cancel()
 		return l.Commit(query, func(tx pgx.Tx) error {
-			if err := l.workspaceFence(query, tx, t, in, plan, already); err != nil {
+			if err := l.workspaceFence(query, tx, t, in, plan, already || readbackOnly); err != nil {
 				return err
 			}
 			var current bool
@@ -224,6 +224,12 @@ func (l *Lease) applyAutoWrite(ctx context.Context, t *task, in toolInput, w *wo
 			_, err = tx.Exec(query, `UPDATE arclet_core.workspace_undo SET apply_stage=$2 WHERE op_key=$1`, u.key, recordStage)
 			return err
 		})
+	}
+	if readbackOnly && !already {
+		if err := fence(nil); err != nil {
+			return Outcome{}, err
+		}
+		return Done(json.RawMessage(interruptedResult)), nil
 	}
 	if !already {
 		post, code := a.Output(in.Tool, current, text)
