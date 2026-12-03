@@ -21,6 +21,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/NevrLabs/arclet/internal/memory"
+	"github.com/NevrLabs/arclet/internal/redact"
 	"github.com/NevrLabs/arclet/internal/strictjson"
 	"github.com/NevrLabs/arclet/internal/workspace"
 	"github.com/jackc/pgx/v5"
@@ -1208,6 +1209,13 @@ func (l *Lease) runTurn(ctx context.Context, t *task) error {
 	for len(st.Pending) > 0 {
 		c := st.Pending[0]
 		name := c.Function.Name
+		if redact.HasPlaceholder(c.Function.Arguments) {
+			if name == editorToolName {
+				l.editorPending = false
+			}
+			addReply(redact.PlaceholderReply)
+			continue
+		}
 		if name == editorToolName {
 			l.editorPending = false // from here, only an acknowledged child keeps custody
 			// The reserved call uses live custody, not the ordinary offer snapshot.
@@ -1387,7 +1395,7 @@ func (l *Lease) runTurn(ctx context.Context, t *task) error {
 			if c.ID == "" || name == "" {
 				return invalid()
 			}
-			var redact bool
+			var sanitize bool
 			if name == memory.ToolName || (workspace.IsWrite(name) && offered[name] != "") {
 				// The outer tool-call envelope must not have lost UTF-8 or UTF-16 data
 				// before validation of the argument string itself.
@@ -1399,22 +1407,28 @@ func (l *Lease) runTurn(ctx context.Context, t *task) error {
 					if c.WriteRefusal == "" {
 						c.WriteRefusal = l.e.memoryOffer(snapshot, offered[name])
 					}
-					redact = c.WriteRefusal != ""
+					sanitize = c.WriteRefusal != ""
 				} else {
 					_, c.WriteRefusal = workspace.DecodeWriteArgs(name, args)
-					redact = len(args) > workspace.WriteLimit || !json.Valid([]byte(args)) || strings.ContainsRune(args, 0)
+					sanitize = len(args) > workspace.WriteLimit || !json.Valid([]byte(args)) || strings.ContainsRune(args, 0)
 				}
-			} else if !json.Valid([]byte(args)) || (name == editorToolName && args != "{}") {
+			} else if !json.Valid([]byte(args)) || (name == editorToolName && args != "{}" && !redact.HasPlaceholder(args)) {
 				return invalid()
 			}
-			if redact {
+			if sanitize {
 				if projected == nil {
 					if json.Unmarshal(raw, &projected) != nil {
 						return invalid()
 					}
 				}
-				c.Function.Arguments = "{}"
-				projected[i] = mustJSON(map[string]any{"id": c.ID, "type": "function", "function": c.Function})
+				// Keep the pending call available to the marker guard, without
+				// replaying otherwise unusable arguments to the model.
+				fn := c.Function
+				fn.Arguments = "{}"
+				projected[i] = mustJSON(map[string]any{"id": c.ID, "type": "function", "function": fn})
+				if !redact.HasPlaceholder(args) {
+					c.Function.Arguments = "{}"
+				}
 			}
 		}
 		if projected != nil {
