@@ -143,6 +143,7 @@ func (a *acpPilot) announceUsage(ctx context.Context, session acp.SessionId) err
 // statusTurn answers /status locally. Nothing is admitted and nothing is
 // written to the transcript.
 func (a *acpPilot) statusTurn(ctx context.Context, session acp.SessionId) (any, *acp.RequestError) {
+	a.replyMu.Lock()
 	a.mu.Lock()
 	state := a.sessions[session]
 	loading := false
@@ -150,6 +151,7 @@ func (a *acpPilot) statusTurn(ctx context.Context, session acp.SessionId) (any, 
 		loading = state.loading
 	}
 	a.mu.Unlock()
+	a.replyMu.Unlock()
 	if state == nil {
 		return nil, acp.NewInvalidParams("unknown ACP session")
 	}
