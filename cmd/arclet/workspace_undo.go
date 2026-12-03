@@ -39,10 +39,11 @@ func configureWorkspace(e *engine.Engine, home, root string, enabled bool) (func
 	for _, fallback := range cfg.Fallbacks {
 		addSocket(fallback.Host, fallback.Port)
 	}
-	set, closeRoot, err := tools.ReadOnly(root, home, sockets...)
+	set, binding, closeRoot, err := tools.ReadOnly(root, home, sockets...)
 	if err != nil {
 		return nil, err
 	}
+	e.Workspace = binding
 	e.Tools = set
 	if !enabled {
 		return func() { closeRoot() }, nil

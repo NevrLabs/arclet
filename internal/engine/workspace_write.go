@@ -76,14 +76,11 @@ func (e *Engine) RegisterWorkspaceWrites(root string, enabled func() bool, obser
 		return nil, refused
 	}
 	st := info.Sys().(*syscall.Stat_t)
-	scope := fmt.Sprintf("%q:%d:%d", host, st.Dev, st.Ino)
-	read := e.Tools["read_file"]
-	if read.Scope != "" {
-		if read.Scope != scope && !strings.HasPrefix(read.Scope, scope+":") {
-			f.Close()
-			return nil, refused
-		}
-		scope = read.Scope // reuse the validated root and install identity
+	scope := e.Workspace.Scope
+	rootScope := fmt.Sprintf("%q:%d:%d", host, st.Dev, st.Ino)
+	if !os.SameFile(e.Workspace.Root, info) || (scope != rootScope && !strings.HasPrefix(scope, rootScope+":")) {
+		f.Close()
+		return nil, refused
 	}
 	if e.Tools == nil {
 		e.Tools = make(map[string]Tool)
@@ -100,7 +97,7 @@ func (e *Engine) RegisterWorkspaceWrites(root string, enabled func() bool, obser
 		return nil, refused
 	}
 	w := &workspaceWrites{root: f, dir: dir, scope: scope, dev: uint64(st.Dev), mount: mount,
-		key: read.WorkspaceKey, enabled: enabled, observe: observe}
+		key: e.Workspace.Key, enabled: enabled, observe: observe}
 	// These descriptions are part of the persisted v1 offer hash.
 	e.Tools["write_file"] = Tool{Version: 1, Replay: "unsafe", Scope: scope, write: w,
 		Description: "Create or replace a workspace text file after review and one-time approval.",

@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"log"
-	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -510,7 +509,6 @@ type Tool struct {
 	ReplyLimit       int                        // encoded turn reply bytes; zero uses the reservation
 	MCPNoReplay      bool                       // HTTP has no durable operation key at the peer
 	Scope            string                     // stable identity of the authority behind this registration
-	WorkspaceKey     os.FileInfo                // protected identity from the read-only workspace registration
 	memory           bool                       // dedicated standing-memory child; no generic Run
 	write            *workspaceWrites
 	runTests         *runTestsRegistration

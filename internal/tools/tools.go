@@ -41,17 +41,17 @@ var (
 )
 
 // ReadOnly pins the approved directory until the caller closes it.
-func ReadOnly(root, home string, sockets ...string) (set map[string]engine.Tool, closeRoot func() error, err error) {
+func ReadOnly(root, home string, sockets ...string) (set map[string]engine.Tool, binding engine.WorkspaceBinding, closeRoot func() error, err error) {
 	if !filepath.IsAbs(root) {
-		return nil, nil, errWorkspace
+		return nil, binding, nil, errWorkspace
 	}
 	dir, err := filepath.EvalSymlinks(root)
 	if err != nil {
-		return nil, nil, errWorkspace
+		return nil, binding, nil, errWorkspace
 	}
 	handle, err := os.OpenRoot(dir)
 	if err != nil {
-		return nil, nil, errWorkspace
+		return nil, binding, nil, errWorkspace
 	}
 	defer func() {
 		if closeRoot == nil {
@@ -60,46 +60,46 @@ func ReadOnly(root, home string, sockets ...string) (set map[string]engine.Tool,
 	}()
 	info, err := handle.Stat(".")
 	if err != nil {
-		return nil, nil, errWorkspace
+		return nil, binding, nil, errWorkspace
 	}
 	rootID, ok := info.Sys().(*syscall.Stat_t)
 	host, err := os.Hostname()
 	if !ok || err != nil || host == "" {
-		return nil, nil, errWorkspace
+		return nil, binding, nil, errWorkspace
 	}
 	scope := fmt.Sprintf("%q:%d:%d", host, rootID.Dev, rootID.Ino)
 	w := workspace{root: handle}
 	if home != "" {
 		home, err = filepath.EvalSymlinks(home)
 		if err != nil {
-			return nil, nil, errWorkspace
+			return nil, binding, nil, errWorkspace
 		}
 		homeInfo, err := os.Stat(home)
 		if err != nil || !homeInfo.IsDir() || !disjoint(info, home) || !disjoint(homeInfo, dir) {
-			return nil, nil, errWorkspace
+			return nil, binding, nil, errWorkspace
 		}
 		homeID, ok := homeInfo.Sys().(*syscall.Stat_t)
 		if !ok {
-			return nil, nil, errWorkspace
+			return nil, binding, nil, errWorkspace
 		}
 		scope += fmt.Sprintf(":%d:%d", homeID.Dev, homeID.Ino)
 		w.key, err = os.Stat(secrets.KeyPath(home))
 		if err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return nil, nil, errWorkspace
+			return nil, binding, nil, errWorkspace
 		}
 	}
 	for _, socket := range sockets {
 		path, err := filepath.EvalSymlinks(socket)
 		if err != nil || !disjoint(info, path) {
-			return nil, nil, errWorkspace
+			return nil, binding, nil, errWorkspace
 		}
 	}
 	current, err := os.Stat(dir)
 	if err != nil || !os.SameFile(info, current) {
-		return nil, nil, errWorkspace
+		return nil, binding, nil, errWorkspace
 	}
 	tool := func(desc, schema string, run func(context.Context, json.RawMessage) (any, error)) engine.Tool {
-		return engine.Tool{Version: 1, Replay: "safe", Description: desc, Schema: json.RawMessage(schema), Scope: scope, WorkspaceKey: w.key,
+		return engine.Tool{Version: 1, Replay: "safe", Description: desc, Schema: json.RawMessage(schema), Scope: scope,
 			Run: func(ctx context.Context, args json.RawMessage, _ string) (any, error) { return run(ctx, args) }}
 	}
 	return map[string]engine.Tool{
@@ -114,7 +114,7 @@ func ReadOnly(root, home string, sockets ...string) (set map[string]engine.Tool,
 			`{"type":"object","properties":{"pattern":{"type":"string"},"regex":{"type":"boolean"},`+
 				`"path":{"type":"string","description":"file or directory relative to the workspace; default ."}},`+
 				`"required":["pattern"],"additionalProperties":false}`, w.search),
-	}, handle.Close, nil
+	}, engine.WorkspaceBinding{Scope: scope, Key: w.key, Root: info}, handle.Close, nil
 }
 
 // disjoint reports whether ancestor is absent from path and its parents.

@@ -50,7 +50,7 @@ func must(t *testing.T, err error) {
 // call runs a tool with a deadline so a blocking open (FIFO) fails the test instead of hanging it.
 func call(t *testing.T, ws, tool, args string) (map[string]any, error) {
 	t.Helper()
-	set, closeRoot, err := ReadOnly(ws, "")
+	set, _, closeRoot, err := ReadOnly(ws, "")
 	must(t, err)
 	t.Cleanup(func() { must(t, closeRoot()) })
 	tl, ok := set[tool]
@@ -102,11 +102,11 @@ func TestWorkspaceRoot(t *testing.T) {
 		{ws, ws},
 		{filepath.Join(ws, "dir-out"), filepath.Join(filepath.Dir(ws), "out")}, // through a link
 	} {
-		if _, _, err := ReadOnly(c.root, c.home); err == nil {
+		if _, _, _, err := ReadOnly(c.root, c.home); err == nil {
 			t.Fatalf("workspace %q with home %q accepted", c.root, c.home)
 		}
 	}
-	if _, _, err := ReadOnly(filepath.Join(ws, "sub"), ws); err == nil {
+	if _, _, _, err := ReadOnly(filepath.Join(ws, "sub"), ws); err == nil {
 		t.Fatal("workspace inside home accepted")
 	}
 	t.Run("case alias", func(t *testing.T) {
@@ -121,7 +121,7 @@ func TestWorkspaceRoot(t *testing.T) {
 		if !os.SameFile(a, b) {
 			t.Fatal("fixture paths are not aliases")
 		}
-		if _, _, err := ReadOnly(alias, filepath.Join(ws, "sub")); err == nil {
+		if _, _, _, err := ReadOnly(alias, filepath.Join(ws, "sub")); err == nil {
 			t.Fatal("case alias overlaps home")
 		}
 	})
@@ -129,7 +129,7 @@ func TestWorkspaceRoot(t *testing.T) {
 
 func TestWorkspaceRetainsOpenedDirectory(t *testing.T) {
 	ws, home := layout(t)
-	set, closeRoot, err := ReadOnly(ws, home)
+	set, _, closeRoot, err := ReadOnly(ws, home)
 	must(t, err)
 	t.Cleanup(func() { must(t, closeRoot()) })
 	must(t, os.Rename(ws, ws+"-moved"))
@@ -155,7 +155,7 @@ func TestWorkspaceScope(t *testing.T) {
 	ws, home := layout(t)
 	scope := func(path string) string {
 		t.Helper()
-		set, closeRoot, err := ReadOnly(path, home)
+		set, _, closeRoot, err := ReadOnly(path, home)
 		must(t, err)
 		defer closeRoot()
 		return set["read_file"].Scope
@@ -177,7 +177,7 @@ func TestWorkspaceProtectsKeyIdentity(t *testing.T) {
 	ws, home := layout(t)
 	must(t, secrets.InitKey(home))
 	must(t, os.Link(secrets.KeyPath(home), filepath.Join(ws, "linked-key")))
-	set, closeRoot, err := ReadOnly(ws, home)
+	set, _, closeRoot, err := ReadOnly(ws, home)
 	must(t, err)
 	t.Cleanup(func() { must(t, closeRoot()) })
 	if _, err := set["read_file"].Run(t.Context(), json.RawMessage(`{"path":"linked-key"}`), "op"); err == nil || !strings.Contains(err.Error(), "refused") {
@@ -348,7 +348,7 @@ func TestSearchStopsTraversalAfterCancellation(t *testing.T) {
 
 func TestCancelledContext(t *testing.T) {
 	ws, _ := layout(t)
-	set, closeRoot, err := ReadOnly(ws, "")
+	set, _, closeRoot, err := ReadOnly(ws, "")
 	must(t, err)
 	t.Cleanup(func() { must(t, closeRoot()) })
 	ctx, cancel := context.WithCancel(t.Context())

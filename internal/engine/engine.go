@@ -95,6 +95,13 @@ func WithDatabase(dsn, name string) (string, error) {
 	return u.String(), nil
 }
 
+// WorkspaceBinding identifies the approved workspace and its protected key.
+type WorkspaceBinding struct {
+	Scope string
+	Key   os.FileInfo
+	Root  os.FileInfo
+}
+
 type Engine struct {
 	Pool          *pgxpool.Pool
 	Runtime       string
@@ -105,6 +112,9 @@ type Engine struct {
 	Model         Model
 	ModelRegistry ModelRegistry // nil keeps legacy routing for unpinned work
 	Skill         string        // operator skill for schedules and delegated turns
+
+	// Workspace is bound at startup independently of the tool registry.
+	Workspace WorkspaceBinding
 
 	ContextTokens int            // zero uses the default; set before admitting work
 	InputProfile  *InputProfile  // immutable operator-installed route; nil means text only
