@@ -165,3 +165,37 @@ This is the final paper round. Precision items are acceptance gates (G1–G9), n
   - G8: an existing-intent marker hit settles interrupted with no effect.
   - G9: legacy `kind='model'` input is masked.
 
+## 12. Owner amendments v1.4 (final review `docs/spikes/2026-12-04-redaction/final-review.md`, HOLD → applied): binding over §11
+
+**Blocker fix by simplification (E1 replaced).** §11 A2's "decode strings that are JSON and recurse" is **removed**. Arclet's own renderers put JSON after a fixed label (skill `skill.go:144`, standing memory `memory.go:77`, child reports `session_children.go:61`, text files `conversation.go:156`), so a whole-string test misses them. The replacement does not need to know any renderer:
+- **Message content is plain text, everywhere.** Every string under `messages` (all roles, `content`, `text`/`text_file` parts, `tool_calls[].function.arguments`) is scanned and masked as text. JSON embedded in it is text too: masking a key *inside* that text only changes what the model reads, not request structure. There is no nested decode, so there is no carrier-size or node limit to bypass.
+- **Exact values match in every serialized form Arclet produces.** For each inventory value v, the needles are v plus its JSON-string-escaped forms, applied 1, 2 and 3 times (escape(v), escape(escape(v)), …; Go `json.Marshal` escaping, including `\u003c`-style HTML escapes, quotes stripped). All needles go into one `strings.NewReplacer` (stdlib, single pass), sorted longest-first, replacing with the marker. Markers contain no JSON-special bytes, so the surrounding JSON stays valid. Shape rules accept an optional `\\` before quotes in the key/assignment arms, so `\"password\":\"…\"` matches; test arms in G1/G5.
+- **`tools[]` stays structural.** Mask `description`/`title` strings; scan every other string, key and name and **refuse** on a match (no rename, no drop).
+- Guarantee wording (E1 tail adopted): it covers inspectable request content, values present in the snapshot, and supported credential patterns.
+
+**E2 adopted:** resolve the opener from the original durable route pin; raw preflight, admission identity and coverage are unchanged. Pass **one identical projected request** to both `modelContext` and `streamModel`/`readSummary` (the second `request` argument at `e07f90a:conversation.go:1367` and `run.go:1530` is the one actually sent). The legacy task passes projected input in place of `t.input`. Endpoint, model and auth headers are transport data, outside the content guarantee.
+
+**E3 replaced (no recursion left to bound):** the protector and inventory are validated before listen. The projected request is capped at 8 MiB encoded (also applied to legacy tasks); one Replacer pass plus one RE2 (linear-time) regex pass per string; refuse `redaction_unavailable` over the cap. The inventory checks count ≤ 128 and `sum(octet_length(sealed)) + sum(octet_length(name))` ≤ 1 MiB in SQL before materializing or decrypting. The adapter budget still applies to budgeted calls.
+
+**E4 adopted:** guard the pending-call dispatch loop (`e07f90a:conversation.go:1205`) with the call-ID-paired `addReply` before any branch, and guard all tool tasks at the top of `Lease.run`. On an existing-intent hit, allow only fenced readback and cleanup of prior work (workspace post-image verification, shell/run_tests job cleanup or `cleanup_unverified`). Keep verified prior outcomes and truthful interrupted/conflict/unconfirmed states. Never stage, rename, apply, launch or call a peer again.
+
+**E5/E6/E7 adopted as merge conditions** on top of G1–G9:
+- **Marker refusal cases:** escaped and nested marker args; trusted direct and approval-woken tasks; a clean control; a `run_tests` refusal at the common guard before suite validation.
+- **G8 is split three ways:**
+  - an unchanged pre-image leads to zero new effects;
+  - an installed post-image is verified with zero replacements;
+  - prior-job recovery cleans up (or reports `cleanup_unverified`) with zero reruns.
+- **Captures through default and named text routes:** each route uses its own credential delegate; original canaries must be absent and neutral canaries present.
+- **G3 split:**
+  - Positive only on the attachment-capable default route: masked caption and text file, unchanged image.
+  - Negative on a named structured route: zero POSTs.
+- **Legacy and refusal arms:**
+  - G9 runs on the legacy path only.
+  - Add escaped-renderer and key arms.
+  - Refusals with zero POSTs: corrupt inventory, oversize request, and projected-size/budget expansion. Each must produce the exact failed summary wake and no successful receipt.
+- **The build PR must:**
+  - update the SR-10 row;
+  - limit its writes to request projection/wiring, the marker guard, tests and docs;
+  - read back the unchanged stored request/coverage identities, pending args/offers and approval bytes;
+  - make the controls reach the intended boundary, not fail at setup or auth.
+
