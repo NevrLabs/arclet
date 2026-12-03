@@ -57,6 +57,17 @@ jobs:
             sudo tee /etc/apt/sources.list.d/pgdg.list >/dev/null
           sudo apt-get update
           sudo apt-get install -y postgresql-18
+      - name: Prepare the run_tests sandbox
+        shell: bash
+        run: |
+          sudo apt-get install -y bubblewrap
+          bwrap --version
+          parent=/sys/fs/cgroup/arclet-ci
+          printf '+cpu +memory +pids\n' | sudo tee /sys/fs/cgroup/cgroup.subtree_control
+          sudo mkdir "$parent"
+          printf '+cpu +memory +pids\n' | sudo tee "$parent/cgroup.subtree_control"
+          sudo chown "$(id -u):$(id -g)" "$parent" "$parent/cgroup.procs" "$parent/cgroup.subtree_control"
+          printf 'ARCLET_TEST_RUN_TESTS_CGROUP=%s\n' "$parent" >> "$GITHUB_ENV"
       - name: Gate (${{ inputs.focus || 'full' }})
         env:
           FOCUS: ${{ inputs.focus }}
