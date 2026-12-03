@@ -45,11 +45,12 @@ func TestRedactionGuardPending(t *testing.T) {
 		{"edit", "edit_file", `{"path":"note.txt","old_string":"anchor=old","new_string":"anchor=[REDACTED:credential]"}`},
 		{"shell", shellName, `{"command":"printf '%s' '[REDACTED:secret]'"}`},
 		{"mcp", "mcp__fixture__probe", `{"nested":[{"x\u005bREDACTED:credential]y":1}]}`},
-		{"memory", "memory", `{"action":"append","kind":"memory","text":"copy [REDACTED:secret]"}`},
+		{"memory", "memory", `{"action":"add","kind":"memory","text":"copy [REDACTED:secret]"}`},
 		{"memory-invalid", "memory", `{"unexpected":["copy [REDACTED:secret]"]}`},
 		{"editor", editorToolName, `{"nested":["copy [REDACTED:secret]"]}`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Cleanup(func() { must(t, os.WriteFile(file, []byte(before), 0600)) })
 			must(t, e.CreateSession(ctx, tc.name))
 			if tc.name == "shell" {
 				must(t, e.SetSessionToolRule(ctx, tc.name, shellName, ToolApproved))
@@ -73,10 +74,6 @@ func TestRedactionGuardPending(t *testing.T) {
 			data, err := os.ReadFile(file)
 			must(t, err)
 			wantEq(t, "file unchanged", string(data), before)
-			// Restore only the disposable baseline file so further RED cases are independent.
-			if string(data) != before {
-				must(t, os.WriteFile(file, []byte(before), 0600))
-			}
 		})
 	}
 	wantEq(t, "shell invocations", shell, 0)
