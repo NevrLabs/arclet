@@ -15,12 +15,7 @@ import (
 
 func subagentTools(t *testing.T, e *Engine) {
 	t.Helper()
-	// Check startup registration through its proposed interface without a RED stub.
-	registration, ok := any(e).(interface{ RegisterSessionTools(func(string) (string, bool)) error })
-	if !ok {
-		t.Fatal("session_start, session_send and session_read are not registered")
-	}
-	must(t, registration.RegisterSessionTools(func(name string) (string, bool) {
+	must(t, e.RegisterSessionTools(func(name string) (string, bool) {
 		return "explicit skill", name == "selected"
 	}))
 	for _, name := range []string{"session_start", "session_send", "session_read"} {
@@ -204,12 +199,7 @@ func TestSubagentSessionReports(t *testing.T) {
 			e := newEngine(t, dsn, "worker", fastLimits())
 			ctx := t.Context()
 			must(t, e.CreateSession(ctx, "parent"))
-			must(t, e.CreateSession(ctx, "child"))
-			// On the baseline just add the storage shape to exercise actual settlement.
-			_, err := e.Pool.Exec(ctx, `ALTER TABLE arclet_core.session ADD COLUMN IF NOT EXISTS parent_id text;
-				ALTER TABLE arclet_core.submission ADD COLUMN IF NOT EXISTS report boolean NOT NULL DEFAULT false`)
-			must(t, err)
-			_, err = e.Pool.Exec(ctx, `UPDATE arclet_core.session SET parent_id='parent' WHERE id='child'`)
+			_, err := insertSession(ctx, e.Pool, "child", new("parent"))
 			must(t, err)
 			id, err := e.SubmitTurn(ctx, "child", "request", "work", "")
 			must(t, err)

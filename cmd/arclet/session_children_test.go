@@ -16,9 +16,6 @@ func TestSubagentSessionCLIList(t *testing.T) {
 	defer pool.Close()
 	e := &engine.Engine{Pool: pool}
 	stepMust(t, e.CreateSession(ctx, "parent"))
-	// Seed the storage shape only when testing older code without migration 17.
-	_, err = pool.Exec(ctx, `ALTER TABLE arclet_core.session ADD COLUMN IF NOT EXISTS parent_id text`)
-	stepMust(t, err)
 	_, err = pool.Exec(ctx, `INSERT INTO arclet_core.session(id,parent_id) VALUES ('child','parent')`)
 	stepMust(t, err)
 	registryGateway(t, dsn)

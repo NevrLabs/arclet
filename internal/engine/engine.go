@@ -104,7 +104,7 @@ type Engine struct {
 	mcpTools      atomic.Pointer[map[string]Tool]
 	Model         Model
 	ModelRegistry ModelRegistry // nil keeps legacy routing for unpinned work
-	Skill         string        // operator skill snapshot for turns the gateway admits itself (schedules)
+	Skill         string        // operator skill for schedules and delegated turns
 
 	ContextTokens int            // zero uses the default; set before admitting work
 	InputProfile  *InputProfile  // immutable operator-installed route; nil means text only
@@ -224,9 +224,16 @@ func (e *Engine) CreateSession(ctx context.Context, id string) error {
 func createSession(ctx context.Context, db interface {
 	Exec(context.Context, string, ...any) (pgconn.CommandTag, error)
 }, id string) error {
-	_, err := db.Exec(ctx, `WITH s AS (INSERT INTO arclet_core.session(id) VALUES ($1) ON CONFLICT DO NOTHING RETURNING id)
-		INSERT INTO arclet_core.lease(session_id) SELECT id FROM s`, id)
+	_, err := insertSession(ctx, db, id, nil)
 	return err
+}
+
+func insertSession(ctx context.Context, db interface {
+	Exec(context.Context, string, ...any) (pgconn.CommandTag, error)
+}, id string, parent *string) (bool, error) {
+	tag, err := db.Exec(ctx, `WITH s AS (INSERT INTO arclet_core.session(id,parent_id) VALUES ($1,$2) ON CONFLICT DO NOTHING RETURNING id)
+		INSERT INTO arclet_core.lease(session_id) SELECT id FROM s`, id, parent)
+	return tag.RowsAffected() == 1, err
 }
 
 func lockSessionAdmission(ctx context.Context, tx pgx.Tx, session string) error {
@@ -242,11 +249,14 @@ func (e *Engine) Submit(ctx context.Context, session, requestID, kind string, in
 }
 
 func (e *Engine) submit(ctx context.Context, session, requestID, kind string, raw, request json.RawMessage, candidate func(int64)) (int64, bool, error) {
+	if IsChildReportRequest(requestID) {
+		return 0, false, errors.New("reserved request_id")
+	}
 	var id int64
 	var inserted bool
 	err := pgx.BeginFunc(ctx, e.Pool, func(tx pgx.Tx) error {
 		var err error
-		id, inserted, err = e.submitTx(ctx, tx, session, requestID, kind, raw, request, candidate)
+		id, inserted, err = e.submitTx(ctx, tx, session, requestID, kind, raw, request, candidate, false)
 		return err
 	})
 	return id, inserted && err == nil, err
@@ -255,11 +265,11 @@ func (e *Engine) submit(ctx context.Context, session, requestID, kind string, ra
 // submitTx is admission inside an existing transaction; FireDueSchedules uses
 // it so the occurrence claim and its admission commit together. The insert
 // flag is provisional until the caller successfully commits.
-func (e *Engine) submitTx(ctx context.Context, tx pgx.Tx, session, requestID, kind string, raw, request json.RawMessage, candidate func(int64)) (int64, bool, error) {
+func (e *Engine) submitTx(ctx context.Context, tx pgx.Tx, session, requestID, kind string, raw, request json.RawMessage, candidate func(int64), report bool) (int64, bool, error) {
 	if requestID == "" {
 		return 0, false, errors.New("request_id is required")
 	}
-	if kind == compactKind || kind == subagentKind {
+	if kind == compactKind {
 		return 0, false, errors.New("reserved task kind")
 	}
 	var media storedTurn
@@ -274,7 +284,11 @@ func (e *Engine) submitTx(ctx context.Context, tx pgx.Tx, session, requestID, ki
 			request = mustJSON(media.partInput)
 		}
 	}
-	h := sha256.Sum256(append([]byte(kind+"\x00"), request...))
+	namespace := kind + "\x00"
+	if report {
+		namespace += "report\x00"
+	}
+	h := sha256.Sum256(append([]byte(namespace), request...))
 	if kind == TurnKind || kind == MemoryKind {
 		// Allocate in commit order within a conversation. A higher turn ID
 		// must not become runnable while a lower turn ID is still invisible.
@@ -286,8 +300,8 @@ func (e *Engine) submitTx(ctx context.Context, tx pgx.Tx, session, requestID, ki
 	if err := tx.QueryRow(ctx, `SELECT nextval('arclet_core.task_id_seq')`).Scan(&id); err != nil {
 		return 0, false, err
 	}
-	tag, err := tx.Exec(ctx, `INSERT INTO arclet_core.submission(session_id, request_id, payload_hash, task_id)
-		VALUES ($1,$2,$3,$4) ON CONFLICT DO NOTHING`, session, requestID, h[:], id)
+	tag, err := tx.Exec(ctx, `INSERT INTO arclet_core.submission(session_id, request_id, payload_hash, task_id, report)
+		VALUES ($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING`, session, requestID, h[:], id, report)
 	if err != nil {
 		return 0, false, err
 	}
@@ -334,6 +348,7 @@ func (e *Engine) submitTx(ctx context.Context, tx pgx.Tx, session, requestID, ki
 			if err != nil {
 				return 0, false, err
 			}
+			media.ChildReport = IsChildReportRequest(requestID)
 			raw = mustJSON(struct {
 				storedTurn
 				Budget         contextPolicy   `json:"context_budget"`
@@ -406,16 +421,12 @@ func (e *Engine) Cancel(ctx context.Context, session, request string) error {
 					WHEN wait_signal=$4 AND jsonb_typeof(checkpoint)='object'
 					THEN checkpoint - ARRAY['approval','approval_draft','approval_operation']
 					WHEN checkpoint ? 'context_child_id' THEN checkpoint - ARRAY['context_child_id','context_wait_phase']
-					WHEN id=$1 AND checkpoint ?| ARRAY['subagent_child_id','subagent_wait_phase']
-						THEN checkpoint - ARRAY['subagent_child_id','subagent_wait_phase']
 					ELSE checkpoint END,
 			signal_value=CASE WHEN wait_signal=$4 OR checkpoint ? 'context_child_id'
-						OR (id=$1 AND (checkpoint ?| ARRAY['subagent_child_id','subagent_wait_phase']
-							OR EXISTS (SELECT 1 FROM editor_children))) THEN NULL ELSE signal_value END,
+						OR (id=$1 AND EXISTS (SELECT 1 FROM editor_children)) THEN NULL ELSE signal_value END,
 			wait_result=CASE WHEN wait_signal=$4 OR checkpoint ? 'context_child_id'
-						OR (id=$1 AND (checkpoint ?| ARRAY['subagent_child_id','subagent_wait_phase']
-							OR EXISTS (SELECT 1 FROM editor_children))) THEN NULL ELSE wait_result END
-			WHERE (id=$1 OR (parent_id=$1 AND kind IN ('tool',$5,$6) AND session_id=$2))
+						OR (id=$1 AND EXISTS (SELECT 1 FROM editor_children)) THEN NULL ELSE wait_result END
+			WHERE (id=$1 OR (parent_id=$1 AND kind IN ('tool',$5) AND session_id=$2))
 			AND state NOT IN ('done','faulted') RETURNING id
 		), discarded AS (
 			UPDATE arclet_core.task SET result='{"discarded":"parent_cancelled"}'
@@ -423,7 +434,10 @@ func (e *Engine) Cancel(ctx context.Context, session, request string) error {
 			AND result->'providers' IS NOT NULL
 		)
 		UPDATE arclet_core.attempt SET state='done'
-		WHERE task_id IN (SELECT id FROM stopped) AND state='running'`, id, session, editorToolName, approvalSignal, compactKind, subagentKind); err != nil {
+		WHERE task_id IN (SELECT id FROM stopped) AND state='running'`, id, session, editorToolName, approvalSignal, compactKind); err != nil {
+			return err
+		}
+		if err := e.reportChildTurn(ctx, tx, session, id, "cancelled", nil); err != nil {
 			return err
 		}
 		_, err := tx.Exec(ctx, `SELECT pg_notify('arclet_session', $1)`, session)
@@ -983,9 +997,8 @@ func (l *Lease) drive(ctx context.Context, quantum bool) error {
 		}
 		editorChild := t.id == l.editorChild
 		if !t.faulted {
-			// Subagents use runAdmission for durable Stop observation, then runSubagent.
 			run := l.run
-			if t.kind == TurnKind || t.kind == MemoryKind || t.kind == compactKind || t.kind == subagentKind ||
+			if t.kind == TurnKind || t.kind == MemoryKind || t.kind == compactKind ||
 				(t.kind == "tool" && t.parent != nil) {
 				run = l.runAdmission
 			}
@@ -1058,12 +1071,6 @@ func (l *Lease) pickForRoot(ctx context.Context, root int64) (*task, error) {
 			}
 		}
 		t = &x
-		if x.kind == subagentKind && x.crash >= l.e.Lim.RestartLimit {
-			// Unlike A6's inline fault/wake below, return the original task
-			// without task writes or an attempt. After pick drops the child lock,
-			// runSubagent settles in a separate root-before-child transaction.
-			return nil
-		}
 		if state == "sleeping" { // due: the timeout wins this race
 			to := "timeout"
 			x.waitResult, x.sigval = &to, nil
@@ -1074,16 +1081,14 @@ func (l *Lease) pickForRoot(ctx context.Context, root int64) (*task, error) {
 		if x.crash >= l.e.Lim.RestartLimit {
 			x.faulted = true
 			res := json.RawMessage(`{"error":"restart_limit"}`)
-			if x.kind == TurnKind && subagentTagged(x.cp) {
-				if err := clearSubagentWait(ctx, tx, x.id); err != nil {
-					return err
-				}
-			}
 			if _, err := tx.Exec(ctx, `UPDATE arclet_core.task SET state='faulted', result=$2 WHERE id=$1`, x.id, res); err != nil {
 				return err
 			}
 			if x.kind == compactKind {
 				return wakeCompaction(ctx, tx, l.Session, &x, compactWake{Failure: "restart_limit"})
+			}
+			if x.kind == TurnKind && x.parent == nil {
+				return l.e.reportChildTurn(ctx, tx, l.Session, x.id, "failed", nil)
 			}
 			return settleParent(ctx, tx, x.parent, res)
 		}
@@ -1117,9 +1122,6 @@ func finishDone(ctx context.Context, tx pgx.Tx, id int64, parent *int64, result 
 }
 
 func (l *Lease) run(ctx context.Context, t *task) error {
-	if t.kind == subagentKind {
-		return l.runSubagent(ctx, t)
-	}
 	var writeInput toolInput
 	parsedTool := t.kind == "tool" && json.Unmarshal(t.input, &writeInput) == nil
 	if parsedTool && writeInput.Tool == memoryToolName {
@@ -1203,12 +1205,6 @@ var errEditorSpawnDeclined = errors.New("editor spawn declined")
 // finishAttempt also reports an acknowledged Next that actually advanced the task.
 // An editorCall asks the same settlement transaction to decide an inert spawn.
 func (l *Lease) finishAttempt(ctx context.Context, t *task, out Outcome, extra func(pgx.Tx) error, editorCall *toolCall) (int64, bool, error) {
-	if t.kind == subagentKind {
-		if out.kind != outDone || extra != nil {
-			return 0, false, errors.New("subagent must settle as a leaf")
-		}
-		return 0, false, l.settleSubagent(ctx, t, out.result, false)
-	}
 	if out.kind == outSleep && out.bind != nil && *out.bind == "" {
 		// '' is the unbound marker in signal rows; a bound wait needs a real hash.
 		out = Done(map[string]string{"error": "bound wait with an empty hash"})
@@ -1231,25 +1227,9 @@ func (l *Lease) finishAttempt(ctx context.Context, t *task, out Outcome, extra f
 	if spawnCompact && (out.compact == nil || t.kind != TurnKind || t.parent != nil) {
 		return 0, false, errors.New("reserved task kind")
 	}
-	spawnSubagent := out.kind == outSpawn && out.childKind == subagentKind
-	if spawnSubagent && (t.kind != TurnKind || t.parent != nil) {
-		return 0, false, errors.New("reserved task kind")
-	}
-	subagentWait := t.kind == TurnKind && subagentTagged(t.cp)
-	if subagentWait && out.kind != outDone && out.kind != outNext && !spawnSubagent {
-		return 0, false, ErrFenced
-	}
-	checkRoot := out.contextRefusal || spawnCompact || spawnSubagent || subagentWait || editorCall != nil ||
+	checkRoot := out.contextRefusal || spawnCompact || editorCall != nil ||
 		(out.kind == outNext && t.id == l.editorRoot)
 	err := l.Commit(ctx, func(tx pgx.Tx) error {
-		if spawnSubagent {
-			// Lease -> session -> root. A lease SHARE lock alone does not
-			// serialize concurrent check/insert transactions of this generation.
-			var one int
-			if err := tx.QueryRow(ctx, `SELECT 1 FROM arclet_core.session WHERE id=$1 FOR NO KEY UPDATE`, l.Session).Scan(&one); err != nil {
-				return err
-			}
-		}
 		var waiting bool
 		if editor || writeChild || approvalChild {
 			// Take the parent lock before the child, under the lease fence.
@@ -1294,28 +1274,6 @@ func (l *Lease) finishAttempt(ctx context.Context, t *task, out Outcome, extra f
 			}
 			if err != nil {
 				return err
-			}
-		}
-		if subagentWait {
-			if _, err := l.subagentResult(ctx, tx, t); err != nil {
-				return err
-			}
-		}
-		var subagentState turnState
-		if spawnSubagent {
-			var brief subagentInput
-			refusal, err := l.prepareSubagentSpawn(ctx, tx, t, out.childInput, &brief)
-			if err != nil {
-				return err
-			}
-			if refusal != nil {
-				out = Done(refusal)
-			} else {
-				if json.Unmarshal(out.checkpoint, &subagentState) != nil || len(subagentState.Pending) != 0 ||
-					subagentState.ContextChild != 0 || subagentState.ContextPhase != 0 {
-					return ErrFenced
-				}
-				out.childInput = mustJSON(brief)
 			}
 		}
 		if spawnCompact {
@@ -1386,22 +1344,20 @@ func (l *Lease) finishAttempt(ctx context.Context, t *task, out Outcome, extra f
 		}
 		switch out.kind {
 		case outDone:
-			if subagentWait {
-				if err := clearSubagentWait(ctx, tx, t.id); err != nil {
-					return err
-				}
-			}
 			if t.kind == TurnKind && t.parent == nil {
 				if _, err := tx.Exec(ctx, `UPDATE arclet_core.task SET checkpoint=checkpoint-ARRAY['context_child_id','context_wait_phase'],
      signal_value=NULL, wait_result=NULL WHERE id=$1 AND checkpoint ? 'context_child_id'`, t.id); err != nil {
 					return err
 				}
 			}
-			return finishDone(ctx, tx, t.id, t.parent, out.result)
-		case outNext:
-			if subagentWait && subagentTagged(out.checkpoint) {
-				return ErrFenced
+			if err := finishDone(ctx, tx, t.id, t.parent, out.result); err != nil {
+				return err
 			}
+			if t.kind == TurnKind && t.parent == nil {
+				return l.e.reportChildTurn(ctx, tx, l.Session, t.id, "done", out.result)
+			}
+			return nil
+		case outNext:
 			updated, err := tx.Exec(ctx, `UPDATE arclet_core.task SET phase=phase+1, checkpoint=$2, crash_count=0, state='ready',
 				wait_result=NULL, signal_value=NULL WHERE id=$1`, t.id, out.checkpoint)
 			advanced = err == nil && updated.RowsAffected() == 1
@@ -1416,10 +1372,6 @@ func (l *Lease) finishAttempt(ctx context.Context, t *task, out Outcome, extra f
 					}
 					st.ContextChild, st.ContextPhase = childID, t.phase+1
 					out.checkpoint = mustJSON(st)
-				}
-				if spawnSubagent {
-					subagentState.SubagentChild, subagentState.SubagentPhase = childID, t.phase+1
-					out.checkpoint = mustJSON(subagentState)
 				}
 				_, err = tx.Exec(ctx, `UPDATE arclet_core.task SET phase=phase+1, checkpoint=$2, crash_count=0, state='waiting',
 					wait_result=NULL, signal_value=NULL WHERE id=$1`, t.id, out.checkpoint)

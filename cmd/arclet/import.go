@@ -131,8 +131,12 @@ func hermesMessageID(request string) int64 {
 	return -1
 }
 
+func validNativeRequest(request string) bool {
+	return validID(request) || engine.IsChildReportRequest(request)
+}
+
 func validHistoryRequest(request string) bool {
-	return validID(request) || hermesMessageID(request) > 0
+	return validNativeRequest(request) || hermesMessageID(request) > 0
 }
 
 func historyRows(ctx context.Context, e *engine.Engine, session, request string) (pgx.Rows, error) {

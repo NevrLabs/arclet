@@ -158,7 +158,7 @@ func run(ctx context.Context, args []string, in io.Reader, out io.Writer) error 
 		return errors.New("session must be 1–64 letters, digits, underscores or dashes")
 	}
 	if len(args) == 3 && !validHistoryRequest(args[2]) {
-		return errors.New("request must be 1–64 letters, digits, underscores or dashes, or hermes:<message-id>")
+		return errors.New("invalid request ID (expected a native request, child report, or hermes:<message-id>)")
 	}
 	client, err := gatewayClient()
 	if err != nil {
@@ -198,7 +198,7 @@ func run(ctx context.Context, args []string, in io.Reader, out io.Writer) error 
 			continue
 		}
 		fmt.Fprintf(out, "You: %s\n", display(tr.Prompt))
-		if args[0] == "chat" && !tr.terminal() && validID(tr.Request) {
+		if args[0] == "chat" && !tr.terminal() && validNativeRequest(tr.Request) {
 			tr, err = waitTurn(ctx, client, base, tr.Request)
 			if err != nil {
 				return err
@@ -251,26 +251,35 @@ func gatewayClient() (*http.Client, error) {
 
 const sessionPageSize = 50
 
+type listedSession struct {
+	ID     string `json:"id"`
+	Parent string `json:"parent_id,omitempty"`
+}
+
 func listSessions(ctx context.Context, after string, out io.Writer) error {
 	client, err := gatewayClient()
 	if err != nil {
 		return err
 	}
 	defer client.CloseIdleConnections()
-	var ids []string
-	if err := exchange(ctx, client, http.MethodGet, "http://arclet/sessions?after="+url.QueryEscape(after), nil, &ids); err != nil {
+	var sessions []listedSession
+	if err := exchange(ctx, client, http.MethodGet, "http://arclet/sessions?lineage=1&after="+url.QueryEscape(after), nil, &sessions); err != nil {
 		return err
 	}
-	if len(ids) > sessionPageSize {
+	if len(sessions) > sessionPageSize {
 		return errors.New("gateway returned too many sessions")
 	}
-	for _, id := range ids {
-		if !validID(id) {
+	for _, s := range sessions {
+		if !validID(s.ID) || s.Parent != "" && !validID(s.Parent) {
 			return errors.New("gateway returned an invalid session ID")
 		}
 	}
-	for _, id := range ids {
-		if _, err := fmt.Fprintln(out, id); err != nil {
+	for _, s := range sessions {
+		line := s.ID
+		if s.Parent != "" {
+			line += "	parent=" + s.Parent
+		}
+		if _, err := fmt.Fprintln(out, line); err != nil {
 			return err
 		}
 	}
@@ -832,6 +841,15 @@ func serveGateway(ctx context.Context, e *engine.Engine, catalog modelCatalog, b
 			return err
 		}
 	}
+	if err := e.RegisterSessionTools(func(name string) (string, bool) {
+		_, body, _ := scanSkills(filepath.Dir(path), name)
+		if body == nil {
+			return "", false
+		}
+		return *body, true
+	}); err != nil {
+		return err
+	}
 	if recall == "1" {
 		if err := e.RegisterSessionRecall(filepath.Dir(path)); err != nil {
 			return err
@@ -1026,7 +1044,7 @@ func serveGateway(ctx context.Context, e *engine.Engine, catalog modelCatalog, b
 	})
 	mux.HandleFunc("POST /session/{session}/{request}/cancel", func(w http.ResponseWriter, r *http.Request) {
 		session, request := r.PathValue("session"), r.PathValue("request")
-		if !validID(session) || !validID(request) {
+		if !validID(session) || !validNativeRequest(request) {
 			http.Error(w, "invalid identifier", http.StatusBadRequest)
 			return
 		}
@@ -1219,7 +1237,7 @@ func serveApproval(w http.ResponseWriter, r *http.Request, e *engine.Engine) {
 		return
 	}
 	request := r.PathValue("request")
-	if !validID(request) || r.URL.RawQuery != "" || r.URL.ForceQuery {
+	if !validNativeRequest(request) || r.URL.RawQuery != "" || r.URL.ForceQuery {
 		http.Error(w, "invalid approval request", http.StatusBadRequest)
 		return
 	}
@@ -1428,7 +1446,7 @@ func readSessions(w http.ResponseWriter, r *http.Request, e *engine.Engine) {
 		http.Error(w, "invalid session cursor", http.StatusBadRequest)
 		return
 	}
-	rows, err := e.Pool.Query(r.Context(), `SELECT id FROM arclet_core.session
+	rows, err := e.Pool.Query(r.Context(), `SELECT id, coalesce(parent_id,'') FROM arclet_core.session
 		WHERE id > $1 AND length(id) BETWEEN 1 AND 64
 		AND id COLLATE "C" !~ '[^A-Za-z0-9_-]'
 		ORDER BY id LIMIT $2`, after, sessionPageSize)
@@ -1436,12 +1454,20 @@ func readSessions(w http.ResponseWriter, r *http.Request, e *engine.Engine) {
 		http.Error(w, "cannot list sessions", http.StatusServiceUnavailable)
 		return
 	}
-	ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	sessions, err := pgx.CollectRows(rows, pgx.RowToStructByPos[listedSession])
 	if err != nil {
 		http.Error(w, "cannot list sessions", http.StatusServiceUnavailable)
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
+	if query.Get("lineage") == "1" {
+		_ = json.NewEncoder(w).Encode(sessions)
+		return
+	}
+	ids := make([]string, len(sessions))
+	for i, s := range sessions {
+		ids[i] = s.ID
+	}
 	_ = json.NewEncoder(w).Encode(ids)
 }
 
@@ -1743,7 +1769,7 @@ func readLive(w http.ResponseWriter, r *http.Request, e *engine.Engine, editors 
 		return int(n)
 	}
 	attempt, offset := cursor("attempt"), cursor("offset")
-	if err != nil || offset > 65536 || (offset != 0 && attempt == 0) || !validID(session) || !validID(request) {
+	if err != nil || offset > 65536 || (offset != 0 && attempt == 0) || !validID(session) || !validNativeRequest(request) {
 		http.Error(w, "invalid live cursor or identifier", http.StatusBadRequest)
 		return
 	}

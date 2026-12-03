@@ -189,8 +189,6 @@ type turnState struct {
 	Offered       map[string]string `json:"offered,omitempty"`
 	ContextChild  int64             `json:"context_child_id,omitempty"`
 	ContextPhase  int               `json:"context_wait_phase,omitempty"`
-	SubagentChild int64             `json:"subagent_child_id,omitempty"`
-	SubagentPhase int               `json:"subagent_wait_phase,omitempty"`
 }
 
 func toolDeclaration(name, description string, schema json.RawMessage) any {
@@ -524,7 +522,8 @@ type partInput struct {
 type storedTurn struct {
 	turnInput
 	partInput
-	InputRoute string `json:"input_route,omitempty"`
+	InputRoute  string `json:"input_route,omitempty"`
+	ChildReport bool   `json:"child_report,omitempty"`
 }
 
 func structuredFields(fields map[string]json.RawMessage) bool {
@@ -1170,7 +1169,15 @@ func (l *Lease) runTurn(ctx context.Context, t *task) error {
 	}
 	// M1: only the structured path admits an empty caption. Text-only
 	// turns retain the nonempty prompt guard and byte limit.
-	if !structured && strings.TrimSpace(prompt) == "" || len(prompt) > MaxPromptBytes {
+	maxPrompt := MaxPromptBytes
+	// Reports have a bounded reply plus a JSON envelope, not a front-door prompt.
+	var report struct {
+		ChildReport bool `json:"child_report"`
+	}
+	if !structured && json.Unmarshal(t.input, &report) == nil && report.ChildReport {
+		maxPrompt = maxChildReportPrompt
+	}
+	if !structured && strings.TrimSpace(prompt) == "" || len(prompt) > maxPrompt {
 		return l.finish(ctx, t, Done(map[string]string{"error": "prompt must be nonempty text of at most 16 KiB"}), nil)
 	}
 	note, err := l.sessionNote(ctx, t.id)
@@ -1204,21 +1211,6 @@ func (l *Lease) runTurn(ctx context.Context, t *task) error {
 	var st turnState
 	if json.Unmarshal(t.cp, &st) != nil {
 		return l.finish(ctx, t, Done(map[string]string{"error": "bad turn checkpoint"}), nil)
-	}
-	if subagentTagged(t.cp) {
-		if len(st.Pending) != 0 || st.ContextChild != 0 || st.ContextPhase != 0 {
-			return ErrFenced
-		}
-		result, err := l.subagentResult(ctx, l.e.Pool, t)
-		if err != nil {
-			return err
-		}
-		st.Msgs = append(st.Msgs, message{Role: "assistant", Content: "Subagent result (data):\n" + result})
-		if len(mustJSON(append(messages, st.Msgs...))) > maxTurnContext {
-			return l.finish(ctx, t, Done(map[string]string{"error": "child_result_exceeds_parent_budget"}), nil)
-		}
-		st.SubagentChild, st.SubagentPhase = 0, 0
-		return l.finish(ctx, t, Next(st), nil)
 	}
 	// Checkpoint messages and result wakes have already round-tripped through jsonb.
 	mandatory := append(messages, st.Msgs...)
@@ -1309,7 +1301,8 @@ func (l *Lease) runTurn(ctx context.Context, t *task) error {
 			tool, _ := l.e.registeredTool(name)
 			if authority := st.Offered[name]; matchesToolOffer(authority, tool.authority()) {
 				// Validate the original argument string before Spawn stores it as JSONB.
-				if name == sessionRecallName && !validSessionRecallArgs(json.RawMessage(c.Function.Arguments)) {
+				if (name == sessionRecallName && !validSessionRecallArgs(json.RawMessage(c.Function.Arguments))) ||
+					(isSessionChildTool(name) && !validSessionChildArgs(name, json.RawMessage(c.Function.Arguments))) {
 					addReply(sessionRecallInvalidReply)
 					continue
 				}

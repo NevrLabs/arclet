@@ -371,7 +371,7 @@ func (m *tuiModel) watchPending() tea.Cmd {
 	m.generation++
 	m.live, m.stopping = liveCursor{}, false
 	for i, t := range m.history {
-		if t.terminal() || !validID(t.Request) {
+		if t.terminal() || !validNativeRequest(t.Request) {
 			continue
 		}
 		m.pending, m.watching, m.canStop = t.Request, i, true
