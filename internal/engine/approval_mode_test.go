@@ -59,6 +59,91 @@ func TestWorkspaceApprovalModeAskAndAcceptEdits(t *testing.T) {
 	}
 }
 
+func TestWorkspaceModeExplicitRulesAtWriteFences(t *testing.T) {
+	for _, scenario := range []string{"sticky-review", "before-intent", "before-start", "approved-before-start"} {
+		t.Run(scenario, func(t *testing.T) {
+			ctx := t.Context()
+			manual := scenario != "before-start"
+			var e *Engine
+			var armed bool
+			var hits, renames int
+			intentCount := func() int { return q[int](t, e, `SELECT count(*) FROM arclet_core.intent`) }
+			e, root, _ := newWorkspaceWriteTestEngine(t, true, func(_ context.Context, event, _ string) error {
+				if event == "renamed" {
+					renames++
+				}
+				if armed && (scenario == "before-intent" && event == "before_lock" || strings.HasSuffix(scenario, "before-start") && event == "before_start") {
+					hits++
+					if scenario == "before-intent" {
+						wantEq(t, "intents at tightening", intentCount(), 0)
+					} else {
+						wantEq(t, "intents at tightening", intentCount(), 1)
+					}
+					fixtureToolRule(t, e, "edit_file", ToolDenied)
+				}
+				return nil
+			})
+			file := filepath.Join(root, "note.txt")
+			must(t, os.WriteFile(file, []byte("before"), 0600))
+			must(t, e.CreateSession(ctx, "s"))
+			if manual {
+				fixtureToolRule(t, e, "edit_file", ToolAsk)
+			}
+			l, id := workspaceTurn(t, e, "s", "r", "edit_file", `{"path":"note.txt","old_string":"before","new_string":"after"}`)
+			defer func() { must(t, l.Release(ctx)) }()
+			if scenario == "sticky-review" {
+				// Commit the model's ask offer, then loosen the rule before dispatch.
+				p, err := l.pick(ctx)
+				must(t, err)
+				if p == nil || p.id != id {
+					t.Fatal("root not picked")
+				}
+				must(t, l.runAdmission(ctx, p))
+				fixtureToolRule(t, e, "edit_file", ToolApproved)
+			}
+			if manual {
+				must(t, l.Drive(ctx))
+				raw, err := e.PendingApproval(ctx, "s", "r")
+				must(t, err)
+				if !writeReviewAllows(raw) {
+					t.Fatalf("no complete workspace approval: %s", raw)
+				}
+				wantEq(t, "intent before approval", intentCount(), 0)
+				before, err := os.ReadFile(file)
+				must(t, err)
+				wantEq(t, "target before approval", string(before), "before")
+				wantEq(t, "rename before approval", renames, 0)
+				var d approvalDescriptor
+				must(t, json.Unmarshal(raw, &d))
+				st, err := e.Signal(ctx, "s", "r", "fixture", d.Task, d.Wait, d.Name, d.Bind+"wrong", "allow_once")
+				must(t, err)
+				wantEq(t, "wrong binding", st, Rejected)
+				again, err := e.PendingApproval(ctx, "s", "r")
+				must(t, err)
+				wantEq(t, "same wait after inexact decision", string(again), string(raw))
+				st, err = e.Signal(ctx, "s", "r", "fixture", d.Task, d.Wait, d.Name, d.Bind, "allow_once")
+				must(t, err)
+				wantEq(t, "exact approval receipt", st, Delivered)
+			}
+			armed = true
+			must(t, l.Drive(ctx))
+			data, err := os.ReadFile(file)
+			must(t, err)
+			want, result, wantIntents, wantRenames, wantHits := "before", `{"error":"workspace_effect_unconfirmed","interrupted":true}`, 1, 0, 1
+			if scenario == "sticky-review" {
+				want, result, wantRenames, wantHits = "after", `{"status":"written"}`, 1, 0
+			} else if scenario == "before-intent" {
+				result, wantIntents = `{"error":"tool not offered"}`, 0
+			}
+			wantJSON(t, e, workspaceChild(t, e, id), result)
+			wantEq(t, "target", string(data), want)
+			wantEq(t, "intents", intentCount(), wantIntents)
+			wantEq(t, "renames", renames, wantRenames)
+			wantEq(t, "tightening hook", hits, wantHits)
+		})
+	}
+}
+
 func TestShellUnreviewableEvenWithAllowRule(t *testing.T) {
 	for _, length := range []int{2, 1000} {
 		ctx := t.Context()
