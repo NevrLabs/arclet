@@ -61,7 +61,7 @@ type acpPilot struct {
 }
 
 type acpSession struct {
-	loading           bool   // open or replay in progress, until the response is written
+	loading           bool // open or replay in progress, until the response is written
 	modeWriting       bool
 	modeUnknown       bool
 	request           string // empty = no active or unresolved turn
@@ -605,7 +605,7 @@ func (a *acpPilot) setSessionConfig(ctx context.Context, params json.RawMessage)
 			update.Provider, update.Model = provider, id
 		}
 		v, err := modelGateway(ctx, a.client, session, &update)
-			if err != nil {
+		if err != nil {
 			var refusal modelRefusal
 			if errors.As(err, &refusal) {
 				return nil, acp.NewRequestError(-32602, refusal.Message, map[string]string{"code": refusal.Code})

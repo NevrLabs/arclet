@@ -16,7 +16,7 @@ func TestACPApprovalModeRoundTrip(t *testing.T) {
 	type choice struct{ Value, Name string }
 	type option struct {
 		ID, Name, Category, Type, CurrentValue string
-		Options                               []choice
+		Options                                []choice
 	}
 	check := func(id int, want string) string {
 		t.Helper()

@@ -144,7 +144,7 @@ func doctorChecks(ctx context.Context) []check {
 			if err == nil {
 				info = fmt.Sprintf("%d session(s) with newly applicable workspace rules", count)
 			}
-			add("workspace approval rules", info+"; review with arclet tools rules <session>", nil)
+			add("workspace approval rules", info+"; arclet tools rules <session>: wildcard allow still auto-writes in Ask, wildcard ask can park CLI/TUI writes until the deadline", nil)
 		}
 	}
 
