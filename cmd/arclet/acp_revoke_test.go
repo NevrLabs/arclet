@@ -175,6 +175,10 @@ type acpRevokeWriter struct {
 func (w acpRevokeWriter) Write(p []byte) (int, error) {
 	if bytes.Contains(p, []byte(`"stopReason":"end_turn"`)) {
 		close(w.terminal)
+	} else if bytes.Contains(p, []byte(`"method":"session/update"`)) {
+		// Session advisories (commands, title, meter) are not the terminal write
+		// this harness blocks on, and its pipe has no reader: accept them here.
+		return len(p), nil
 	}
 	return w.Writer.Write(p)
 }
