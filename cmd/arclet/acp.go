@@ -807,7 +807,7 @@ func (a *acpPilot) loadSession(ctx context.Context, params json.RawMessage) (any
 		}
 		for _, t := range page.Turns {
 			if !t.terminal() && result.Meta[acpTurnMetaKey] == nil {
-				if !validID(t.Request) {
+				if !validNativeRequest(t.Request) {
 					return nil, acp.NewInternalError("Invalid pending request ID in session history")
 				}
 				a.mu.Lock()
@@ -880,7 +880,7 @@ func (a *acpPilot) replayTurn(ctx context.Context, session acp.SessionId, t turn
 	} else if err := send(display(t.Prompt), true); err != nil {
 		return err
 	}
-	if validID(t.Request) {
+	if validNativeRequest(t.Request) {
 		if err := a.replayToolCards(ctx, acpTurnRef{Session: session, Request: t.Request}, !t.terminal()); err != nil {
 			return err
 		}

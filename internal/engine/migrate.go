@@ -17,7 +17,7 @@ var migrationSQL embed.FS
 //go:embed migrations/catalog.sql
 var catalogSQL string
 
-var migrations = []string{"baseline", "schedules", "import", "hardening", "task_created_at", "messaging", "context_event", "memory", "skill_selection", "definition_candidates", "session_search", "secret_origin", "session_model", "workspace_undo", "tool_source", "session_tool_rule"}
+var migrations = []string{"baseline", "schedules", "import", "hardening", "task_created_at", "messaging", "context_event", "memory", "skill_selection", "definition_candidates", "session_search", "secret_origin", "session_model", "workspace_undo", "tool_source", "session_tool_rule", "session_children"}
 
 // Masks are in schedule/import/hardening bit order. These pins come from the
 // reviewed pre-ledger DDL, not from the database being adopted.
@@ -33,7 +33,7 @@ var legacyMasks = map[string]uint8{
 }
 
 // Update this pin with each new migration, not in response to database drift.
-const currentCatalog = "d72b3a6516e57bb9f52e4d04c754d590888b8c3ba8390b1811ff33b3ddb71228"
+const currentCatalog = "66ab66853ee1820add5c27b25905717b0bcbd70f956dd86cfbd6c9f277b876e7"
 
 const migrationLock = `SELECT pg_advisory_xact_lock(1095910220, 1)` // ARCL, schema
 const createLedger = `CREATE TABLE arclet_core.schema_version (

@@ -66,10 +66,10 @@ func (e *Engine) SessionModel(ctx context.Context, session string) (saved, effec
 // named route. Still allow structurally valid retired pins to fail at runtime.
 func (e *Engine) CheckNamedModelDrain(ctx context.Context) error {
 	rows, err := e.Pool.Query(ctx, `SELECT CASE WHEN t.kind=$1 THEN t.input->'model_selection'
-		WHEN t.kind IN ($2,$3) THEN root.input->'model_selection' END
+		WHEN t.kind=$2 THEN root.input->'model_selection' END
 		FROM arclet_core.task t LEFT JOIN arclet_core.task root ON root.id=t.parent_id
 			AND root.session_id=t.session_id AND root.kind=$1 AND root.parent_id IS NULL
-		WHERE t.kind IN ($1,$2,$3,'model') AND t.state NOT IN ('done','faulted')`, TurnKind, compactKind, subagentKind)
+		WHERE t.kind IN ($1,$2,'model') AND t.state NOT IN ('done','faulted')`, TurnKind, compactKind)
 	if err != nil {
 		return err
 	}
@@ -122,11 +122,15 @@ func (e *Engine) writeSessionModel(ctx context.Context, session string, choice *
 		if _, err := e.ModelRegistry.Lookup(*choice); err != nil {
 			return err
 		}
-		_, err := tx.Exec(ctx, `INSERT INTO arclet_core.session_model(session_id,provider_id,model_id) VALUES ($1,$2,$3)
-			ON CONFLICT (session_id) DO UPDATE SET provider_id=excluded.provider_id,model_id=excluded.model_id`,
-			session, choice.ProviderID, choice.ModelID)
-		return err
+		return putSessionModel(ctx, tx, session, *choice)
 	})
+}
+
+func putSessionModel(ctx context.Context, tx pgx.Tx, session string, choice ModelChoice) error {
+	_, err := tx.Exec(ctx, `INSERT INTO arclet_core.session_model(session_id,provider_id,model_id) VALUES ($1,$2,$3)
+		ON CONFLICT (session_id) DO UPDATE SET provider_id=excluded.provider_id,model_id=excluded.model_id`,
+		session, choice.ProviderID, choice.ModelID)
+	return err
 }
 
 type modelSelection struct {

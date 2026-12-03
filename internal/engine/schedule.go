@@ -404,7 +404,7 @@ func (e *Engine) fireSchedule(ctx context.Context, tx pgx.Tx, id int64, session,
 		if kind == TurnKind && e.Skill != "" {
 			raw = mustJSON(turnInput{prompt, e.Skill})
 		}
-		if _, _, err := e.submitTx(ctx, tx, session, request, kind, raw, mustJSON(prompt), nil); err != nil {
+		if _, _, err := e.submitTx(ctx, tx, session, request, kind, raw, mustJSON(prompt), nil, false); err != nil {
 			return false, err
 		}
 		admitted = !existed
