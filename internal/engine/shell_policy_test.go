@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"testing"
 )
 
@@ -39,4 +40,27 @@ func TestShellPolicy(t *testing.T) {
 	wantEq(t, "approval receipt", st, Delivered)
 	must(t, l.Drive(ctx))
 	wantEq(t, "invocations after approval", calls, 1)
+	must(t, l.Release(ctx))
+
+	t.Run("unreviewable", func(t *testing.T) {
+		ctx := t.Context()
+		const session = "long-command"
+		calls = 0
+		must(t, e.CreateSession(ctx, session))
+		args := `{"command":"echo ` + strings.Repeat("x", 1000) + `"}`
+		e.Model = &toolModel{step: oneRound(callJSON("c", "shell", args))}
+		id, err := e.SubmitTurn(ctx, session, "r", "probe", "")
+		must(t, err)
+		l, err := e.Acquire(ctx, session)
+		must(t, err)
+		must(t, l.Drive(ctx))
+		approval, err := e.PendingApproval(ctx, session, "r")
+		must(t, err)
+		if approval != nil {
+			t.Error("incomplete shell command was offered for approval")
+		}
+		wantEq(t, "unreviewable invocations", calls, 0)
+		wantEq(t, "unreviewable intents", q[int](t, e, `SELECT count(*) FROM arclet_core.intent i JOIN arclet_core.task t ON t.id=i.task_id WHERE t.session_id=$1`, session), 0)
+		wantJSON(t, e, id, `{"text":"c={\"error\":\"command not fully reviewable\"}"}`)
+	})
 }

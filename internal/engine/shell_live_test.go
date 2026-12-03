@@ -30,6 +30,18 @@ func TestShellLive(t *testing.T) {
 			defer cancel()
 			fixture, root, home := workspaceBindingFixture(t)
 			must(t, os.Chmod(root, 0700))
+			if mode == "approved" {
+				git := filepath.Join(root, ".git")
+				must(t, os.Mkdir(git, 0700))
+				const original = "[core]\n	bare = false\n"
+				config := filepath.Join(git, "config")
+				must(t, os.WriteFile(config, []byte(original), 0600))
+				t.Cleanup(func() {
+					data, err := os.ReadFile(config)
+					must(t, err)
+					wantEq(t, "top-level git config unchanged", string(data), original)
+				})
+			}
 			file := filepath.Join(home, "run-tests.json")
 			must(t, os.WriteFile(file, fmt.Appendf(nil, `{"cgroup_parent":%q,"templates":{"probe":{"argv":["/usr/bin/true"]}}}`, parent), 0600))
 			install := func(worker string) *Engine {
@@ -75,6 +87,7 @@ sys.exit(1)`
 ( : > "%s" ) 2>/dev/null && exit 92
 : >/tmp/private-scratch || exit 93
 /usr/bin/python3 -c "%s" %d || exit 94
+( : > /workspace/.git/config ) 2>/dev/null && exit 95
 printf x >>ran; echo hi; exit 3`, outside, network, listener.Addr().(*net.TCPAddr).Port)
 			case "timeout":
 				command, timeout = `setsid /usr/bin/sleep 45 & wait`, 3
