@@ -44,6 +44,14 @@ def hold_ack(gateway_path):
         timeout = 5
 
         def do_GET(self):
+            if re.fullmatch(r'/session/[A-Za-z0-9_-]{1,64}/approval-mode', self.path):
+                with closing(UnixHTTP(gateway_path)) as conn:
+                    conn.request('GET', self.path)
+                    response = conn.getresponse()
+                    self.send_response(response.status)
+                    self.end_headers()
+                    self.wfile.write(response.read())
+                return
             if self.path != '/session/pre-ack':
                 self.send_error(404)
                 return

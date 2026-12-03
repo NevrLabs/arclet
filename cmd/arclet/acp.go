@@ -605,6 +605,10 @@ func (a *acpPilot) setSessionConfig(ctx context.Context, params json.RawMessage)
 			update.Provider, update.Model = provider, id
 		}
 		v, err := modelGateway(ctx, a.client, session, &update)
+		if update.Inherit && errors.Is(err, gatewayStatus(http.StatusNotFound)) {
+			// A new ACP session has no gateway row until the first set or prompt.
+			v, err = modelGateway(ctx, a.client, "", nil)
+		}
 		if err != nil {
 			var refusal modelRefusal
 			if errors.As(err, &refusal) {
