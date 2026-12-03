@@ -5,11 +5,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"strconv"
 	"strings"
 	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 const (
@@ -78,9 +80,27 @@ func (e *Engine) reportChildTurn(ctx context.Context, tx pgx.Tx, session string,
 	}{session, request, outcome, reply, truncated}))
 	// Child lease -> parent admission. session_send takes only the child's
 	// admission lock (no lease or parent lock), so there is no reverse edge.
-	_, _, err = e.submitTx(ctx, tx, parent, "child:"+session+":"+request, TurnKind,
+	// A savepoint keeps a parent that can't admit (e.g. its pinned model left
+	// the catalog) from rolling back, and so wedging, the child's own finish.
+	sp, err := tx.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	_, _, err = e.submitTx(ctx, sp, parent, "child:"+session+":"+request, TurnKind,
 		mustJSON(turnInput{prompt, e.Skill}), mustJSON(prompt), nil, false)
-	return err
+	if err == nil {
+		return sp.Commit(ctx)
+	}
+	var pgErr *pgconn.PgError
+	if ctx.Err() != nil || errors.As(err, &pgErr) && (strings.HasPrefix(pgErr.Code, "40") || strings.HasPrefix(pgErr.Code, "08") || strings.HasPrefix(pgErr.Code, "57")) {
+		return err // transient: retry the whole finish
+	}
+	if rbErr := sp.Rollback(ctx); rbErr != nil {
+		return rbErr
+	}
+	// ponytail: the report is dropped, not queued; the parent can still session_read the child.
+	log.Printf("child report %s:%s not admitted to %s: %v", session, request, parent, err)
+	return nil
 }
 
 type childArgs struct {
