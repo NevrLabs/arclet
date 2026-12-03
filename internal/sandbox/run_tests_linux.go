@@ -391,6 +391,7 @@ func launchRunTestsLinux(ctx context.Context, c *Config, leaf *os.File, cleanup 
 		"--symlink", "usr/bin", "/bin", "--symlink", "usr/lib", "/lib", "--symlink", "usr/lib64", "/lib64",
 		"--chdir", "/workspace", "--clearenv", "--setenv", "PATH", "/usr/bin:/bin", "--setenv", "HOME", "/tmp/home", "--setenv", "TMPDIR", "/tmp", "--setenv", "LC_ALL", "C.UTF-8", "--setenv", "PYTHONPYCACHEPREFIX", "/tmp/pycache", "--setenv", "XDG_CACHE_HOME", "/tmp/cache", "--setenv", "GOCACHE", "/tmp/cache/go-build", "--setenv", "GOPATH", "/tmp/go", "--setenv", "GOPROXY", "off", "--setenv", "GOSUMDB", "off", "--setenv", "GOTOOLCHAIN", "local"}
 	var inputs []*os.File
+	var writableRoot *os.File
 	defer func() {
 		for _, input := range inputs {
 			input.Close()
@@ -420,6 +421,9 @@ func launchRunTestsLinux(ctx context.Context, c *Config, leaf *os.File, cleanup 
 		}
 		args = append(args, option, strconv.Itoa(3+len(inputs)), bind[1])
 		inputs = append(inputs, f)
+		if writable {
+			writableRoot = f
+		}
 	}
 	readStatus, writeStatus, err := os.Pipe()
 	if err != nil {
@@ -434,6 +438,23 @@ func launchRunTestsLinux(ctx context.Context, c *Config, leaf *os.File, cleanup 
 	defer readRelease.Close()
 	defer writeRelease.Close()
 	inputs = append(inputs, writeStatus, readRelease)
+	if writableRoot != nil {
+		// ponytail: nested repositories' .git stay writable until separately bound.
+		fd, err := unix.Openat(int(writableRoot.Fd()), ".git", unix.O_PATH|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+		if err == nil {
+			git := os.NewFile(uintptr(fd), ".git")
+			info, err := git.Stat()
+			if err != nil || !info.IsDir() && !info.Mode().IsRegular() {
+				git.Close()
+				return result
+			}
+			// Append after the handshake pipes to preserve their descriptor numbers.
+			args = append(args, "--ro-bind-fd", strconv.Itoa(3+len(inputs)), "/workspace/.git")
+			inputs = append(inputs, git)
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return result
+		}
+	}
 	// Review M1: bwrap's synthetic / and /dev are unsized tmpfs; only the 256 MiB /tmp stays writable.
 	args = append(args, "--remount-ro", "/", "--remount-ro", "/dev")
 	guest := "_run-tests-guest-v1"
@@ -724,6 +745,10 @@ func runTestsGuestMounts(writable bool) bool {
 		case "/tmp", "/dev/null", "/dev/zero", "/dev/full", "/dev/random", "/dev/urandom", "/dev/tty", "/dev/pts", "/proc":
 		case "/workspace":
 			if writable && !strings.HasPrefix(fields[5], "rw,") || !writable && !strings.HasPrefix(fields[5], "ro,") {
+				return false
+			}
+		case "/workspace/.git":
+			if !writable || !strings.HasPrefix(fields[5], "ro,") {
 				return false
 			}
 		case "/usr/bin", "/usr/lib", "/usr/lib64", runTestsGuestPath:

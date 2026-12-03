@@ -61,6 +61,6 @@ func TestShellPolicy(t *testing.T) {
 		}
 		wantEq(t, "unreviewable invocations", calls, 0)
 		wantEq(t, "unreviewable intents", q[int](t, e, `SELECT count(*) FROM arclet_core.intent i JOIN arclet_core.task t ON t.id=i.task_id WHERE t.session_id=$1`, session), 0)
-		wantJSON(t, e, id, `{"text":"c={\"error\":\"command not fully reviewable\"}"}`)
+		wantEq(t, "unreviewable result", canonical(rawResult(t, e, id)), `{"text":"c={\"error\":\"command not fully reviewable\"}"}`)
 	})
 }

@@ -156,7 +156,7 @@ func (l *Lease) publishApproval(ctx context.Context, tx pgx.Tx, t *task, out *Ou
 		if !ok || t.kind != "tool" || t.parent == nil || t.phase != 0 || json.Unmarshal(t.input, &in) != nil {
 			return ErrFenced
 		}
-		if expected, _, ok := planToolCall(in); !ok || expected != p {
+		if expected, _, refusal := planToolCall(in); refusal != "" || expected != p {
 			return ErrFenced
 		}
 		hash, d.Operation, d.Review = p.bind(), mustJSON(p), mustJSON(r)

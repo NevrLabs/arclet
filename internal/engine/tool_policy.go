@@ -151,26 +151,32 @@ func checkedToolCallReview(operation, review json.RawMessage) (p toolCallPlan, r
 	return p, r, true
 }
 
-func planToolCall(in toolInput) (toolCallPlan, ToolCallReview, bool) {
+func planToolCall(in toolInput) (toolCallPlan, ToolCallReview, string) {
 	// The child input has already round-tripped through JSONB.
 	var args bytes.Buffer
 	if json.Compact(&args, in.Args) != nil {
-		return toolCallPlan{}, ToolCallReview{}, false
+		return toolCallPlan{}, ToolCallReview{}, "approval_operation_changed"
 	}
 	preview, complete := escapeReview(args.String(), toolArgsPreviewLimit)
 	if !complete {
+		if in.Tool == shellName {
+			return toolCallPlan{}, ToolCallReview{}, "command not fully reviewable"
+		}
 		const truncated = "... [truncated]"
 		preview, _ = escapeReview(args.String(), toolArgsPreviewLimit-len(truncated))
 		preview += truncated
 	}
 	r := ToolCallReview{in.Tool, preview}
-	return toolCallPlan{toolCallFormat, in.Tool, in.Authority, callDigest(args.String()), callDigest(string(mustJSON(r)))}, r, r.Valid()
+	if !r.Valid() {
+		return toolCallPlan{}, ToolCallReview{}, "approval_operation_changed"
+	}
+	return toolCallPlan{toolCallFormat, in.Tool, in.Authority, callDigest(args.String()), callDigest(string(mustJSON(r)))}, r, ""
 }
 
 func toolCallWait(in toolInput) Outcome {
-	plan, review, ok := planToolCall(in)
-	if !ok {
-		return writeError("approval_operation_changed", false)
+	plan, review, refusal := planToolCall(in)
+	if refusal != "" {
+		return writeError(refusal, false)
 	}
 	return Sleep(map[string]any{"approval_draft": map[string]any{"operation": plan, "review": review}}, approvalSignal, time.Time{}).Bound(plan.bind())
 }
@@ -195,8 +201,11 @@ func (l *Lease) toolCallApproval(ctx context.Context, tx pgx.Tx, t *task, in too
 	if err != nil {
 		return "", err
 	}
-	plan, _, ok := planToolCall(in)
-	if !ok || json.Unmarshal(t.cp, &cp) != nil || !equalWriteJSON(cp.Operation, mustJSON(plan)) ||
+	plan, _, refusal := planToolCall(in)
+	if refusal != "" {
+		return refusal, nil
+	}
+	if json.Unmarshal(t.cp, &cp) != nil || !equalWriteJSON(cp.Operation, mustJSON(plan)) ||
 		committedApproval(t.cp, l.Session, *t.parent, t.id, t.phase, t.waitBind, deadline) == nil {
 		return changed, nil
 	}
