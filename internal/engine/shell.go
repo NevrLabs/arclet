@@ -88,16 +88,16 @@ func (r *shellRegistration) current() bool {
 	return r.config != nil && !r.blocked.Load() && r.config.Current()
 }
 
-func (r *shellRegistration) recover(ctx context.Context, e *Engine, taskID int64) error {
+func (r *shellRegistration) interrupted(ctx context.Context, e *Engine, taskID int64) (Outcome, error) {
 	var p sandbox.Plan
 	if err := e.Pool.QueryRow(ctx, `SELECT args FROM arclet_core.intent WHERE task_id=$1 AND tool=$2`, taskID, shellName).Scan(&p); err != nil {
-		return err
+		return Outcome{}, err
 	}
 	if sandbox.Recover(r.home, p) != nil {
 		r.blocked.Store(true)
-		return sandbox.ErrCleanup
+		return Done(map[string]string{"error": "cleanup_unverified"}), nil
 	}
-	return nil
+	return Done(json.RawMessage(interruptedResult)), nil
 }
 
 // runShellJob starts only after the managed tool's approval and prepared leaf

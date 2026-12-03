@@ -29,7 +29,7 @@ func TestShellLive(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
 			defer cancel()
 			fixture, root, home := workspaceBindingFixture(t)
-			must(t, os.Chmod(root, 0777))
+			must(t, os.Chmod(root, 0700))
 			file := filepath.Join(home, "run-tests.json")
 			must(t, os.WriteFile(file, fmt.Appendf(nil, `{"cgroup_parent":%q,"templates":{"probe":{"argv":["/usr/bin/true"]}}}`, parent), 0600))
 			install := func(worker string) *Engine {
@@ -53,6 +53,16 @@ func TestShellLive(t *testing.T) {
 				listener, err := net.Listen("tcp4", "127.0.0.1:0")
 				must(t, err)
 				defer listener.Close()
+				conn, err := net.DialTimeout("tcp4", listener.Addr().String(), time.Second)
+				must(t, err)
+				must(t, conn.Close())
+				outside := filepath.Join(home, "host-only")
+				must(t, os.WriteFile(outside, []byte("host original"), 0600))
+				t.Cleanup(func() {
+					data, err := os.ReadFile(outside)
+					must(t, err)
+					wantEq(t, "host-only file", string(data), "host original")
+				})
 				const network = `import socket, sys
 s = socket.socket()
 s.settimeout(0.5)
@@ -62,9 +72,10 @@ except OSError:
     sys.exit(0)
 sys.exit(1)`
 				command = fmt.Sprintf(`( : > /outside ) 2>/dev/null && exit 91
-: >/tmp/private-scratch || exit 92
-/usr/bin/python3 -c "%s" %d || exit 93
-printf x >>ran; echo hi; exit 3`, network, listener.Addr().(*net.TCPAddr).Port)
+( : > "%s" ) 2>/dev/null && exit 92
+: >/tmp/private-scratch || exit 93
+/usr/bin/python3 -c "%s" %d || exit 94
+printf x >>ran; echo hi; exit 3`, outside, network, listener.Addr().(*net.TCPAddr).Port)
 			case "timeout":
 				command, timeout = `setsid /usr/bin/sleep 45 & wait`, 3
 			case "truncated":

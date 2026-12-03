@@ -756,13 +756,7 @@ func (l *Lease) runTool(ctx context.Context, t *task) (Outcome, error) {
 	}
 	if replay {
 		if shell != nil {
-				if err := shell.recover(ctx, l.e, t.id); err != nil {
-					if errors.Is(err, sandbox.ErrCleanup) {
-						return Done(map[string]string{"error": "cleanup_unverified"}), nil
-					}
-					return Outcome{}, err
-				}
-				return Done(json.RawMessage(interruptedResult)), nil
+				return shell.interrupted(ctx, l.e, t.id)
 			}
 		compatible := tool.Version == storedVer || (!mcp && tool.CompatibleWith != nil && tool.CompatibleWith(storedVer))
 		if !allowed || !validArgs || ask || managed && t.phase != 0 || storedReplay != "safe" || tool.replay() != "safe" || !compatible || mcp && !sameIntent {
