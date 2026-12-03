@@ -28,6 +28,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/NevrLabs/arclet/internal/engine"
+	"github.com/NevrLabs/arclet/internal/memory"
 	"github.com/NevrLabs/arclet/internal/openai"
 	"github.com/NevrLabs/arclet/internal/sandbox"
 	"github.com/NevrLabs/arclet/internal/secrets"
@@ -1273,13 +1274,13 @@ func serveApproval(w http.ResponseWriter, r *http.Request, e *engine.Engine) {
 			return
 		}
 		var review engine.WorkspaceWriteReview
-		var memory engine.MemoryReview
+		var mem memory.MemoryReview
 		var call engine.ToolCallReview
 		var projection any
 		if json.Unmarshal(d.Review, &review) == nil && review.Valid() {
 			projection = review
-		} else if json.Unmarshal(d.Review, &memory) == nil && memory.Valid() {
-			projection = memory
+		} else if json.Unmarshal(d.Review, &mem) == nil && mem.Valid() {
+			projection = mem
 		} else if json.Unmarshal(d.Review, &call) == nil && call.Valid() {
 			projection = call
 		} else {

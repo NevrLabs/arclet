@@ -5,9 +5,26 @@ import (
 	"bytes"
 	"encoding/json"
 	"io"
+	"reflect"
 	"strings"
 	"unicode/utf8"
 )
+
+// Equal matches the full typed shape (including zero-valued and null fields)
+// after JSONB key reordering. Hashes still use the typed struct, not a map.
+func Equal(a, b []byte) bool {
+	decode := func(raw []byte) any {
+		var v any
+		d := json.NewDecoder(bytes.NewReader(raw))
+		d.UseNumber()
+		if d.Decode(&v) != nil || d.Decode(new(any)) != io.EOF {
+			return nil
+		}
+		return v
+	}
+	x := decode(a)
+	return x != nil && reflect.DeepEqual(x, decode(b))
+}
 
 // Fields reads an exact-key object before any case-insensitive struct or
 // union decode. Keep raw members for nested validation and JSON string checks.

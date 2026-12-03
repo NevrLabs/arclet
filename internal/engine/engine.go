@@ -18,6 +18,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/NevrLabs/arclet/internal/memory"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -362,10 +363,10 @@ func (e *Engine) submitTx(ctx context.Context, tx pgx.Tx, session, requestID, ki
 			media.ChildReport = IsChildReportRequest(requestID)
 			raw = mustJSON(struct {
 				storedTurn
-				Budget         contextPolicy   `json:"context_budget"`
-				Memory         *memorySnapshot `json:"memory_snapshot,omitempty"`
-				SkillSnapshot  *skillSnapshot  `json:"skill_snapshot,omitempty"`
-				ModelSelection *modelSelection `json:"model_selection,omitempty"`
+				Budget         contextPolicy    `json:"context_budget"`
+				Memory         *memory.Snapshot `json:"memory_snapshot,omitempty"`
+				SkillSnapshot  *skillSnapshot   `json:"skill_snapshot,omitempty"`
+				ModelSelection *modelSelection  `json:"model_selection,omitempty"`
 			}{media, policy, pin, skill, selection})
 		}
 		_, err = tx.Exec(ctx, `WITH task AS (
@@ -1135,7 +1136,7 @@ func finishDone(ctx context.Context, tx pgx.Tx, id int64, parent *int64, result 
 func (l *Lease) run(ctx context.Context, t *task) error {
 	var writeInput toolInput
 	parsedTool := t.kind == "tool" && json.Unmarshal(t.input, &writeInput) == nil
-	if parsedTool && writeInput.Tool == memoryToolName {
+	if parsedTool && writeInput.Tool == memory.ToolName {
 		return l.runStandingWrite(ctx, t, writeInput)
 	}
 	if parsedTool && isWorkspaceWrite(writeInput.Tool) {
@@ -1223,7 +1224,7 @@ func (l *Lease) finishAttempt(ctx context.Context, t *task, out Outcome, extra f
 	var in toolInput
 	toolChild := t.kind == "tool" && t.parent != nil && json.Unmarshal(t.input, &in) == nil
 	editor := out.kind == outDone && toolChild && in.Tool == editorToolName
-	writeChild := toolChild && (isWorkspaceWrite(in.Tool) || in.Tool == memoryToolName)
+	writeChild := toolChild && (isWorkspaceWrite(in.Tool) || in.Tool == memory.ToolName)
 	approvalChild := false
 	if toolChild && t.approvalWake() {
 		var cp approvalCheckpoint
@@ -1548,9 +1549,9 @@ func (e *Engine) Signal(ctx context.Context, session, request, sender string, ta
 			}
 			decision, _ := value.(string)
 			if descriptor == nil || wrongBind || (decision != "allow_once" && decision != "reject_once") ||
-				(variant == memoryFormat && sender != memorySender()) ||
+				(variant == memory.Format && sender != memorySender()) ||
 				(decision == "allow_once" && (variant == writeFormat && !writeReviewAllows(descriptor) ||
-					variant == memoryFormat && !memoryReviewAllows(descriptor))) {
+					variant == memory.Format && !memoryReviewAllows(descriptor))) {
 				st = Rejected
 				return nil
 			}
@@ -1617,11 +1618,11 @@ func (e *Engine) approvalInstall(cp []byte) (variant string, authorized bool) {
 	if json.Unmarshal(cp, &c) != nil {
 		return "", false
 	}
-	if memoryVariant(c.Operation) {
-		var p memoryPlan
-		tool := e.memoryTool()
-		return memoryFormat, tool.memory && json.Unmarshal(c.Operation, &p) == nil &&
-			p.Scope == tool.Scope && p.Authority == tool.authority()
+	if memory.Variant(c.Operation) {
+		var p memory.Plan
+		tool, authority := e.memoryTool()
+		return memory.Format, authority != "" && json.Unmarshal(c.Operation, &p) == nil &&
+			p.Scope == tool.Scope && p.Authority == authority
 	}
 	if toolCallVariant(c.Operation) {
 		var p toolCallPlan

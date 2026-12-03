@@ -24,6 +24,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/NevrLabs/arclet/internal/engine"
+	"github.com/NevrLabs/arclet/internal/memory"
 	acp "github.com/coder/acp-go-sdk"
 )
 
@@ -1667,7 +1668,7 @@ func (v approvalView) fullReview() (approvalText, bool, bool) {
 		json.Unmarshal(v.Review, &call) == nil && call.Valid() {
 		return approvalText{fmt.Sprintf("%s (expires %s)", call.Tool, v.Deadline.UTC().Format(time.RFC3339)), call.ArgsPreview}, true, true
 	}
-	var r engine.MemoryReview
+	var r memory.MemoryReview
 	if len(fields) == 6 && fields["review_complete"] != nil && string(fields["review_complete"]) != "null" &&
 		json.Unmarshal(v.Review, &r) == nil && r.Valid() {
 		for _, key := range []string{"tool", "action", "kind", "id", "text"} {

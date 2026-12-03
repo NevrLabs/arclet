@@ -11,6 +11,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/NevrLabs/arclet/internal/memory"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -50,7 +51,7 @@ func newDefinition(kind string, payload any) DefinitionCandidate {
 }
 
 func NewTextDefinition(kind, source, selector, text string) (DefinitionCandidate, bool) {
-	if !(memoryKind(kind) || kind == "soul" || kind == "skill") || !ValidDefinitionSource(source) ||
+	if !(memory.ValidKind(kind) || kind == "soul" || kind == "skill") || !ValidDefinitionSource(source) ||
 		(kind == "skill" && !validScheduleName(selector)) || (kind != "skill" && selector != kind) ||
 		len(text) > 8<<10 || !utf8.ValidString(text) || strings.TrimSpace(text) == "" || strings.ContainsRune(text, 0) {
 		return DefinitionCandidate{}, false
@@ -183,7 +184,7 @@ func (e *Engine) ActivateMemoryDefinition(ctx context.Context, home, id string) 
 			return err
 		}
 		var p definitionText
-		if !memoryKind(kind) || json.Unmarshal(payload, &p) != nil {
+		if !memory.ValidKind(kind) || json.Unmarshal(payload, &p) != nil {
 			return errDefinitionActivation
 		}
 		c, valid := NewTextDefinition(kind, p.Source, p.Selector, p.Text)
@@ -197,11 +198,11 @@ func (e *Engine) ActivateMemoryDefinition(ctx context.Context, home, id string) 
 			return nil
 		}
 
-		add := memoryArgs{Action: "add", Kind: kind, Text: p.Text}
+		add := memory.Args{Action: "add", Kind: kind, Text: p.Text}
 		// Check the locked post-state before touching the sequence. The longest
 		// possible decimal ID bounds the final JSONB size as well as either order.
-		probe, _, code := changedMemory(slices.Clone(entries), add, strconv.FormatInt(math.MaxInt64, 10))
-		if code != "" || !validMemoryEntries(probe) {
+		probe, _, code := memory.Change(slices.Clone(entries), add, strconv.FormatInt(math.MaxInt64, 10))
+		if code != "" || !memory.ValidEntries(probe) {
 			return errDefinitionCapacity
 		}
 		var fits bool
@@ -215,7 +216,7 @@ func (e *Engine) ActivateMemoryDefinition(ctx context.Context, home, id string) 
 		if err := tx.QueryRow(ctx, `SELECT nextval('arclet_core.task_id_seq')`).Scan(&next); err != nil {
 			return err
 		}
-		entries, _, code = changedMemory(entries, add, strconv.FormatInt(next, 10))
+		entries, _, code = memory.Change(entries, add, strconv.FormatInt(next, 10))
 		if code != "" {
 			return errMemoryState
 		}

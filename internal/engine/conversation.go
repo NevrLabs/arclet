@@ -20,6 +20,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/NevrLabs/arclet/internal/memory"
 	"github.com/NevrLabs/arclet/internal/strictjson"
 	"github.com/jackc/pgx/v5"
 )
@@ -224,10 +225,10 @@ func (e *Engine) toolDecls(memoryAllowed bool, rules []ToolRule) ([]any, map[str
 		}
 	}
 	if memoryAllowed {
-		t := e.memoryTool()
-		if authority := t.authority(); authority != "" {
-			out = append(out, toolDeclaration(memoryToolName, t.Description, t.Schema))
-			offered[memoryToolName] = authority
+		t, authority := e.memoryTool()
+		if authority != "" {
+			out = append(out, toolDeclaration(memory.ToolName, t.Description, t.Schema))
+			offered[memory.ToolName] = authority
 		}
 	}
 	return out, offered
@@ -1081,7 +1082,7 @@ func (l *Lease) runTurn(ctx context.Context, t *task) error {
 	if !ok {
 		return l.finish(ctx, t, Done(map[string]string{"error": ErrSkillSnapshotInvalid.Error()}), nil)
 	}
-	memory, ok := l.e.checkedMemorySnapshot(t.input)
+	snapshot, ok := l.e.checkedMemorySnapshot(t.input)
 	if !ok {
 		return l.finish(ctx, t, writeError(memoryInvalid, false), nil)
 	}
@@ -1128,7 +1129,7 @@ func (l *Lease) runTurn(ctx context.Context, t *task) error {
 	} else if in.Skill != "" {
 		messages = append(messages, message{Role: "system", Content: in.Skill})
 	}
-	if block := memory.block(); block != "" {
+	if block := snapshot.Block(); block != "" {
 		messages = append(messages, message{Role: "system", Content: block})
 	}
 	firstUser := len(messages)
@@ -1214,14 +1215,14 @@ func (l *Lease) runTurn(ctx context.Context, t *task) error {
 				}
 				return err // A stopped root is a no-op, not a refusal.
 			}
-		} else if name == memoryToolName {
+		} else if name == memory.ToolName {
 			authority := st.Offered[name]
 			code := c.WriteRefusal
 			if code == "" {
-				code = l.e.memoryOffer(memory, authority)
+				code = l.e.memoryOffer(snapshot, authority)
 			}
 			if code == "" {
-				_, code = decodeMemoryArgs(c.Function.Arguments)
+				_, code = memory.DecodeArgs(c.Function.Arguments)
 			}
 			if code != "" {
 				addReply(string(writeError(code, false).result))
@@ -1285,7 +1286,7 @@ func (l *Lease) runTurn(ctx context.Context, t *task) error {
 	if err != nil {
 		return err
 	}
-	decls, offered := l.e.toolDecls(memory.WriteAllowed, rules)
+	decls, offered := l.e.toolDecls(snapshot.WriteAllowed, rules)
 	declareEditor, err := l.checkEditorDeclaration(ctx, t)
 	if err != nil {
 		return err
@@ -1372,16 +1373,16 @@ func (l *Lease) runTurn(ctx context.Context, t *task) error {
 			}
 			tool := l.e.Tools[name]
 			var redact bool
-			if name == memoryToolName || (tool.write != nil && offered[name] != "") {
+			if name == memory.ToolName || (tool.write != nil && offered[name] != "") {
 				// The outer tool-call envelope must not have lost UTF-8 or UTF-16 data
 				// before validation of the argument string itself.
 				if !utf8.Valid(raw) || !strictjson.ValidSurrogates(raw) {
 					return invalid()
 				}
-				if name == memoryToolName {
-					_, c.WriteRefusal = decodeMemoryArgs(args)
+				if name == memory.ToolName {
+					_, c.WriteRefusal = memory.DecodeArgs(args)
 					if c.WriteRefusal == "" {
-						c.WriteRefusal = l.e.memoryOffer(memory, offered[name])
+						c.WriteRefusal = l.e.memoryOffer(snapshot, offered[name])
 					}
 					redact = c.WriteRefusal != ""
 				} else {
