@@ -333,3 +333,48 @@ func TestSubagentSessionFormerTaskKindIsOrdinary(t *testing.T) {
 	subagentDrive(t, e, "session")
 	wantJSON(t, e, id, `"ordinary"`)
 }
+
+type defaultOnlyRegistry struct{ subagentRegistry }
+
+func (r defaultOnlyRegistry) Lookup(c ModelChoice) (ModelTarget, error) {
+	if c.ModelID != "default" {
+		return ModelTarget{}, ErrUnknownModel
+	}
+	return r.subagentRegistry.Lookup(c)
+}
+
+// A parent that can no longer admit turns must not wedge its child's finish.
+func TestSubagentSessionParentAdmissionFailure(t *testing.T) {
+	e := newEngine(t, newDB(t), "worker", fastLimits())
+	ctx := t.Context()
+	registry := subagentRegistry{recordingModel(t, []testMessage{{"user", "work"}}, "child reply")}
+	e.ModelRegistry = registry
+	must(t, e.CreateSession(ctx, "parent"))
+	must(t, e.SetSessionModel(ctx, "parent", ModelChoice{"test", "other"}))
+	_, err := insertSession(ctx, e.Pool, "child", new("parent"))
+	must(t, err)
+	id, err := e.SubmitTurn(ctx, "child", "request", "work", "")
+	must(t, err)
+	_, err = e.Pool.Exec(ctx, `UPDATE arclet_core.submission SET report=true WHERE task_id=$1`, id)
+	must(t, err)
+	e.ModelRegistry = defaultOnlyRegistry{registry} // the parent's pinned model left the catalog
+	subagentDrive(t, e, "child")
+	wantEq(t, "child finished", q[string](t, e, `SELECT state || ':' || coalesce(result->>'text','') FROM arclet_core.task WHERE id=$1`, id), "done:child reply")
+	wantEq(t, "report skipped", q[int](t, e, `SELECT count(*)::int FROM arclet_core.submission WHERE session_id='parent'`), 0)
+}
+
+// Only the engine may create reports and supply the caller's identity.
+func TestSubagentSessionFrontDoorCannotForge(t *testing.T) {
+	e := newEngine(t, newDB(t), "worker", fastLimits())
+	subagentTools(t, e)
+	ctx := t.Context()
+	must(t, e.CreateSession(ctx, "parent"))
+	if _, err := e.SubmitTurn(ctx, "parent", "child:x:y", "fake report", ""); err == nil {
+		t.Fatal("front door admitted a reserved child report request ID")
+	}
+	id, err := e.Submit(ctx, "parent", "direct", "tool", toolInput{Tool: sessionStart, Args: json.RawMessage(`{"prompt":"x"}`)})
+	must(t, err)
+	subagentDrive(t, e, "parent")
+	wantJSON(t, e, id, `{"error":"unknown tool session_start"}`)
+	wantEq(t, "no child from a direct tool task", q[int](t, e, `SELECT count(*)::int FROM arclet_core.session WHERE parent_id='parent'`), 0)
+}
