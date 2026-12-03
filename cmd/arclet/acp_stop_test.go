@@ -75,6 +75,9 @@ type acpFakeGateway struct {
 
 func (g *acpFakeGateway) client(t *testing.T) *http.Client {
 	return &http.Client{Transport: tuiRoundTripper(func(r *http.Request) (*http.Response, error) {
+		if resp := workspaceFixtureReceipt(r); resp != nil {
+			return resp, nil
+		}
 		if r.Method == http.MethodGet && (r.URL.Path == "/skills" || strings.HasPrefix(r.URL.Path, "/skills/")) {
 			return &http.Response{StatusCode: http.StatusNotFound, Body: io.NopCloser(strings.NewReader(""))}, nil
 		}
@@ -126,6 +129,15 @@ func (g *acpFakeGateway) client(t *testing.T) *http.Client {
 	})}
 }
 
+// Test-only receipt for protocol tests whose subject is not workspace policy.
+func workspaceFixtureReceipt(r *http.Request) *http.Response {
+	if r.Method != http.MethodPost || !strings.HasPrefix(r.URL.Path, "/session/") ||
+		!strings.HasSuffix(r.URL.Path, "/workspace") && !strings.HasSuffix(r.URL.Path, "/workspace/check") {
+		return nil
+	}
+	return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{}`))}
+}
+
 type acpPeer struct {
 	t    *testing.T
 	send *json.Encoder
@@ -133,6 +145,19 @@ type acpPeer struct {
 }
 
 func startACP(t *testing.T, ctx context.Context, client *http.Client) (*acpPeer, string) {
+	t.Helper()
+	p := connectACPPeer(t, ctx, client)
+	p.write(map[string]any{"jsonrpc": "2.0", "id": 2, "method": "session/new", "params": map[string]string{"cwd": "/"}})
+	var opened struct {
+		Result struct{ SessionID string }
+	}
+	if err := json.Unmarshal(p.until(2)[0], &opened); err != nil || !validID(opened.Result.SessionID) {
+		t.Fatalf("session/new failed: %v", err)
+	}
+	return p, opened.Result.SessionID
+}
+
+func connectACPPeer(t *testing.T, ctx context.Context, client *http.Client) *acpPeer {
 	t.Helper()
 	in, peerIn := io.Pipe()
 	peerOut, out := io.Pipe()
@@ -145,14 +170,7 @@ func startACP(t *testing.T, ctx context.Context, client *http.Client) (*acpPeer,
 	p := &acpPeer{t: t, send: json.NewEncoder(peerIn), recv: bufio.NewReader(peerOut)}
 	p.write(map[string]any{"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": map[string]int{"protocolVersion": 1}})
 	p.until(1)
-	p.write(map[string]any{"jsonrpc": "2.0", "id": 2, "method": "session/new", "params": map[string]string{"cwd": "/"}})
-	var opened struct {
-		Result struct{ SessionID string }
-	}
-	if err := json.Unmarshal(p.until(2)[0], &opened); err != nil || !validID(opened.Result.SessionID) {
-		t.Fatalf("session/new failed: %v", err)
-	}
-	return p, opened.Result.SessionID
+	return p
 }
 
 func (p *acpPeer) write(v any) {

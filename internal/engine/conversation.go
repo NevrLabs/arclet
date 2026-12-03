@@ -202,7 +202,7 @@ func toolDeclaration(name, description string, schema json.RawMessage) any {
 	return map[string]any{"type": "function", "function": fn}
 }
 
-func (e *Engine) toolDecls(memoryAllowed bool, rules []ToolRule) ([]any, map[string]string) {
+func (e *Engine) toolDecls(ctx context.Context, session string, memoryAllowed bool, rules []ToolRule) ([]any, map[string]string) {
 	var out []any
 	offered := make(map[string]string)
 	mcp := e.mcpSnapshot()
@@ -213,6 +213,8 @@ func (e *Engine) toolDecls(memoryAllowed bool, rules []ToolRule) ([]any, map[str
 		if !fromMCP {
 			t, _ = e.builtinTool(name)
 		}
+		t, _, closeRoot := e.lookupSessionTool(ctx, e.Pool, session, name, t, true, fromMCP)
+		closeRoot()
 		if authority := e.toolAuthority(name, t, fromMCP); authority != "" {
 			switch toolDecision(rules, name, t, fromMCP) {
 			case ToolApproved:
@@ -1233,14 +1235,15 @@ func (l *Lease) runTurn(ctx context.Context, t *task) error {
 				Tool: name, Call: callDigest(c.ID), Args: json.RawMessage(c.Function.Arguments), Authority: authority, ReplyBytes: replyLimit(),
 			}), nil)
 		} else {
-			tool, _, mcp := l.e.registeredTool(name)
+			tool, _, mcp, _, closeRoot := l.e.sessionTool(ctx, l.e.Pool, l.Session, name)
+			closeRoot()
 			if authority := st.Offered[name]; matchesToolOffer(authority, l.e.toolAuthority(name, tool, mcp)) {
 				// Validate the original argument string before Spawn stores it as JSONB.
 				if tool.ValidateArgs != nil && !tool.ValidateArgs(json.RawMessage(c.Function.Arguments)) {
 					addReply(tool.invalidArgsReply(mcp))
 					continue
 				}
-				if l.e.writeRegistration(name, mcp) != nil && c.WriteRefusal != "" {
+				if !mcp && workspace.IsWrite(name) && c.WriteRefusal != "" {
 					addReply(string(writeError(c.WriteRefusal, false).result))
 					continue
 				}
@@ -1287,7 +1290,7 @@ func (l *Lease) runTurn(ctx context.Context, t *task) error {
 	if err != nil {
 		return err
 	}
-	decls, offered := l.e.toolDecls(snapshot.WriteAllowed, rules)
+	decls, offered := l.e.toolDecls(ctx, l.Session, snapshot.WriteAllowed, rules)
 	declareEditor, err := l.checkEditorDeclaration(ctx, t)
 	if err != nil {
 		return err
@@ -1378,7 +1381,7 @@ func (l *Lease) runTurn(ctx context.Context, t *task) error {
 				return invalid()
 			}
 			var redact bool
-			if name == memory.ToolName || (l.e.writeRegistration(name, false) != nil && offered[name] != "") {
+			if name == memory.ToolName || (workspace.IsWrite(name) && offered[name] != "") {
 				// The outer tool-call envelope must not have lost UTF-8 or UTF-16 data
 				// before validation of the argument string itself.
 				if !utf8.Valid(raw) || !strictjson.ValidSurrogates(raw) {

@@ -182,7 +182,7 @@ func TestACPSessionPolish(t *testing.T) {
 			status.WriteString(u.Params.Update.Content.Text)
 		}
 	}
-	for _, want := range []string{session, "model:", "workspace: /", "context:", "tools:"} {
+	for _, want := range []string{session, "model:", "workspace: disabled", "context:", "tools:"} {
 		if !strings.Contains(status.String(), want) {
 			t.Errorf("/status text %q is missing %q", status.String(), want)
 		}

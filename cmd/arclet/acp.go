@@ -70,7 +70,6 @@ type acpSession struct {
 	refused           bool // confirmed typed admission refusal for this reservation
 	stopped           <-chan acpStopResult
 	created           bool   // session/new on this pipe, never a history-only load
-	cwd               string // client workspace root from session/new or session/load
 	title             string // first admitted prompt, announced after the first committed reply
 	titled            bool   // the title was announced, or replayed from history
 	recoveredApproval bool   // this exact loaded request had a validated workspace review
@@ -697,13 +696,26 @@ func (a *acpPilot) newSession(ctx context.Context, params json.RawMessage) (any,
 	}
 	id := acp.SessionId(newID())
 	offered := editorOffer(params, req.MCPServers)
-	a.sessions[id] = &acpSession{created: true, loading: offered, editorOffered: offered, cwd: req.Cwd}
-	result := acp.NewSessionResponse{SessionId: id, ConfigOptions: config}
+	state := &acpSession{loading: true, editorOffered: offered}
+	a.sessions[id] = state
+	a.mu.Unlock()
+	meta, refusal := a.workspace(ctx, id, req.Cwd, false)
+	a.mu.Lock()
+	if refusal != nil {
+		delete(a.sessions, id)
+		a.mu.Unlock()
+		return nil, refusal
+	}
+	state.created, state.loading = true, offered
+	a.mu.Unlock()
+	result := acp.NewSessionResponse{SessionId: id, ConfigOptions: config, Meta: acp.Meta{}}
+	if meta != nil {
+		result.Meta[acpWorkspaceMetaKey] = meta
+	}
 	if offered {
 		ref, _ := json.Marshal(id)
-		result.Meta = acp.Meta{acpLoadMetaKey: ref}
+		result.Meta[acpLoadMetaKey] = ref
 	}
-	a.mu.Unlock()
 	if err := a.announceCommands(ctx, id); err != nil {
 		a.mu.Lock()
 		delete(a.sessions, id)
@@ -745,7 +757,7 @@ func (a *acpPilot) loadSession(ctx context.Context, params json.RawMessage) (any
 		a.mu.Unlock()
 		return nil, acp.NewInvalidRequest("ACP session limit reached or connection ended")
 	}
-	state := &acpSession{loading: true, editorOffered: editorOffer(params, req.MCPServers), cwd: req.Cwd}
+	state := &acpSession{loading: true, editorOffered: editorOffer(params, req.MCPServers)}
 	a.sessions[req.SessionID] = state
 	a.mu.Unlock()
 
@@ -763,6 +775,13 @@ func (a *acpPilot) loadSession(ctx context.Context, params json.RawMessage) (any
 	defer stop()
 	unhook := context.AfterFunc(a.ctx, stop)
 	defer unhook()
+	meta, refusal := a.workspace(work, req.SessionID, req.Cwd, true)
+	if refusal != nil {
+		return nil, refusal
+	}
+	if meta != nil {
+		result.Meta[acpWorkspaceMetaKey] = meta
+	}
 	config, refusal := a.sessionConfig(work, string(req.SessionID), nil, nil)
 	if refusal != nil {
 		return nil, refusal

@@ -52,8 +52,17 @@ def hold_ack(gateway_path):
             self.wfile.write(b'[]')
 
         def do_POST(self):
-            assert re.fullmatch(r'/session/[A-Za-z0-9_-]{1,64}', self.path)
+            assert re.fullmatch(r'/session/[A-Za-z0-9_-]{1,64}(/workspace)?', self.path)
             body = self.rfile.read(int(self.headers['Content-Length']))
+            if self.path.endswith('/workspace'):
+                with closing(UnixHTTP(gateway_path)) as conn:
+                    conn.request('POST', self.path, body, {'Content-Type': 'application/json'})
+                    response = conn.getresponse()
+                    payload = response.read()
+                    self.send_response(response.status)
+                    self.end_headers()
+                    self.wfile.write(payload)
+                return
             with closing(UnixHTTP(gateway_path)) as conn:
                 conn.request('POST', self.path, body, {'Content-Type': 'application/json'})
                 response = conn.getresponse()
@@ -95,7 +104,7 @@ def quit_before_ack(binary, env, gateway_path, run_tui):
 
 
 @contextmanager
-def acp_client(binary, home):
+def acp_client(binary, home, open_session=True):
     with subprocess.Popen([binary, 'acp'], env={'ARCLET_HOME': home}, stdin=subprocess.PIPE,
                           stdout=subprocess.PIPE, stderr=subprocess.PIPE) as child:
         buffer = bytearray()
@@ -136,12 +145,14 @@ def acp_client(binary, home):
             caps = hello['result']['agentCapabilities']
             assert caps.get('loadSession') is True, 'ACP does not advertise session/load'
             assert caps['sessionCapabilities']['list'] == {}
-            opened, updates = call(2, 'session/new', {'cwd': home, 'mcpServers': []})
-            session = opened['result']['sessionId']
-            assert re.fullmatch(r'[a-f0-9]{32}', session)
-            assert [u['update']['sessionUpdate'] for u in updates] == ['available_commands_update'], updates
-            assert updates[0]['update']['availableCommands'] == [
-                {'description': 'Show Arclet session status', 'name': 'status'}], updates
+            session = None
+            if open_session:
+                opened, updates = call(2, 'session/new', {'cwd': home, 'mcpServers': []})
+                session = opened['result']['sessionId']
+                assert re.fullmatch(r'[a-f0-9]{32}', session)
+                assert [u['update']['sessionUpdate'] for u in updates] == ['available_commands_update'], updates
+                assert updates[0]['update']['availableCommands'] == [
+                    {'description': 'Show Arclet session status', 'name': 'status'}], updates
             yield child, send, call, session
         finally:
             if child.poll() is None:
@@ -258,7 +269,7 @@ def acp_load_smoke(binary, home, cli, provider):
     assert len(imported_history) == 8 and all(row.startswith('[hermes:') for row in imported_history[:6])
     user, agent = 'user_message_chunk', 'agent_message_chunk'
     before = cli('sessions'), provider.calls
-    with acp_client(binary, home) as (child, _, call, _):
+    with acp_client(binary, home, open_session=False) as (child, _, call, _):
         listed, updates = call(3, 'session/list', {'cwd': home})
         assert not updates and not listed['result'].get('nextCursor')
         assert [row['sessionId'] for row in listed['result']['sessions']] == before[0].splitlines()
@@ -309,6 +320,11 @@ def acp_boundaries(binary, home, query):
         assert child.wait(timeout=5) != 0, 'ACP accepted an oversized frame'
         assert child.stdout.read() == b'' and b'ACP frame exceeds 128 KiB' in child.stderr.read()
         assert query(count) == before
+        assert query(f"SELECT workspace_binding->>'mode' FROM arclet_core.session WHERE id='{session}'") == 'default'
+    # This particular fixture deliberately never admitted work. Remove its
+    # bound session before the independent import test's empty-db control.
+    query(f"DELETE FROM arclet_core.lease WHERE session_id='{session}'; "
+          f"DELETE FROM arclet_core.session WHERE id='{session}'")
 
 
 def acp_quit_before_ack(binary, gateway_path):
@@ -551,7 +567,7 @@ def doctor_upgrade(binary, env, db, query, snapshot_schema):
     ledger = 'SELECT * FROM arclet_core.schema_version ORDER BY version'
 
     def populated_rows():
-        rows = query('''SELECT jsonb_build_array(to_jsonb(s) - 'parent_id', l, to_jsonb(t) - 'created_at', a, sc)
+        rows = query('''SELECT jsonb_build_array(to_jsonb(s) - 'parent_id' - 'workspace_binding', l, to_jsonb(t) - 'created_at', a, sc)
             FROM arclet_core.session s JOIN arclet_core.lease l ON l.session_id=s.id
             JOIN arclet_core.task t ON t.session_id=s.id
             LEFT JOIN arclet_core.attempt a ON a.task_id=t.id
@@ -568,7 +584,7 @@ def doctor_upgrade(binary, env, db, query, snapshot_schema):
     assert len(before[1].splitlines()) == 4 and len(before[2][0].splitlines()) == 2
     hint = 'run arclet migrate --plan, then arclet migrate'
     migration_dir = Path(__file__).resolve().parents[2] / 'internal/engine/migrations'
-    pending = ['0005_task_created_at.sql', '0006_messaging.sql', '0007_context_event.sql', '0008_memory.sql', '0009_skill_selection.sql', '0010_definition_candidates.sql', '0011_session_search.sql', '0012_secret_origin.sql', '0013_session_model.sql', '0014_workspace_undo.sql', '0015_tool_source.sql', '0016_session_tool_rule.sql', '0017_session_children.sql']
+    pending = ['0005_task_created_at.sql', '0006_messaging.sql', '0007_context_event.sql', '0008_memory.sql', '0009_skill_selection.sql', '0010_definition_candidates.sql', '0011_session_search.sql', '0012_secret_origin.sql', '0013_session_model.sql', '0014_workspace_undo.sql', '0015_tool_source.sql', '0016_session_tool_rule.sql', '0017_session_children.sql', '0018_session_workspace.sql']
     expected_plan = ['apply ' + name for name in pending]
     plan, stderr = cli('migrate', '--plan')
     assert plan.splitlines() == expected_plan and not stderr, 'v4 plan did not list exactly the pending migrations'
@@ -808,12 +824,12 @@ def migration_smoke(binary, home, pg, connection, dsn, query, mode=None):
             INSERT INTO arclet_core.submission VALUES ('legacy','preserve',decode('cafe','hex'),1);
             INSERT INTO arclet_core.entry (session_id,kind,body) VALUES ('legacy','user','{"text":"keep me"}');
             INSERT INTO arclet_core.outbox (entry_id) VALUES (1);""", legacy)
-        rows = """SELECT jsonb_build_array(to_jsonb(s) - 'parent_id',l,to_jsonb(t) - 'created_at',to_jsonb(u) - 'report',e,o) FROM arclet_core.session s
+        rows = """SELECT jsonb_build_array(to_jsonb(s) - 'parent_id' - 'workspace_binding',l,to_jsonb(t) - 'created_at',to_jsonb(u) - 'report',e,o) FROM arclet_core.session s
             JOIN arclet_core.lease l ON l.session_id=s.id JOIN arclet_core.task t ON t.session_id=s.id
             JOIN arclet_core.submission u ON u.task_id=t.id JOIN arclet_core.entry e ON e.session_id=s.id
             JOIN arclet_core.outbox o ON o.entry_id=e.id"""
         before = query(rows, legacy)
-        current_version = 17
+        current_version = 18
         current_versions = ','.join(map(str, range(1, current_version + 1)))
         plan = run(legacy, 'migrate', '--plan')
         assert all(f'{i:04}' in plan for i in range(1, current_version + 1))

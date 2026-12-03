@@ -46,6 +46,9 @@ func TestACPStopDuringCommit(t *testing.T) {
 	submit := make(chan int, 1)
 	cancelSent, cancelReply := make(chan struct{}, 1), make(chan int, 1)
 	client := &http.Client{Transport: tuiRoundTripper(func(r *http.Request) (*http.Response, error) {
+		if resp := workspaceFixtureReceipt(r); resp != nil {
+			return resp, nil
+		}
 		if r.Method == http.MethodGet && (r.URL.Path == "/skills" || strings.HasPrefix(r.URL.Path, "/skills/")) {
 			return &http.Response{StatusCode: http.StatusNotFound, Body: io.NopCloser(strings.NewReader(""))}, nil
 		}

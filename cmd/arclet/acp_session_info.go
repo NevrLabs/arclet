@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/NevrLabs/arclet/internal/engine"
+	"github.com/NevrLabs/arclet/internal/reviewtext"
 	acp "github.com/coder/acp-go-sdk"
 )
 
@@ -31,6 +32,9 @@ type sessionStatus struct {
 	Size  int    `json:"size"`
 	Tools int    `json:"tools"`
 	Model string `json:"model,omitempty"`
+
+	WorkspaceMode string `json:"workspace_mode,omitempty"`
+	WorkspacePath string `json:"workspace_path,omitempty"`
 }
 
 // sessionTitle is the deterministic session title: the first prompt collapsed
@@ -141,9 +145,9 @@ func (a *acpPilot) announceUsage(ctx context.Context, session acp.SessionId) err
 func (a *acpPilot) statusTurn(ctx context.Context, session acp.SessionId) (any, *acp.RequestError) {
 	a.mu.Lock()
 	state := a.sessions[session]
-	loading, cwd := false, ""
+	loading := false
 	if state != nil {
-		loading, cwd = state.loading, state.cwd
+		loading = state.loading
 	}
 	a.mu.Unlock()
 	if state == nil {
@@ -155,22 +159,29 @@ func (a *acpPilot) statusTurn(ctx context.Context, session acp.SessionId) (any, 
 	if ctx.Err() != nil || a.ctx.Err() != nil {
 		return nil, acp.NewInvalidRequest("ACP connection or request ended")
 	}
-	if err := a.sessionUpdate(ctx, session, acp.UpdateAgentMessageText(a.statusText(ctx, session, cwd))); err != nil {
+	if err := a.sessionUpdate(ctx, session, acp.UpdateAgentMessageText(a.statusText(ctx, session))); err != nil {
 		return nil, acp.NewInternalError("Cannot write the session status")
 	}
 	return acp.PromptResponse{StopReason: acp.StopReasonEndTurn}, nil
 }
 
-func (a *acpPilot) statusText(ctx context.Context, session acp.SessionId, cwd string) string {
-	contextMeter, tools, model := "unavailable", "unavailable", "unset"
+func (a *acpPilot) statusText(ctx context.Context, session acp.SessionId) string {
+	contextMeter, tools, model, workspace := "unavailable", "unavailable", "unset", "unavailable"
 	if status, err := a.readSessionStatus(ctx, session); err == nil {
 		contextMeter = fmt.Sprintf("%d / %d tokens (estimate)", status.Used, status.Size)
 		tools = strconv.Itoa(status.Tools)
 		if status.Model != "" {
 			model = status.Model
 		}
+		if status.WorkspaceMode != "" {
+			workspace = status.WorkspaceMode
+			if status.WorkspacePath != "" {
+				path, _ := reviewtext.Escape(status.WorkspacePath, 4096*6)
+				workspace += " (" + path + ")"
+			}
+		}
 	}
-	return fmt.Sprintf("Arclet session %s\nmodel: %s | workspace: %s\ncontext: %s | tools: %s\n", session, model, cwd, contextMeter, tools)
+	return fmt.Sprintf("Arclet session %s\nmodel: %s | workspace: %s\ncontext: %s | tools: %s\n", session, model, workspace, contextMeter, tools)
 }
 
 // GET /session/{session}/status serves the context meter and /status. It is
@@ -187,7 +198,12 @@ func readSessionStatus(w http.ResponseWriter, r *http.Request, e *engine.Engine)
 		http.Error(w, "cannot read session status", http.StatusServiceUnavailable)
 		return
 	}
-	status := sessionStatus{Used: used, Size: size, Tools: tools}
+	mode, path, err := e.SessionWorkspaceStatus(r.Context(), session)
+	if err != nil {
+		http.Error(w, "cannot read session status", http.StatusServiceUnavailable)
+		return
+	}
+	status := sessionStatus{Used: used, Size: size, Tools: tools, WorkspaceMode: mode, WorkspacePath: path}
 	if _, effective, err := e.SessionModel(r.Context(), session); err == nil && effective != nil {
 		status.Model = effective.ProviderID + ":" + effective.ModelID
 	}

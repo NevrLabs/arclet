@@ -228,7 +228,7 @@ func (e *Engine) submitChild(ctx context.Context, caller, digest, name string, a
 			if !root {
 				return errChildDepth
 			}
-			created, err := insertSession(ctx, tx, child, &caller)
+			created, err := insertSession(ctx, tx, child, &caller, nil)
 			if err != nil {
 				return err
 			}

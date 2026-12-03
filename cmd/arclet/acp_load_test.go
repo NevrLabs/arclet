@@ -153,6 +153,9 @@ func TestACPLoadAndListRequireRequestID(t *testing.T) {
 	defer cancel()
 	var reads atomic.Int32
 	client := &http.Client{Transport: tuiRoundTripper(func(r *http.Request) (*http.Response, error) {
+		if resp := workspaceFixtureReceipt(r); resp != nil {
+			return resp, nil
+		}
 		if r.Method == http.MethodGet && (r.URL.Path == "/skills" || strings.HasPrefix(r.URL.Path, "/skills/")) {
 			return &http.Response{StatusCode: http.StatusNotFound, Body: io.NopCloser(strings.NewReader(""))}, nil
 		}
@@ -180,8 +183,11 @@ func acpHistoryGateway(t *testing.T, g *acpFakeGateway, session, page string) *h
 	client := g.client(t)
 	other := client.Transport
 	client.Transport = tuiRoundTripper(func(r *http.Request) (*http.Response, error) {
+		if resp := workspaceFixtureReceipt(r); resp != nil {
+			return resp, nil
+		}
 		if r.Method != http.MethodGet || !strings.HasSuffix(r.URL.Path, "/history/page") {
-			if r.Method == http.MethodPost && r.URL.Path != "/session/"+session {
+			if r.Method == http.MethodPost && r.URL.Path != "/session/"+session && !strings.HasSuffix(r.URL.Path, "/workspace/check") {
 				t.Errorf("unexpected gateway write: %s", r.URL.Path)
 			}
 			return other.RoundTrip(r)

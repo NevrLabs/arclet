@@ -31,11 +31,45 @@ type Writer struct {
 }
 
 func NewWriter(root *os.File, dir string, dev uint64, key os.FileInfo, observe func(context.Context, string, string) error) (*Writer, error) {
-	mount, err := writeMount(root)
+	mount, err := MountID(root)
 	if err != nil {
 		return nil, err
 	}
 	return &Writer{root: root, dir: dir, dev: dev, mount: mount, key: key, observe: observe}, nil
+}
+
+// OpenWriter uses only the directory verified by the session resolver.
+func OpenWriter(dir string, expected os.FileInfo, expectedMount string, key os.FileInfo, observe func(context.Context, string, string) error) (*Writer, func() error, error) {
+	if !filepath.IsAbs(dir) || expected == nil || (runtime.GOOS != "linux" && runtime.GOOS != "darwin") {
+		return nil, nil, unix.EPERM
+	}
+	for part := range strings.SplitSeq(dir, string(filepath.Separator)) {
+		if strings.EqualFold(part, ".git") {
+			return nil, nil, unix.EPERM
+		}
+	}
+	f, err := OpenWriteAt(unix.AT_FDCWD, dir, unix.O_RDONLY|unix.O_DIRECTORY, 0)
+	if err != nil {
+		return nil, nil, err
+	}
+	info, err := f.Stat()
+	canonical, resolveErr := filepath.EvalSymlinks(dir)
+	current, statErr := os.Lstat(dir)
+	if err != nil || resolveErr != nil || canonical != dir || statErr != nil || !os.SameFile(expected, info) || !os.SameFile(info, current) {
+		f.Close()
+		return nil, nil, unix.ESTALE
+	}
+	id, err := writeDirID(f)
+	if err != nil {
+		f.Close()
+		return nil, nil, err
+	}
+	w, err := NewWriter(f, dir, id[0], key, observe)
+	if err != nil || expectedMount != "" && w.mount != expectedMount {
+		f.Close()
+		return nil, nil, unix.ESTALE
+	}
+	return w, f.Close, nil
 }
 
 func (w *Writer) Event(ctx context.Context, name, value string) error {
@@ -59,8 +93,8 @@ func writeDirID(f *os.File) ([2]uint64, error) {
 	return [2]uint64{uint64(st.Dev), uint64(st.Ino)}, err
 }
 
-// Device IDs alone miss bind mounts on Linux. Require an actual mount ID there.
-func writeMount(f *os.File) (string, error) {
+// MountID distinguishes Linux bind mounts that share device IDs.
+func MountID(f *os.File) (string, error) {
 	if runtime.GOOS != "linux" {
 		return "", nil
 	}
@@ -102,7 +136,7 @@ func (w *Writer) Parent(ctx context.Context, target string) (*os.File, [2]uint64
 		id, err := writeDirID(next)
 		protected := gitEntry(p, id)
 		p.Close()
-		mount, mountErr := writeMount(next)
+		mount, mountErr := MountID(next)
 		if err != nil || protected || mountErr != nil || mount != w.mount || id[0] != w.dev {
 			next.Close()
 			return nil, [2]uint64{}, unix.EXDEV
@@ -151,7 +185,7 @@ func workspaceImage(f *os.File, w *Writer) (WriteImage, error) {
 	if err := unix.Fstat(fd, &st); err != nil {
 		return WriteImage{}, err
 	}
-	mount, err := writeMount(f)
+	mount, err := MountID(f)
 	if err != nil || mount != w.mount || uint64(st.Dev) != w.dev || st.Nlink != 1 ||
 		uint32(st.Mode)&^uint32(0777) != unix.S_IFREG || st.Uid != uint32(os.Geteuid()) || !plainWriteMetadata(fd) {
 		return WriteImage{}, unix.EPERM

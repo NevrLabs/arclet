@@ -199,7 +199,7 @@ func TestSubagentSessionReports(t *testing.T) {
 			e := newEngine(t, dsn, "worker", fastLimits())
 			ctx := t.Context()
 			must(t, e.CreateSession(ctx, "parent"))
-			_, err := insertSession(ctx, e.Pool, "child", new("parent"))
+			_, err := insertSession(ctx, e.Pool, "child", new("parent"), nil)
 			must(t, err)
 			id, err := e.SubmitTurn(ctx, "child", "request", "work", "")
 			must(t, err)
@@ -351,7 +351,7 @@ func TestSubagentSessionParentAdmissionFailure(t *testing.T) {
 	e.ModelRegistry = registry
 	must(t, e.CreateSession(ctx, "parent"))
 	must(t, e.SetSessionModel(ctx, "parent", ModelChoice{"test", "other"}))
-	_, err := insertSession(ctx, e.Pool, "child", new("parent"))
+	_, err := insertSession(ctx, e.Pool, "child", new("parent"), nil)
 	must(t, err)
 	id, err := e.SubmitTurn(ctx, "child", "request", "work", "")
 	must(t, err)

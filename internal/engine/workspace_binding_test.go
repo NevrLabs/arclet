@@ -24,20 +24,24 @@ func workspaceBindingFixture(t *testing.T) (*Engine, string, string) {
 	must(t, err)
 	r, h := rootInfo.Sys().(*syscall.Stat_t), homeInfo.Sys().(*syscall.Stat_t)
 	scope := fmt.Sprintf("%q:%d:%d:%d:%d", host, r.Dev, r.Ino, h.Dev, h.Ino)
-	e := &Engine{Workspace: WorkspaceBinding{Scope: scope, Root: rootInfo}, Tools: map[string]Tool{
+	canonical, err := filepath.EvalSymlinks(root)
+	must(t, err)
+	e := &Engine{Workspace: WorkspaceBinding{Scope: scope, Root: rootInfo, Path: canonical}, Tools: map[string]Tool{
 		"read_file": {Scope: scope},
 	}}
 	return e, root, home
 }
 
 func TestWorkspaceBindingWritesWithoutReadFile(t *testing.T) {
-	e, root, _ := workspaceBindingFixture(t)
+	e, _, _ := workspaceBindingFixture(t)
 	delete(e.Tools, "read_file")
-	closeRoot, err := e.RegisterWorkspaceWrites(root, func() bool { return true }, nil)
+	e.ConfigureSessionWorkspaces(nil, e.Workspace, false, nil, true)
+	w, closeRoot, err := e.openWorkspaceWriter(e.Workspace)
 	must(t, err)
-	t.Cleanup(func() { must(t, closeRoot()) })
+	defer closeRoot()
+	wantEq(t, "writer scope", w.scope, e.Workspace.Scope)
 	for _, name := range []string{"write_file", "edit_file"} {
-		wantEq(t, name+" scope", e.Tools[name].Scope, e.Workspace.Scope)
+		wantEq(t, name+" definition has no root", e.Tools[name].Scope, "")
 	}
 }
 
@@ -52,10 +56,9 @@ func TestWorkspaceBindingWritesRefuseProtectedIdentity(t *testing.T) {
 	must(t, os.Link(key, filepath.Join(root, "same-file")))
 	must(t, os.WriteFile(filepath.Join(root, "ordinary"), []byte(contents), 0600))
 	delete(e.Tools, "read_file")
-	closeRoot, err := e.RegisterWorkspaceWrites(root, func() bool { return true }, nil)
+	w, closeRoot, err := e.openWorkspaceWriter(e.Workspace)
 	must(t, err)
-	t.Cleanup(func() { must(t, closeRoot()) })
-	w := e.writes
+	defer closeRoot()
 	p, _, err := w.Parent(t.Context(), "ordinary")
 	must(t, err)
 	defer p.Close()
@@ -78,12 +81,12 @@ func TestWorkspaceBindingWritesRejectReplacedRoot(t *testing.T) {
 	delete(e.Tools, "read_file")
 	must(t, os.Rename(root, root+"-old"))
 	must(t, os.Mkdir(root, 0700))
-	closeRoot, err := e.RegisterWorkspaceWrites(root, func() bool { return true }, nil)
+	_, closeRoot, err := e.openWorkspaceWriter(e.Workspace)
 	if err == nil {
 		closeRoot()
 		t.Fatal("writes accepted a replacement of the pinned root")
 	}
-	wantEq(t, "root refusal", err.Error(), "cannot pin writable ARCLET_WORKSPACE")
+	wantEq(t, "root refusal", err.Error(), ErrWorkspaceRefused.Error())
 }
 
 func TestWorkspaceBindingRunTestsWithoutReadFile(t *testing.T) {

@@ -23,9 +23,8 @@ func newWorkspaceWriteTestEngine(t *testing.T, journal bool, observe func(contex
 		must(t, os.Chmod(home, 0700))
 		must(t, e.BindStandingMemory(t.Context(), home, func() bool { return false }))
 	}
-	closeRoot, err := e.RegisterWorkspaceWrites(root, func() bool { return true }, observe)
-	must(t, err)
-	t.Cleanup(func() { must(t, closeRoot()) })
+	e.ConfigureSessionWorkspaces(nil, e.Workspace, false, nil, true)
+	e.writeObserve = observe
 	return e, root, home
 }
 

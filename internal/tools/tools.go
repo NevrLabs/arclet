@@ -53,12 +53,16 @@ func ReadOnly(root, home string, sockets ...string) (set map[string]engine.Tool,
 	if err != nil {
 		return nil, binding, nil, errWorkspace
 	}
+	return readOnlyRoot(handle, dir, home, sockets)
+}
+
+func readOnlyRoot(handle *os.Root, dir, home string, sockets []string) (set map[string]engine.Tool, binding engine.WorkspaceBinding, closeRoot func() error, err error) {
 	defer func() {
 		if closeRoot == nil {
 			handle.Close()
 		}
 	}()
-	info, err := handle.Stat(".")
+	info, mount, err := workspaceIdentity(handle, dir)
 	if err != nil {
 		return nil, binding, nil, errWorkspace
 	}
@@ -75,8 +79,11 @@ func ReadOnly(root, home string, sockets ...string) (set map[string]engine.Tool,
 			return nil, binding, nil, errWorkspace
 		}
 		homeInfo, err := os.Stat(home)
-		if err != nil || !homeInfo.IsDir() || !disjoint(info, home) || !disjoint(homeInfo, dir) {
+		if err != nil || !homeInfo.IsDir() {
 			return nil, binding, nil, errWorkspace
+		}
+		if err := checkDisjoint(info, dir, homeInfo, home); err != nil {
+			return nil, binding, nil, err
 		}
 		homeID, ok := homeInfo.Sys().(*syscall.Stat_t)
 		if !ok {
@@ -90,17 +97,36 @@ func ReadOnly(root, home string, sockets ...string) (set map[string]engine.Tool,
 	}
 	for _, socket := range sockets {
 		path, err := filepath.EvalSymlinks(socket)
-		if err != nil || !disjoint(info, path) {
+		if err != nil {
 			return nil, binding, nil, errWorkspace
+		}
+		socketInfo, err := os.Stat(path)
+		if err != nil {
+			return nil, binding, nil, errWorkspace
+		}
+		if err := checkDisjoint(info, dir, socketInfo, path); err != nil {
+			return nil, binding, nil, err
 		}
 	}
 	current, err := os.Stat(dir)
 	if err != nil || !os.SameFile(info, current) {
 		return nil, binding, nil, errWorkspace
 	}
+	return w.definitions(scope), engine.WorkspaceBinding{Scope: scope, Key: w.key, Root: info, Path: dir, Mount: mount}, handle.Close, nil
+}
+
+// ReadDefinitions reserves the built-ins without a live root or closures.
+func ReadDefinitions() map[string]engine.Tool {
+	return (workspace{}).definitions("")
+}
+
+func (w workspace) definitions(scope string) map[string]engine.Tool {
 	tool := func(desc, schema string, run func(context.Context, json.RawMessage) (any, error)) engine.Tool {
-		return engine.Tool{Version: 1, Replay: "safe", Description: desc, Schema: json.RawMessage(schema), Scope: scope,
-			Run: func(ctx context.Context, args json.RawMessage, _ string) (any, error) { return run(ctx, args) }}
+		t := engine.Tool{Version: 1, Replay: "safe", Description: desc, Schema: json.RawMessage(schema), Scope: scope}
+		if w.root != nil {
+			t.Run = func(ctx context.Context, args json.RawMessage, _ string) (any, error) { return run(ctx, args) }
+		}
+		return t
 	}
 	return map[string]engine.Tool{
 		"read_file": tool("Read a UTF-8 text file in the workspace. Returns at most 16 KiB of whole lines from start_line.",
@@ -114,23 +140,30 @@ func ReadOnly(root, home string, sockets ...string) (set map[string]engine.Tool,
 			`{"type":"object","properties":{"pattern":{"type":"string"},"regex":{"type":"boolean"},`+
 				`"path":{"type":"string","description":"file or directory relative to the workspace; default ."}},`+
 				`"required":["pattern"],"additionalProperties":false}`, w.search),
-	}, engine.WorkspaceBinding{Scope: scope, Key: w.key, Root: info}, handle.Close, nil
+	}
 }
 
-// disjoint reports whether ancestor is absent from path and its parents.
-// The caller resolves symlinks first; SameFile also covers case aliases.
-func disjoint(ancestor fs.FileInfo, path string) bool {
-	for {
-		info, err := os.Stat(path)
-		if err != nil || !info.IsDir() || os.SameFile(ancestor, info) {
-			return false
+// checkDisjoint refuses nesting in either direction. SameFile covers aliases;
+// an unreadable ancestor is a verification error, not a policy verdict.
+func checkDisjoint(a fs.FileInfo, aPath string, b fs.FileInfo, bPath string) error {
+	for _, check := range []struct {
+		other fs.FileInfo
+		path  string
+	}{{a, bPath}, {b, aPath}} {
+		for path := check.path; ; path = filepath.Dir(path) {
+			info, err := os.Stat(path)
+			if err != nil || !info.IsDir() {
+				return errWorkspace
+			}
+			if os.SameFile(check.other, info) {
+				return engine.ErrWorkspaceRefused
+			}
+			if filepath.Dir(path) == path {
+				break
+			}
 		}
-		parent := filepath.Dir(path)
-		if parent == path {
-			return true
-		}
-		path = parent
 	}
+	return nil
 }
 
 type workspace struct {
