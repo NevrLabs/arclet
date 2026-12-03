@@ -28,29 +28,37 @@ func insertWorkspaceIntent(ctx context.Context, tx pgx.Tx, id int64, plan worksp
 	return err
 }
 
-// Keep the v1 overlap guard for both automatic writes and approvals.
-func workspaceWriteOverlap(ctx context.Context, q contextQuery, id int64, scope, target string) (found bool, err error) {
-	err = q.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM arclet_core.intent i JOIN arclet_core.task t ON t.id=i.task_id
-        WHERE t.id<>$1 AND i.tool IN ('write_file','edit_file')
-        AND i.args#>>'{plan,format}'=$3 AND i.args#>>'{plan,scope}'=$2
-        AND (t.state NOT IN ('done','faulted') OR (lower(i.args#>>'{plan,path}')=lower($4)
-            AND t.result IS DISTINCT FROM '{"status":"written"}'::jsonb)))`,
-		id, scope, workspace.WriteFormat, target).Scan(&found)
-	return
+// A root's existing guard is deliberately broader than the physical target
+// guard. The latter joins nested roots without weakening same-root rules.
+const sameWorkspaceTarget = `(coalesce(i.args#>>'{plan,parent_dev_ino,0}',i.args#>>'{parent_dev_ino,0}')=$4
+        AND coalesce(i.args#>>'{plan,parent_dev_ino,1}',i.args#>>'{parent_dev_ino,1}')=$5
+        AND lower(regexp_replace(coalesce(i.args#>>'{plan,path}',i.args->>'path'), '^.*/', ''))=lower($6))`
+
+func workspaceOverlapArgs(id any, plan workspace.WritePlan) []any {
+	return []any{id, plan.Scope, plan.Path, fmt.Sprint(plan.Parent[0]), fmt.Sprint(plan.Parent[1]), path.Base(plan.Path)}
 }
 
-// ponytail: unresolved writes block the root, including filesystem aliases;
-// narrow to canonical per-target identity only if contention warrants it.
-func unresolvedWorkspaceUndo(ctx context.Context, q contextQuery, key, scope string) (found bool, err error) {
-	// With no prior automatic intent in this scope, approval can proceed even
-	// when the journal is unavailable. Otherwise fail closed on lookup error.
-	err = q.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM arclet_core.intent WHERE args->>'format'=$1
-        AND args->>'scope'=$2 AND op_key<>$3)`, autoWriteFormat, scope, key).Scan(&found)
+func workspaceWriteOverlap(ctx context.Context, q contextQuery, id int64, plan workspace.WritePlan) (found bool, err error) {
+	args := workspaceOverlapArgs(id, plan)
+	err = q.QueryRow(ctx, `SELECT EXISTS (SELECT FROM arclet_core.intent i JOIN arclet_core.task t ON t.id=i.task_id
+        WHERE t.id<>$1 AND i.tool IN ('write_file','edit_file') AND i.args#>>'{plan,format}'='workspace-write/v1'
+        AND ((i.args#>>'{plan,scope}'=$2 AND t.state NOT IN ('done','faulted'))
+            OR (((i.args#>>'{plan,scope}'=$2 AND lower(i.args#>>'{plan,path}')=lower($3)) OR `+sameWorkspaceTarget+`)
+            AND t.result IS DISTINCT FROM '{"status":"written"}'::jsonb)))`, args...).Scan(&found)
+	if err != nil || found {
+		return
+	}
+	const relatedAuto = `i.args->>'format'='workspace-auto-write/v1' AND i.task_id<>$1
+        AND (i.args->>'scope'=$2 OR ` + sameWorkspaceTarget + `) AND $3::text IS NOT NULL`
+	// Preserve review fallback when no automatic intent needs journal proof.
+	err = q.QueryRow(ctx, `SELECT EXISTS (SELECT FROM arclet_core.intent i WHERE `+relatedAuto+`)`, args...).Scan(&found)
 	if err != nil || !found {
 		return
 	}
-	err = q.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM arclet_core.workspace_undo
-        WHERE root_scope=$1 AND op_key<>$2 AND disposition IN ('pending','restoring'))`, scope, key).Scan(&found)
+	err = q.QueryRow(ctx, `SELECT EXISTS (SELECT FROM arclet_core.intent i JOIN arclet_core.task t ON t.id=i.task_id
+        LEFT JOIN arclet_core.workspace_undo u USING (op_key) WHERE `+relatedAuto+`
+        AND (u.disposition IN ('pending','restoring') OR
+            (u.op_key IS NULL AND t.result IS DISTINCT FROM '{"status":"written"}'::jsonb)))`, args...).Scan(&found)
 	return
 }
 
@@ -60,6 +68,7 @@ type undoRecord struct {
 	order                                         *int64
 	raw                                           json.RawMessage
 	install, scope, path, disposition, postHash   string
+	rootPath                                      string
 	absent                                        bool
 	before                                        []byte
 	mode                                          *uint32
@@ -93,9 +102,9 @@ func readAutoIntent(ctx context.Context, q contextQuery, taskID int64) (undoReco
 	if replay != "unsafe" || u.order == nil {
 		return u, errUndoRefused
 	}
-	err = q.QueryRow(ctx, `SELECT install_scope,root_scope,path,disposition,post_sha256,pre_absent,pre_bytes,pre_mode,pre_uid,pre_gid,
+	err = q.QueryRow(ctx, `SELECT install_scope,root_scope,path,coalesce(root_path,''),disposition,post_sha256,pre_absent,pre_bytes,pre_mode,pre_uid,pre_gid,
         pre_stamp,apply_stage,post_stamp,restore_stage FROM arclet_core.workspace_undo WHERE op_key=$1`, u.key).
-		Scan(&u.install, &u.scope, &u.path, &u.disposition, &u.postHash, &u.absent, &u.before, &u.mode, &u.uid, &u.gid,
+		Scan(&u.install, &u.scope, &u.path, &u.rootPath, &u.disposition, &u.postHash, &u.absent, &u.before, &u.mode, &u.uid, &u.gid,
 			&u.preStamp, &u.applyStage, &u.postStamp, &u.restoreStage)
 	if errors.Is(err, pgx.ErrNoRows) {
 		err = errUndoRefused
@@ -130,16 +139,11 @@ func (l *Lease) journalWrite(ctx context.Context, t *task, in toolInput, plan wo
 		if err := l.workspaceFence(query, tx, t, in, plan); err != nil {
 			return err
 		}
-		if overlap, err = workspaceWriteOverlap(query, tx, t.id, u.scope, u.path); err != nil || overlap {
+		if overlap, err = workspaceWriteOverlap(query, tx, t.id, plan); err != nil || overlap {
 			return err
 		}
 		if u.install == "" {
 			return errJournalUnavailable
-		}
-		if overlap, err = unresolvedWorkspaceUndo(query, tx, u.key, u.scope); err != nil {
-			return errJournalUnavailable
-		} else if overlap {
-			return nil
 		}
 		if _, err := tx.Exec(query, `SET LOCAL synchronous_commit = on`); err != nil {
 			return errJournalUnavailable
@@ -166,8 +170,8 @@ func (l *Lease) journalWrite(ctx context.Context, t *task, in toolInput, plan wo
 			return errJournalUnavailable
 		}
 		_, err := tx.Exec(query, `INSERT INTO arclet_core.workspace_undo
-            (op_key,install_scope,root_scope,path,pre_absent,pre_bytes,pre_mode,pre_uid,pre_gid,pre_stamp,post_sha256)
-            VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`, u.key, u.install, u.scope, u.path, u.absent, u.before, u.mode, u.uid, u.gid, u.preStamp, u.postHash)
+            (op_key,install_scope,root_scope,path,pre_absent,pre_bytes,pre_mode,pre_uid,pre_gid,pre_stamp,post_sha256,root_path)
+            VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`, u.key, u.install, u.scope, u.path, u.absent, u.before, u.mode, u.uid, u.gid, u.preStamp, u.postHash, u.rootPath)
 		if err != nil {
 			return errJournalUnavailable
 		}
@@ -179,7 +183,7 @@ func (l *Lease) journalWrite(ctx context.Context, t *task, in toolInput, plan wo
 }
 
 func (l *Lease) applyAutoWrite(ctx context.Context, t *task, in toolInput, w *workspaceWrites, p *os.File,
-	plan workspace.WritePlan, u undoRecord, a workspace.WriteArgs, current workspace.WritePre, text string, stamp workspace.WriteStamp) (Outcome, error) {
+	plan workspace.WritePlan, u undoRecord, a workspace.WriteArgs, current workspace.WritePre, text string, stamp workspace.WriteStamp, closeRoot func() error) (Outcome, error) {
 	conflict := writeError("workspace_conflict", true)
 	unconfirmed := writeError("workspace_effect_unconfirmed", true)
 	if l.e.standing == nil || u.install != l.e.standing.scope || u.disposition != "pending" {
@@ -270,6 +274,7 @@ func (l *Lease) applyAutoWrite(ctx context.Context, t *task, in toolInput, w *wo
 	if p.Sync() != nil {
 		return unconfirmed, nil
 	}
+	closeRoot()
 	written := Done(json.RawMessage(`{"status":"written"}`))
 	err = l.settleWorkspaceWrite(ctx, t, in, written, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, `SET LOCAL synchronous_commit = on`); err != nil {
@@ -286,18 +291,12 @@ func (l *Lease) applyAutoWrite(ctx context.Context, t *task, in toolInput, w *wo
 }
 
 // UndoWorkspaceWrite is offline only. The caller holds the gateway home lock
-// and registered the same scoped workspace used at gateway startup.
+// and installs the current workspace selection policy.
 func (e *Engine) UndoWorkspaceWrite(ctx context.Context, home, key string, taskID int64) error {
-	_, known, mcp := e.registeredTool("write_file")
-	w := e.writeRegistration("write_file", mcp)
-	if !known || w == nil || !w.enabled() {
+	if !e.workspaceWriteEnabled() || !e.workspaceWriteLock.TryLock() {
 		return errUndoRefused
 	}
-	lock, err := w.Lock()
-	if err != nil {
-		return errors.New("workspace undo cannot acquire workspace lock")
-	}
-	defer lock.Close()
+	defer e.workspaceWriteLock.Unlock()
 	install, err := standingMemoryScope(home)
 	if err != nil {
 		return errUndoRefused
@@ -306,24 +305,51 @@ func (e *Engine) UndoWorkspaceWrite(ctx context.Context, home, key string, taskI
 		return errUndoRefused
 	}
 	u, err := readAutoIntent(ctx, e.Pool, taskID)
-	if err != nil || u.key != key || u.install != install || u.scope != w.scope || (u.disposition != "applied" && u.disposition != "restoring") {
+	if err != nil || u.key != key || u.install != install || (u.disposition != "applied" && u.disposition != "restoring") {
 		return errUndoRefused
 	}
 	plan, ok := u.plan()
 	if !ok {
 		return errUndoRefused
 	}
+	var session string
+	if err := e.Pool.QueryRow(ctx, `SELECT session_id FROM arclet_core.task WHERE id=$1 AND kind='tool'`, taskID).Scan(&session); err != nil || key != fmt.Sprintf("%s:%d", session, taskID) {
+		return errUndoRefused
+	}
+	pin := e.Workspace.pin("default") // legacy NULL locator only
+	if u.rootPath != "" {
+		pin, err = workspacePin(ctx, e.Pool, session)
+		if err != nil || pin.Path != u.rootPath || pin.Scope != u.scope {
+			return errUndoRefused
+		}
+	}
+	_, binding, closeRead, err := e.openWorkspace(pin)
+	if err != nil {
+		return errUndoRefused
+	}
+	closeRead()
+	if binding.Scope != u.scope {
+		return errUndoRefused
+	}
+	w, closeRoot, err := e.openWorkspaceWriter(binding)
+	if err != nil {
+		return errUndoRefused
+	}
+	defer closeRoot()
+	lock, err := w.Lock()
+	if err != nil {
+		return errors.New("workspace undo cannot acquire workspace lock")
+	}
+	defer lock.Close()
 	var superseded bool
-	err = e.Pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM arclet_core.intent i WHERE i.workspace_order>$1
-        AND coalesce(i.args#>>'{plan,scope}',i.args->>'scope')=$2
-        AND lower(coalesce(i.args#>>'{plan,path}',i.args->>'path'))=lower($3))`, u.order, u.scope, u.path).Scan(&superseded)
+	err = e.Pool.QueryRow(ctx, `SELECT EXISTS (SELECT FROM arclet_core.intent i WHERE i.workspace_order>$1
+        AND ((coalesce(i.args#>>'{plan,scope}',i.args->>'scope')=$2
+            AND lower(coalesce(i.args#>>'{plan,path}',i.args->>'path'))=lower($3)) OR `+sameWorkspaceTarget+`))`,
+		workspaceOverlapArgs(u.order, plan)...).Scan(&superseded)
 	if err != nil || superseded {
 		return errUndoRefused
 	}
-	if overlap, err := workspaceWriteOverlap(ctx, e.Pool, taskID, u.scope, u.path); err != nil || overlap {
-		return errUndoRefused
-	}
-	if overlap, err := unresolvedWorkspaceUndo(ctx, e.Pool, key, u.scope); err != nil || overlap {
+	if overlap, err := workspaceWriteOverlap(ctx, e.Pool, taskID, plan); err != nil || overlap {
 		return errUndoRefused
 	}
 	p, id, err := w.Parent(ctx, plan.Path)
@@ -485,8 +511,9 @@ func (e *Engine) ReadToolCards(ctx context.Context, tx pgx.Tx, session, request 
 		case c.state == "running" && c.attempt == "running":
 			card.Status = "in_progress"
 		}
-		tool, _, mcp := e.registeredTool(in.Tool)
-		if !mcp && tool.Scope != "" && in.Authority != "" && in.Authority == e.toolAuthority(in.Tool, tool, mcp) {
+		tool, _, mcp, binding, closeRoot := e.sessionTool(ctx, tx, session, in.Tool)
+		closeRoot()
+		if !mcp && tool.Scope != "" && matchesToolOffer(in.Authority, e.toolAuthority(in.Tool, tool, mcp)) {
 			if in.Tool == "read_file" {
 				if loc, ok := toolCardReadLocation(in.Args); ok {
 					card.Locations = append(card.Locations, loc)
@@ -494,7 +521,7 @@ func (e *Engine) ReadToolCards(ctx context.Context, tx pgx.Tx, session, request 
 			} else if args, code := workspace.DecodeWriteArgs(in.Tool, string(in.Args)); code == "" && toolCardSafePath(args.Path) {
 				loc := ToolCardLocation{Path: args.Path}
 				if card.Status == "completed" && result == "written" {
-					card.Diff, loc.Line, err = e.toolCardEdit(ctx, tx, session, c.id, in, tool, args, diffs)
+					card.Diff, loc.Line, err = e.toolCardEdit(ctx, tx, session, c.id, in, tool, binding, args, diffs)
 					if err != nil {
 						return nil, err
 					}
@@ -559,9 +586,8 @@ func toolCardReadLocation(raw json.RawMessage) (ToolCardLocation, bool) {
 	return ToolCardLocation{Path: label, Line: max(1, line)}, ok && toolCardSafePath(label)
 }
 
-func (e *Engine) toolCardEdit(ctx context.Context, tx pgx.Tx, session string, child int64, in toolInput, tool Tool, args workspace.WriteArgs, diffs bool) (*ToolCardDiff, int64, error) {
-	w := e.writeRegistration(in.Tool, false) // The caller already required a built-in.
-	if w == nil || e.standing == nil {
+func (e *Engine) toolCardEdit(ctx context.Context, tx pgx.Tx, session string, child int64, in toolInput, tool Tool, binding WorkspaceBinding, args workspace.WriteArgs, diffs bool) (*ToolCardDiff, int64, error) {
+	if binding.Root == nil || e.standing == nil {
 		return nil, 0, nil
 	}
 	// An expired settled row may still be present until the next write prunes
@@ -571,7 +597,7 @@ func (e *Engine) toolCardEdit(ctx context.Context, tx pgx.Tx, session string, ch
 		JOIN arclet_core.workspace_undo u USING (op_key)
 		WHERE i.task_id=$1 AND u.install_scope=$2 AND u.root_scope=$3
 		AND (u.disposition='restoring' OR (u.disposition IN ('applied','restored')
-			AND u.settled_at >= transaction_timestamp() - interval '30 days')))`, child, e.standing.scope, w.scope).Scan(&retained)
+			AND u.settled_at >= transaction_timestamp() - interval '30 days')))`, child, e.standing.scope, binding.Scope).Scan(&retained)
 	if err != nil || !retained {
 		return nil, 0, err
 	}
@@ -582,7 +608,7 @@ func (e *Engine) toolCardEdit(ctx context.Context, tx pgx.Tx, session string, ch
 	if err != nil {
 		return nil, 0, err
 	}
-	if u.key != fmt.Sprintf("%s:%d", session, child) || u.install != e.standing.scope || u.scope != w.scope ||
+	if u.key != fmt.Sprintf("%s:%d", session, child) || u.install != e.standing.scope || u.scope != binding.Scope || (u.rootPath != "" && u.rootPath != binding.Path) ||
 		u.path != args.Path || u.tool != in.Tool || u.version != tool.Version || u.postStamp == nil || u.applyStage == nil ||
 		!strings.HasPrefix(*u.postStamp, *u.applyStage+":") ||
 		(u.disposition != "applied" && u.disposition != "restoring" && u.disposition != "restored") {

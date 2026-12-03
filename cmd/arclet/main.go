@@ -551,16 +551,8 @@ func databaseCommand(ctx context.Context, cmd string) error {
 		}
 		e.Model, e.ContextTokens, e.InputProfile = model, window, client.InputProfile
 	}
-	ws, enabled, err := workspacePolicy()
-	if err != nil {
+	if _, err := configureSessionWorkspaces(e, home); err != nil {
 		return err
-	}
-	if ws != "" {
-		closeTools, err := configureWorkspace(e, home, ws, enabled)
-		if err != nil {
-			return err
-		}
-		defer closeTools()
 	}
 	return serveGateway(ctx, e, catalog, true)
 }
@@ -945,6 +937,8 @@ func serveGateway(ctx context.Context, e *engine.Engine, catalog modelCatalog, b
 		}
 		_ = json.NewEncoder(w).Encode(hint)
 	})
+	mux.HandleFunc("POST /session/{session}/workspace", serveSessionWorkspace(e, false))
+	mux.HandleFunc("POST /session/{session}/workspace/check", serveSessionWorkspace(e, true))
 	mux.HandleFunc("POST /session/{session}", func(w http.ResponseWriter, r *http.Request) {
 		deadline := time.Now().Add(editorAdmissionWindow)
 		var raw json.RawMessage

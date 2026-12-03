@@ -75,6 +75,9 @@ type acpFakeGateway struct {
 
 func (g *acpFakeGateway) client(t *testing.T) *http.Client {
 	return &http.Client{Transport: tuiRoundTripper(func(r *http.Request) (*http.Response, error) {
+		if resp := workspaceFixtureReceipt(r); resp != nil {
+			return resp, nil
+		}
 		if r.Method == http.MethodGet && (r.URL.Path == "/skills" || strings.HasPrefix(r.URL.Path, "/skills/")) {
 			return &http.Response{StatusCode: http.StatusNotFound, Body: io.NopCloser(strings.NewReader(""))}, nil
 		}
@@ -124,6 +127,15 @@ func (g *acpFakeGateway) client(t *testing.T) *http.Client {
 		t.Errorf("unexpected gateway call %s %s", r.Method, r.URL.Path)
 		return reply(http.StatusNotFound, nil)
 	})}
+}
+
+// Test-only receipt for protocol tests whose subject is not workspace policy.
+func workspaceFixtureReceipt(r *http.Request) *http.Response {
+	if r.Method != http.MethodPost || !strings.HasPrefix(r.URL.Path, "/session/") ||
+		!strings.HasSuffix(r.URL.Path, "/workspace") && !strings.HasSuffix(r.URL.Path, "/workspace/check") {
+		return nil
+	}
+	return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{}`))}
 }
 
 type acpPeer struct {

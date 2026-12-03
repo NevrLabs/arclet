@@ -196,10 +196,8 @@ func TestWorkspaceNestedRootsShareWriteFence(t *testing.T) {
 	host, err := os.Hostname()
 	must(t, err)
 	r, h := rootInfo.Sys().(*syscall.Stat_t), homeInfo.Sys().(*syscall.Stat_t)
-	b.Workspace = WorkspaceBinding{Root: rootInfo, Scope: fmt.Sprintf("%q:%d:%d:%d:%d", host, r.Dev, r.Ino, h.Dev, h.Ino)}
-	closeRoot, err := b.RegisterWorkspaceWrites(inner, func() bool { return true }, nil)
-	must(t, err)
-	defer closeRoot()
+	b.Workspace = WorkspaceBinding{Root: rootInfo, Path: inner, Scope: fmt.Sprintf("%q:%d:%d:%d:%d", host, r.Dev, r.Ino, h.Dev, h.Ino)}
+	b.ConfigureSessionWorkspaces(nil, b.Workspace, false, nil, true)
 	must(t, b.CreateSession(ctx, "b"))
 	fixtureWorkspacePin(t, b, "b", "cwd", inner, b.Workspace.Scope)
 	lb, idb := workspaceTurn(t, b, "b", "r", "write_file", `{"path":"same.txt","content":"B"}`)

@@ -14,14 +14,9 @@ func TestWorkspaceWritePins(t *testing.T) {
 	e := newEngine(t, newDB(t), "write-pins", fastLimits())
 	fixture, root, _ := workspaceBindingFixture(t)
 	e.Workspace = fixture.Workspace
-	closeRoot, err := e.RegisterWorkspaceWrites(root, func() bool { return true }, nil)
-	must(t, err)
-	t.Cleanup(func() { must(t, closeRoot()) })
+	e.ConfigureSessionWorkspaces(nil, e.Workspace, false, nil, true)
 	// Keep real root registration and file access; only the logical scope is fixed.
-	tool := e.Tools["edit_file"]
-	tool.Scope = "workspace-write-pins"
-	e.writes.scope = tool.Scope
-	e.Tools["edit_file"] = tool
+	e.Workspace.Scope = "workspace-write-pins"
 
 	target := filepath.Join(root, "note.txt")
 	must(t, os.WriteFile(target, []byte("alpha\nbefore\nomega\n"), 0600))

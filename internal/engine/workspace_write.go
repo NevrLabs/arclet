@@ -7,11 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path"
-	"path/filepath"
 	"reflect"
-	"runtime"
-	"strings"
-	"syscall"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -28,76 +24,30 @@ type workspaceWrites struct {
 	enabled func() bool
 }
 
-// RegisterWorkspaceWrites pins the Arclet-local directory before starting workers.
-// The operator must qualify the local filesystem and exclude non-Arclet writers.
-func (e *Engine) RegisterWorkspaceWrites(root string, enabled func() bool, observe func(context.Context, string, string) error) (func() error, error) {
-	refused := errors.New("cannot pin writable ARCLET_WORKSPACE")
-	if !filepath.IsAbs(root) || enabled == nil || (runtime.GOOS != "linux" && runtime.GOOS != "darwin") {
-		return nil, refused
-	}
-	dir, err := filepath.EvalSymlinks(root)
-	if err != nil {
-		return nil, refused
-	}
-	for _, name := range []string{filepath.Clean(root), dir} {
-		for part := range strings.SplitSeq(name, string(filepath.Separator)) {
-			if strings.EqualFold(part, ".git") {
-				return nil, refused
-			}
-		}
-	}
-	f, err := workspace.OpenWriteAt(unix.AT_FDCWD, dir, unix.O_RDONLY|unix.O_DIRECTORY, 0)
-	if err != nil {
-		return nil, refused
-	}
-	info, err := f.Stat()
-	current, statErr := os.Stat(dir)
-	host, hostErr := os.Hostname()
-	if err != nil || statErr != nil || !os.SameFile(info, current) || hostErr != nil || host == "" {
-		f.Close()
-		return nil, refused
-	}
-	st := info.Sys().(*syscall.Stat_t)
-	scope := e.Workspace.Scope
-	rootScope := fmt.Sprintf("%q:%d:%d", host, st.Dev, st.Ino)
-	if !os.SameFile(e.Workspace.Root, info) || (scope != rootScope && !strings.HasPrefix(scope, rootScope+":")) {
-		f.Close()
-		return nil, refused
-	}
-	if e.Tools == nil {
-		e.Tools = make(map[string]Tool)
-	}
-	_, hasWrite := e.Tools["write_file"]
-	_, hasEdit := e.Tools["edit_file"]
-	if hasWrite || hasEdit {
-		f.Close()
-		return nil, errors.New("workspace write tools already registered")
-	}
-	writer, err := workspace.NewWriter(f, dir, uint64(st.Dev), e.Workspace.Key, observe)
-	if err != nil {
-		f.Close()
-		return nil, refused
-	}
-	e.writes = &workspaceWrites{Writer: writer, scope: scope, enabled: enabled}
+func (e *Engine) registerWriteDefinitions() {
 	// These descriptions are part of the persisted v1 offer hash.
-	e.Tools["write_file"] = Tool{Version: 1, Replay: "unsafe", Scope: scope,
+	e.Tools["write_file"] = Tool{Version: 1, Replay: "unsafe",
 		Description: "Create or replace a workspace text file after review and one-time approval.",
 		Schema:      json.RawMessage(`{"type":"object","properties":{"path":{"type":"string"},"content":{"type":"string"}},"required":["path","content"],"additionalProperties":false}`)}
-	e.Tools["edit_file"] = Tool{Version: 1, Replay: "unsafe", Scope: scope,
+	e.Tools["edit_file"] = Tool{Version: 1, Replay: "unsafe",
 		Description: "Replace exactly one occurrence of old_string in a workspace text file after review and one-time approval.",
 		Schema:      json.RawMessage(`{"type":"object","properties":{"path":{"type":"string"},"old_string":{"type":"string"},"new_string":{"type":"string"}},"required":["path","old_string","new_string"],"additionalProperties":false}`)}
-	return f.Close, nil
 }
 
-func (e *Engine) writeRegistration(name string, mcp bool) *workspaceWrites {
-	if workspace.IsWrite(name) && !mcp {
-		return e.writes
+func (e *Engine) workspaceWriteEnabled() bool {
+	return e.workspaceWrites != nil && e.workspaceWrites()
+}
+
+func (e *Engine) openWorkspaceWriter(binding WorkspaceBinding) (*workspaceWrites, func() error, error) {
+	writer, closeRoot, err := workspace.OpenWriter(binding.Path, binding.Root, binding.Mount, binding.Key, e.writeObserve)
+	if err != nil {
+		return nil, nil, ErrWorkspaceRefused
 	}
-	return nil
+	return &workspaceWrites{Writer: writer, scope: binding.Scope, enabled: e.workspaceWriteEnabled}, closeRoot, nil
 }
 
-func (w *workspaceWrites) authority(t Tool) string {
-	if t.Schema == nil || !w.enabled() {
+func writeAuthority(t Tool) string {
+	if t.Schema == nil || t.Scope == "" {
 		return ""
 	}
 	return callDigest(string(mustJSON([]any{t.Version, t.replay(), t.Description, t.Schema, t.Scope, workspace.WriteFormat})))
@@ -114,9 +64,9 @@ func (l *Lease) prepareWorkspaceWrite(ctx context.Context, t *task, in toolInput
 	if t.parent == nil {
 		return writeError("workspace_write_requires_turn", false), nil
 	}
-	tool, known, mcp := l.e.registeredTool(in.Tool)
-	w := l.e.writeRegistration(in.Tool, mcp)
-	if !known || w == nil || !w.enabled() || in.Authority == "" || in.Authority != w.authority(tool) {
+	tool, known, mcp, binding, closeRead := l.e.sessionTool(ctx, l.e.Pool, l.Session, in.Tool)
+	closeRead()
+	if !known || mcp || in.Authority == "" || in.Authority != writeAuthority(tool) {
 		// Phase-zero replays also reach here after restarting with writes off.
 		var stored bool
 		if err := l.e.Pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM arclet_core.intent WHERE task_id=$1)`, t.id).Scan(&stored); err != nil {
@@ -132,6 +82,11 @@ func (l *Lease) prepareWorkspaceWrite(ctx context.Context, t *task, in toolInput
 		return writeError(code, false), nil
 	}
 	key := fmt.Sprintf("%s:%d", l.Session, t.id)
+	w, closeRoot, err := l.e.openWorkspaceWriter(binding)
+	if err != nil {
+		return writeError("workspace_effect_unconfirmed", true), nil
+	}
+	defer closeRoot()
 	if err := w.Event(ctx, "before_lock", key); err != nil {
 		return Outcome{}, err
 	}
@@ -157,7 +112,8 @@ func (l *Lease) prepareWorkspaceWrite(ctx context.Context, t *task, in toolInput
 		var ok bool
 		plan, ok = stored.plan()
 		if !ok || stored.key != key || stored.scope != w.scope || plan.Path != a.Path ||
-			plan.Tool != in.Tool || plan.Authority != in.Authority || !reflect.DeepEqual(a.Fingerprints(in.Tool), plan.Args) {
+			plan.Tool != in.Tool || plan.Authority != in.Authority || (stored.rootPath != "" && stored.rootPath != binding.Path) ||
+			!reflect.DeepEqual(a.Fingerprints(in.Tool), plan.Args) {
 			return writeError("workspace_effect_unconfirmed", true), nil
 		}
 	}
@@ -174,7 +130,7 @@ func (l *Lease) prepareWorkspaceWrite(ctx context.Context, t *task, in toolInput
 		if err != nil || id != plan.Parent {
 			return conflict, nil
 		}
-		return l.applyAutoWrite(ctx, t, in, w, p, plan, stored, a, pre, before, stamp)
+		return l.applyAutoWrite(ctx, t, in, w, p, plan, stored, a, pre, before, stamp, closeRoot)
 	}
 	if errors.Is(err, workspace.ErrWriteSize) {
 		return writeError(workspace.ErrWriteSize.Error(), false), nil
@@ -200,6 +156,7 @@ func (l *Lease) prepareWorkspaceWrite(ctx context.Context, t *task, in toolInput
 	}
 	if len(before) <= workspace.WriteLimit {
 		stored = newUndoRecord(key, l.e, plan, before, stamp)
+		stored.rootPath = binding.Path
 		overlap, err := l.journalWrite(ctx, t, in, plan, stored)
 		switch {
 		case err == nil && overlap:
@@ -208,7 +165,7 @@ func (l *Lease) prepareWorkspaceWrite(ctx context.Context, t *task, in toolInput
 			if err := w.Event(ctx, "intent_ack", key); err != nil {
 				return Outcome{}, err
 			}
-			return l.applyAutoWrite(ctx, t, in, w, p, plan, stored, a, pre, before, stamp)
+			return l.applyAutoWrite(ctx, t, in, w, p, plan, stored, a, pre, before, stamp, closeRoot)
 		case !errors.Is(err, errJournalUnavailable) || ctx.Err() != nil:
 			return Outcome{}, err
 		}
@@ -309,9 +266,9 @@ func (l *Lease) workspaceFence(ctx context.Context, tx pgx.Tx, t *task, in toolI
 	if !current || ctx.Err() != nil || l.ctx.Err() != nil {
 		return ErrFenced
 	}
-	tool, known, mcp := l.e.registeredTool(in.Tool)
-	w := l.e.writeRegistration(in.Tool, mcp)
-	if !known || w == nil || !w.enabled() || w.authority(tool) != plan.Authority || l.draining.Load() {
+	tool, known, mcp, binding, closeRoot := l.e.sessionTool(ctx, tx, l.Session, in.Tool)
+	closeRoot()
+	if !known || mcp || binding.Scope != plan.Scope || writeAuthority(tool) != plan.Authority || l.draining.Load() {
 		return ErrFenced
 	}
 	if plan.Format == autoWriteFormat {
@@ -386,20 +343,29 @@ func (l *Lease) resumeWorkspaceWrite(ctx context.Context, t *task, in toolInput)
 	if string(t.sigval) != `"allow_once"` || !review.Complete {
 		return finish(badPlan)
 	}
-	tool, known, mcp := l.e.registeredTool(in.Tool)
-	w := l.e.writeRegistration(in.Tool, mcp)
-	if !known || w == nil || !w.enabled() {
+	tool, known, mcp, binding, closeRead := l.e.sessionTool(ctx, l.e.Pool, l.Session, in.Tool)
+	closeRead()
+	if !known || mcp {
 		return finish(unconfirmed)
 	}
 	a, code := workspace.DecodeWriteArgs(in.Tool, string(in.Args))
-	if code != "" || in.Tool != plan.Tool || in.Authority != plan.Authority || w.authority(tool) != plan.Authority ||
-		w.scope != plan.Scope || a.Path != plan.Path || !reflect.DeepEqual(a.Fingerprints(in.Tool), plan.Args) {
+	if code != "" || in.Tool != plan.Tool || in.Authority != plan.Authority || writeAuthority(tool) != plan.Authority ||
+		binding.Scope != plan.Scope || a.Path != plan.Path || !reflect.DeepEqual(a.Fingerprints(in.Tool), plan.Args) {
 		return finish(badPlan)
 	}
 	key := fmt.Sprintf("%s:%d", l.Session, t.id)
 	intent := mustJSON(workspaceIntent{plan, t.phase, *t.waitBind})
 	if replay && (storedTool != plan.Tool || version != plan.Version || storedReplay != "unsafe" || storedKey != key || !equalWriteJSON(stored, intent)) {
 		return finish(unconfirmed)
+	}
+	w, closeRoot, err := l.e.openWorkspaceWriter(binding)
+	if err != nil {
+		return finish(unconfirmed)
+	}
+	defer closeRoot()
+	finish = func(out Outcome) error {
+		closeRoot()
+		return l.finishWorkspaceWrite(ctx, t, in, out)
 	}
 	if err := w.Event(ctx, "before_lock", key); err != nil {
 		return err
@@ -453,15 +419,9 @@ func (l *Lease) resumeWorkspaceWrite(ctx context.Context, t *task, in toolInput)
 			}
 			var found bool
 			if insert {
-				overlap, err := workspaceWriteOverlap(query, tx, t.id, w.scope, plan.Path)
+				overlap, err := workspaceWriteOverlap(query, tx, t.id, plan)
 				if err != nil {
 					return err
-				}
-				if !overlap {
-					overlap, err = unresolvedWorkspaceUndo(query, tx, key, w.scope)
-					if err != nil {
-						return err
-					}
 				}
 				if overlap {
 					reason = "workspace_write_in_progress"

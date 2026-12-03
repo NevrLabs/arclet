@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/NevrLabs/arclet/internal/sandbox"
+	"github.com/NevrLabs/arclet/internal/workspace"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -77,8 +78,8 @@ func (e *Engine) toolAuthority(name string, t Tool, mcp bool) string {
 	if !mcp && name == runTestsName && e.runTests != nil {
 		return e.runTests.authority(t)
 	}
-	if w := e.writeRegistration(name, mcp); w != nil {
-		return w.authority(t)
+	if !mcp && workspace.IsWrite(name) {
+		return writeAuthority(t)
 	}
 	return t.authority()
 }
@@ -151,7 +152,9 @@ func (l *Lease) runTestsChild(ctx context.Context, t *task, in toolInput, tool T
 		return Done(map[string]string{"error": "busy"}), nil
 	}
 	defer r.job.Unlock()
-	if l.draining.Load() || in.Authority != r.authority(tool) {
+	live, _, closeRoot := l.e.lookupSessionTool(ctx, l.e.Pool, l.Session, in.Tool, tool, true, false)
+	closeRoot()
+	if l.draining.Load() || in.Authority != r.authority(live) {
 		return refuse(), nil
 	}
 	argv := r.config.Resolve(in.Args)

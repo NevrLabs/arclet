@@ -541,7 +541,7 @@ func reservedToolName(name string) bool {
 func (e *Engine) CheckMCPTools(next map[string]Tool) error {
 	decls := make([]any, 0, len(next))
 	for name, tool := range next {
-		if _, exists := e.Tools[name]; exists || reservedToolName(name) || workspace.IsWrite(name) || name == shellName {
+	allowed := known && (!turnChild && !scoped && !mcp && !tool.TurnOnly || turnChild && matchesToolOffer(in.Authority, tool.authority()))
 			return errors.New("mcp tool alias collision")
 		}
 		decls = append(decls, toolDeclaration(name, tool.Description, tool.Schema))
@@ -552,9 +552,13 @@ func (e *Engine) CheckMCPTools(next map[string]Tool) error {
 		ordinary++
 	}
 	for name, t := range e.Tools {
+<<<<<<< HEAD
 		write := e.writeRegistration(name, false) != nil
 		if !reservedToolName(name) && (!workspace.IsWrite(name) || write) && t.Schema != nil &&
 			(t.Run != nil || write || name == runTestsName && e.runTests != nil && t.Scope != "" || name == shellName && e.shell != nil && t.Scope != "") {
+=======
+		if !reservedToolName(name) && t.Schema != nil && (t.Run != nil || e.scopedTool(name)) {
+>>>>>>> 8f38f0d (Bind workspace tool authority to the admitted session)
 			ordinary++
 		}
 	}
@@ -596,9 +600,6 @@ func (e *Engine) builtinTool(name string) (Tool, bool) {
 		return Tool{}, false
 	}
 	t, ok := e.Tools[name]
-	if workspace.IsWrite(name) && e.writeRegistration(name, false) == nil {
-		return Tool{}, false
-	}
 	return t, ok
 }
 
@@ -658,8 +659,15 @@ func (l *Lease) runTool(ctx context.Context, t *task) (Outcome, error) {
 	if known && !mcp && in.Tool == runTestsName && l.e.runTests != nil {
 		return l.runTestsChild(ctx, t, in, tool, l.e.runTests)
 	}
+	tool, binding, closeRoot := l.e.lookupSessionTool(ctx, l.e.Pool, l.Session, in.Tool, tool, known, mcp)
+	defer closeRoot()
+	scoped := !mcp && l.e.scopedTool(in.Tool)
+	if scoped && binding.Root == nil {
+		known = false
+	}
 	turnChild := t.parent != nil
 	managed := turnChild && managedToolPolicy(in.Tool)
+<<<<<<< HEAD
 	shell := l.e.shell
 	if mcp || in.Tool != shellName {
 		shell = nil
@@ -667,6 +675,9 @@ func (l *Lease) runTool(ctx context.Context, t *task) (Outcome, error) {
 	allowed := known && (!turnChild && !mcp && !tool.TurnOnly || turnChild && matchesToolOffer(in.Authority, l.e.toolAuthority(in.Tool, tool, mcp)))
 	var shellWork shellAttempt
 	defer shellWork.cleanup()
+=======
+	allowed := known && (!turnChild && !scoped && !mcp && !tool.TurnOnly || turnChild && matchesToolOffer(in.Authority, tool.authority()))
+>>>>>>> 8f38f0d (Bind workspace tool authority to the admitted session)
 	drain := func() (Outcome, error) { return Outcome{kind: outNoop}, l.drainAttempt(ctx, t, nil) }
 	if mcp && l.draining.Load() {
 		return drain()
@@ -707,7 +718,7 @@ func (l *Lease) runTool(ctx context.Context, t *task) (Outcome, error) {
 			// A later grant never removes a review required by the model's offer.
 			ask = decision == ToolAsk || strings.HasPrefix(in.Authority, askOffer)
 		}
-		if mcp && allowed && validArgs {
+		if (mcp || scoped) && allowed && validArgs {
 			err = tx.QueryRow(ctx, `SELECT tool_version, replay, tool=$2 AND args=$3::jsonb AND op_key=$4
 				FROM arclet_core.intent WHERE task_id=$1`, t.id, in.Tool, in.Args, opKey).Scan(&storedVer, &storedReplay, &sameIntent)
 		} else {
@@ -759,7 +770,7 @@ func (l *Lease) runTool(ctx context.Context, t *task) (Outcome, error) {
 			return shell.interrupted(ctx, l.e, t.id)
 		}
 		compatible := tool.Version == storedVer || (!mcp && tool.CompatibleWith != nil && tool.CompatibleWith(storedVer))
-		if !allowed || !validArgs || ask || managed && t.phase != 0 || storedReplay != "safe" || tool.replay() != "safe" || !compatible || mcp && !sameIntent {
+		if !allowed || !validArgs || ask || managed && t.phase != 0 || storedReplay != "safe" || tool.replay() != "safe" || !compatible || (mcp || scoped) && !sameIntent {
 			return Done(json.RawMessage(interruptedResult)), nil
 		}
 	} else if !allowed {
@@ -786,6 +797,14 @@ func (l *Lease) runTool(ctx context.Context, t *task) (Outcome, error) {
 			return Outcome{}, context.Cause(l.ctx)
 		}
 		callCtx = context.WithValue(ctx, mcpDrainKey{}, l.drainCtx)
+	}
+	if scoped {
+		live, _, done := l.e.lookupSessionTool(ctx, l.e.Pool, l.Session, in.Tool, tool, known, false)
+		defer done()
+		if !matchesToolOffer(in.Authority, live.authority()) {
+			return Done(json.RawMessage(interruptedResult)), nil
+		}
+		tool = live
 	}
 	res, err := tool.Run(callCtx, in.Args, opKey)
 	if ctx.Err() != nil {

@@ -102,6 +102,8 @@ type WorkspaceBinding struct {
 	Scope string
 	Key   os.FileInfo
 	Root  os.FileInfo
+	Path  string
+	Mount string
 }
 
 type Engine struct {
@@ -116,10 +118,9 @@ type Engine struct {
 	Skill         string        // operator skill for schedules and delegated turns
 
 	// Workspace is bound at startup independently of the tool registry.
-	Workspace WorkspaceBinding
-	runTests  *runTestsRegistration // bound at startup with the workspace
-	shell     *shellRegistration
-	writes    *workspaceWrites
+		tool, known, _, _, closeRoot := e.sessionTool(ctx, q, session, p.Tool)
+		defer closeRoot()
+		return toolCallFormat, known && managedToolPolicy(p.Tool) && matchesToolOffer(p.Authority, tool.authority())
 
 	ContextTokens int            // zero uses the default; set before admitting work
 	InputProfile  *InputProfile  // immutable operator-installed route; nil means text only
@@ -243,15 +244,15 @@ func (e *Engine) CreateSession(ctx context.Context, id string) error {
 func createSession(ctx context.Context, db interface {
 	Exec(context.Context, string, ...any) (pgconn.CommandTag, error)
 }, id string) error {
-	_, err := insertSession(ctx, db, id, nil)
+	_, err := insertSession(ctx, db, id, nil, nil)
 	return err
 }
 
 func insertSession(ctx context.Context, db interface {
 	Exec(context.Context, string, ...any) (pgconn.CommandTag, error)
-}, id string, parent *string) (bool, error) {
-	tag, err := db.Exec(ctx, `WITH s AS (INSERT INTO arclet_core.session(id,parent_id) VALUES ($1,$2) ON CONFLICT DO NOTHING RETURNING id)
-		INSERT INTO arclet_core.lease(session_id) SELECT id FROM s`, id, parent)
+}, id string, parent *string, pin json.RawMessage) (bool, error) {
+	tag, err := db.Exec(ctx, `WITH s AS (INSERT INTO arclet_core.session(id,parent_id,workspace_binding) VALUES ($1,$2,$3)
+		ON CONFLICT DO NOTHING RETURNING id) INSERT INTO arclet_core.lease(session_id) SELECT id FROM s`, id, parent, pin)
 	return tag.RowsAffected() == 1, err
 }
 
@@ -329,6 +330,9 @@ func (e *Engine) submitTx(ctx context.Context, tx pgx.Tx, session, requestID, ki
 			return 0, false, ErrPinnedModelUnavailable
 		}
 		if kind == TurnKind {
+			if err := e.initWorkspace(ctx, tx, session); err != nil {
+				return 0, false, err
+			}
 			policy := defaultContextPolicy()
 			var selection *modelSelection
 			if e.ModelRegistry != nil {
@@ -1147,6 +1151,10 @@ func (l *Lease) run(ctx context.Context, t *task) error {
 		return l.runStandingWrite(ctx, t, writeInput)
 	}
 	if parsedTool && workspace.IsWrite(writeInput.Tool) {
+		if !l.e.workspaceWriteLock.TryLock() {
+			return l.finishWorkspaceWrite(ctx, t, writeInput, writeError("workspace_lock_unavailable", true))
+		}
+		defer l.e.workspaceWriteLock.Unlock()
 		if t.approvalWake() || t.phase != 0 {
 			return l.resumeWorkspaceWrite(ctx, t, writeInput)
 		}
@@ -1544,7 +1552,7 @@ func (e *Engine) Signal(ctx context.Context, session, request, sender string, ta
 			var variant string
 			if descriptor != nil {
 				var authorized bool
-				variant, authorized = e.approvalInstall(cp)
+				variant, authorized = e.approvalInstall(ctx, tx, session, cp)
 				if !authorized {
 					st = NotFound
 					return nil
@@ -1619,7 +1627,7 @@ func (e *Engine) Signal(ctx context.Context, session, request, sender string, ta
 
 // approvalInstall checks an already validated committed approval. Persistent
 // variants must never take the inert approval's install-independent path.
-func (e *Engine) approvalInstall(cp []byte) (variant string, authorized bool) {
+func (e *Engine) approvalInstall(ctx context.Context, q contextQuery, session string, cp []byte) (variant string, authorized bool) {
 	var c approvalCheckpoint
 	if json.Unmarshal(cp, &c) != nil {
 		return "", false
@@ -1635,8 +1643,14 @@ func (e *Engine) approvalInstall(cp []byte) (variant string, authorized bool) {
 		if json.Unmarshal(c.Operation, &p) != nil {
 			return toolCallFormat, false
 		}
+<<<<<<< HEAD
 		tool, known, mcp := e.registeredTool(p.Tool)
 		return toolCallFormat, known && managedToolPolicy(p.Tool) && matchesToolOffer(p.Authority, e.toolAuthority(p.Tool, tool, mcp))
+=======
+		tool, known, _, _, closeRoot := e.sessionTool(ctx, q, session, p.Tool)
+		defer closeRoot()
+		return toolCallFormat, known && managedToolPolicy(p.Tool) && matchesToolOffer(p.Authority, tool.authority())
+>>>>>>> 8f38f0d (Bind workspace tool authority to the admitted session)
 	}
 	if !workspace.WriteVariant(c.Operation) {
 		return "", true
@@ -1645,9 +1659,9 @@ func (e *Engine) approvalInstall(cp []byte) (variant string, authorized bool) {
 	if json.Unmarshal(c.Operation, &plan) != nil {
 		return workspace.WriteFormat, false
 	}
-	tool, known, mcp := e.registeredTool(plan.Tool)
-	w := e.writeRegistration(plan.Tool, mcp)
-	return workspace.WriteFormat, known && w != nil && w.scope == plan.Scope && w.authority(tool) == plan.Authority &&
+	tool, known, mcp, binding, closeRoot := e.sessionTool(ctx, q, session, plan.Tool)
+	defer closeRoot()
+	return workspace.WriteFormat, known && !mcp && binding.Scope == plan.Scope && writeAuthority(tool) == plan.Authority &&
 		plan.Post.UID == uint32(os.Geteuid())
 }
 
@@ -1676,7 +1690,7 @@ func (e *Engine) PendingApproval(ctx context.Context, session, request string) (
 	}
 	descriptor := committedApproval(cp, session, root, target, phase, bind, deadline)
 	if descriptor != nil {
-		if _, authorized := e.approvalInstall(cp); !authorized {
+		if _, authorized := e.approvalInstall(ctx, e.Pool, session, cp); !authorized {
 			return nil, nil
 		}
 	}

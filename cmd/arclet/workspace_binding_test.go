@@ -26,9 +26,11 @@ func TestWorkspaceBindingReadAuthority(t *testing.T) {
 	key := secrets.KeyPath(home)
 	stepMust(t, os.MkdirAll(filepath.Dir(key), 0700))
 	stepMust(t, os.WriteFile(key, []byte("synthetic fixture\n"), 0600))
-	closeTools, err := configureWorkspace(e, home, root, false)
+	t.Setenv("ARCLET_WORKSPACE", root)
+	t.Setenv("ARCLET_WORKSPACE_ROOTS", "")
+	t.Setenv("ARCLET_WORKSPACE_WRITE", "0")
+	_, err = configureSessionWorkspaces(e, home)
 	stepMust(t, err)
-	defer closeTools()
 
 	rootInfo, err := os.Stat(root)
 	stepMust(t, err)
