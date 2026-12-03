@@ -226,6 +226,11 @@ func (l *Lease) applyAutoWrite(ctx context.Context, t *task, in toolInput, w *wo
 		})
 	}
 	if readbackOnly && !already {
+		// ponytail: the journal stays pending. workspaceWriteOverlap then
+		// reports workspace_write_in_progress for later auto-writes in this
+		// binding, and UndoWorkspaceWrite cannot act on it. If a coincidental
+		// pre-v0.17.0 marker occurs in the field, migrate to a terminal
+		// "abandoned" disposition. R1b and R2 ship together in v0.17.0.
 		if err := fence(nil); err != nil {
 			return Outcome{}, err
 		}

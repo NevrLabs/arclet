@@ -511,6 +511,11 @@ func (l *Lease) resumeWorkspaceWrite(ctx context.Context, t *task, in toolInput,
 		}
 	}
 	if readbackOnly && !already {
+		// ponytail: the approval/v1 intent stays unresolved; it has no undo
+		// journal. Like a pending auto-write journal, workspaceWriteOverlap
+		// reports workspace_write_in_progress for later auto-writes to its
+		// target, and UndoWorkspaceWrite cannot act on it. If this occurs in
+		// the field, migrate to a terminal "abandoned" disposition.
 		if _, err := fence(false); err != nil {
 			return err
 		}

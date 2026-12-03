@@ -10,8 +10,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/NevrLabs/arclet/internal/memory"
 	"github.com/NevrLabs/arclet/internal/sandbox"
 	"github.com/NevrLabs/arclet/internal/secrets"
+	"github.com/jackc/pgx/v5"
 )
 
 const markerRefusal = `{"error":"redaction_placeholder"}`
@@ -150,6 +152,27 @@ func TestRedactionGuardDirect(t *testing.T) {
 		})
 	}
 	wantEq(t, "only clean direct invocations", calls, 2)
+	t.Run("write_file", func(t *testing.T) {
+		ctx := t.Context()
+		e, root, _ := newWorkspaceWriteTestEngine(t, true, nil)
+		file := filepath.Join(root, "note.txt")
+		must(t, os.WriteFile(file, []byte("original"), 0600))
+		must(t, e.CreateSession(ctx, "direct"))
+		id, err := e.Submit(ctx, "direct", "r", "tool", toolInput{
+			Tool: "write_file", Args: json.RawMessage(`{"path":"note.txt","content":"[REDACTED:secret]"}`),
+		})
+		must(t, err)
+		l, err := e.Acquire(ctx, "direct")
+		must(t, err)
+		defer l.Release(ctx)
+		must(t, l.Drive(ctx))
+		wantJSON(t, e, id, markerRefusal)
+		wantEq(t, "no children", q[int](t, e, `SELECT count(*) FROM arclet_core.task WHERE parent_id=$1`, id), 0)
+		wantEq(t, "no intents", q[int](t, e, `SELECT count(*) FROM arclet_core.intent`), 0)
+		data, err := os.ReadFile(file)
+		must(t, err)
+		wantEq(t, "file unchanged", string(data), "original")
+	})
 }
 
 // Seed a child as a pre-upgrade worker would, retaining its actual offer and
@@ -186,6 +209,81 @@ func legacyGuardChild(t *testing.T, l *Lease, tool, args string) *task {
 		t.Fatal("legacy child not picked")
 	}
 	return child
+}
+
+func TestRedactionGuardPriorIntent(t *testing.T) {
+	for _, name := range []string{"memory", "mcp"} {
+		t.Run(name, func(t *testing.T) {
+			ctx := t.Context()
+			e := newEngine(t, newDB(t), "prior-intent", fastLimits())
+			home := t.TempDir()
+			must(t, os.Chmod(home, 0700))
+			must(t, e.BindStandingMemory(ctx, home, func() bool { return true }))
+			must(t, e.CreateSession(ctx, name))
+			peerCalls := 0
+			tool, args := memory.ToolName, `{"action":"add","kind":"memory","text":"copy [REDACTED:secret]"}`
+			if name == "mcp" {
+				tool, args = "mcp__fixture__probe", `{"text":"copy [REDACTED:credential]"}`
+				// A safe MCP intent with a matching registration and offer would replay
+				// without the marker guard. An unsafe fixture could pass for free.
+				must(t, e.SetMCPTools(map[string]Tool{tool: schemaTool("safe", func(context.Context, json.RawMessage, string) (any, error) {
+					peerCalls++
+					return "unexpected replay", nil
+				})}))
+			}
+			l, err := e.Acquire(ctx, name)
+			must(t, err)
+			defer l.Release(ctx)
+			child := legacyGuardChild(t, l, tool, args)
+			key := fmt.Sprintf("%s:%d", name, child.id)
+			if name == "memory" {
+				// Publish and grant the original approval, then commit the intent
+				// through the old prepare path without applying it.
+				var in toolInput
+				must(t, json.Unmarshal(child.input, &in))
+				must(t, l.runStandingWrite(ctx, child, in))
+				raw, err := e.PendingApproval(ctx, name, "r")
+				must(t, err)
+				var d approvalDescriptor
+				must(t, json.Unmarshal(raw, &d))
+				st, err := e.Signal(ctx, name, "r", memorySender(), d.Task, d.Wait, d.Name, d.Bind, "allow_once")
+				must(t, err)
+				wantEq(t, "original approval granted", st, Delivered)
+				woken, err := l.pick(ctx)
+				must(t, err)
+				if woken == nil || woken.id != child.id || !woken.approvalWake() {
+					t.Fatal("original memory child did not wake")
+				}
+				child = woken
+				must(t, l.Commit(ctx, func(tx pgx.Tx) error {
+					out, err := l.standingWrite(ctx, tx, child, in, false)
+					if err == nil && out.kind != outNoop {
+						return errors.New("legacy memory preparation did not commit an intent")
+					}
+					return err
+				}))
+			} else {
+				_, err := e.Pool.Exec(ctx, `INSERT INTO arclet_core.intent(task_id,tool,tool_version,replay,args,op_key)
+					VALUES ($1,$2,1,'safe',$3,$4)`, child.id, tool, json.RawMessage(args), key)
+				must(t, err)
+			}
+			intent := q[string](t, e, `SELECT args::text FROM arclet_core.intent WHERE task_id=$1 AND op_key=$2`, child.id, key)
+			must(t, l.Release(ctx))
+			next, err := e.Acquire(ctx, name)
+			must(t, err)
+			defer next.Release(ctx)
+			must(t, next.Drive(ctx))
+			wantJSON(t, e, child.id, interruptedResult)
+			wantEq(t, "memory revision unchanged", q[int64](t, e, `SELECT revision FROM arclet_core.standing_memory`), int64(0))
+			wantEq(t, "peer not called", peerCalls, 0)
+			approval, err := e.PendingApproval(ctx, name, "r")
+			must(t, err)
+			wantEq(t, "no pending approval", len(approval), 0)
+			wantEq(t, "no new approval phase", q[int](t, e, `SELECT phase FROM arclet_core.task WHERE id=$1`, child.id), child.phase)
+			wantEq(t, "only the original child", q[int](t, e, `SELECT count(*) FROM arclet_core.task WHERE session_id=$1 AND parent_id IS NOT NULL`, name), 1)
+			wantEq(t, "original intent unchanged", q[string](t, e, `SELECT args::text FROM arclet_core.intent WHERE task_id=$1 AND op_key=$2`, child.id, key), intent)
+		})
+	}
 }
 
 func allowGuardWrite(t *testing.T, e *Engine, l *Lease, child *task, in toolInput) *task {
@@ -288,8 +386,17 @@ func TestRedactionGuardWorkspaceRecovery(t *testing.T) {
 					wantEq(t, "same pre/post-image inode", os.SameFile(beforeInfo, afterInfo), true)
 					wantEq(t, "zero new stages", stages, oldStages)
 					wantEq(t, "zero new renames", renames, oldRenames)
-					if mode == "auto" && point == "renamed" {
-						wantEq(t, "verified journal outcome", q[string](t, e, `SELECT disposition FROM arclet_core.workspace_undo`), "applied")
+					if point == "intent_ack" || mode == "auto" && point == "renamed" {
+						// A never-applied auto intent stays pending. Approval/v1 has
+						// no journal; its interrupted intent remains unresolved.
+						journal := "pending"
+						if mode == "approval" {
+							journal = ""
+						} else if point == "renamed" {
+							journal = "applied"
+						}
+						wantEq(t, "journal disposition or none", q[string](t, e, `SELECT coalesce((SELECT u.disposition
+							FROM arclet_core.workspace_undo u JOIN arclet_core.intent i USING(op_key) WHERE i.task_id=$1),'')`, child.id), journal)
 					}
 				}
 				wantJSON(t, e, child.id, want)
@@ -342,6 +449,7 @@ func TestRedactionGuardJobs(t *testing.T) {
 		t.Run(name+"/recovery", func(t *testing.T) {
 			must(t, e.CreateSession(ctx, name))
 			if name == shellName {
+				// Control: existing shell recovery also cleans this leaf without the guard.
 				e.shell = &shellRegistration{home: home}
 			}
 			id, err := e.Submit(ctx, name, "r", "tool", toolInput{Tool: name, Args: json.RawMessage(blocked)})
