@@ -360,6 +360,15 @@ func TestModelRequestRedaction(t *testing.T) {
 				seed("growth", strings.Repeat(projectionValue+" ", 495), 12, 550)
 				failedSummary(t, "growth", "context_budget_exceeded", "summary_request")
 			})
+			t.Run("turn-growth", func(t *testing.T) {
+				got := send(t, "turn-growth", "first", strings.Repeat(projectionValue+" ", 495))
+				var reason string
+				stepMust(t, pool.QueryRow(ctx, `SELECT coalesce((SELECT reason FROM arclet_core.context_event
+					WHERE session_id='turn-growth' AND disposition='context_budget_exceeded'), '')`).Scan(&reason))
+				if body := drain(); got.Error != "context_budget_exceeded" || reason != "adapter" || len(body) != 0 {
+					t.Errorf("wrong turn budget outcome: result %q, reason %q, POSTs %d", got.Error, reason, len(body))
+				}
+			})
 			t.Run("schema-key", func(t *testing.T) {
 				requireRegistryCLI(t, "fixture: ok (1 tools)\n", registryConfig(t, root, filepath.Join(root, "mcp-trace"), "schema-neutral", "redaction-key"), "add", "fixture")
 				got := send(t, "schema", "first", "schema fixture")
@@ -374,6 +383,14 @@ func TestModelRequestRedaction(t *testing.T) {
 				got := send(t, "corrupt", "first", "refusal fixture")
 				if body := drain(); got.Error != projectionRefusal || len(body) != 0 {
 					t.Errorf("missing inventory refusal: result %q, POSTs %d", got.Error, len(body))
+				}
+				got = send(t, "compact", "second", "refuse with existing summary")
+				var dispatched int
+				stepMust(t, pool.QueryRow(ctx, `SELECT count(*) FROM arclet_core.context_event e
+					JOIN arclet_core.submission s ON s.task_id=e.root_task_id
+					WHERE s.session_id='compact' AND s.request_id='second' AND e.disposition='context_used'`).Scan(&dispatched))
+				if body := drain(); got.Error != projectionRefusal || len(body) != 0 || dispatched != 0 {
+					t.Errorf("refused projection claimed dispatch: result %q, POSTs %d, events %d", got.Error, len(body), dispatched)
 				}
 				failedSummary(t, "corrupt-summary", "context_compaction_failed", projectionRefusal)
 			})

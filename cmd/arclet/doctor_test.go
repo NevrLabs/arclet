@@ -151,6 +151,9 @@ func TestDoctorKey(t *testing.T) {
 	if c := findCheck(t, doctorChecks(ctx), "secret key"); c.err == nil || !strings.Contains(c.err.Error(), "missing") {
 		t.Fatalf("absent key = %v, want missing", c.err)
 	}
+	if c := findCheck(t, doctorChecks(ctx), "redaction"); c.err != errSkipped {
+		t.Fatal("redaction should be skipped without a key")
+	}
 	dir := filepath.Join(doctorHome(t), "keys")
 	if err := os.Mkdir(dir, 0o700); err != nil {
 		t.Fatal(err)
