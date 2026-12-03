@@ -504,6 +504,9 @@ type Tool struct {
 	Run            func(ctx context.Context, args json.RawMessage, opKey string) (any, error)
 	Description    string
 	Schema         json.RawMessage
+	ValidateArgs   func(json.RawMessage) bool
+	TurnOnly       bool
+	ReplyLimit     int
 	MCPValidate    func(json.RawMessage) bool // D4 only: requires a durable turn offer
 	MCPNoReplay    bool                       // HTTP has no durable operation key at the peer
 	Scope          string                     // stable identity of the authority behind this registration
