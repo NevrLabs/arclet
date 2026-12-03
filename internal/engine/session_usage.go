@@ -38,6 +38,6 @@ func (e *Engine) SessionToolCount(ctx context.Context, session string) (int, err
 	if err != nil {
 		return 0, err
 	}
-	decls, _ := e.toolDecls(false, rules)
+	decls, _ := e.toolDecls(ctx, session, false, rules)
 	return len(decls), nil
 }

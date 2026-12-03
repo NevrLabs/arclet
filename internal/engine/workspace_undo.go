@@ -30,12 +30,12 @@ func insertWorkspaceIntent(ctx context.Context, tx pgx.Tx, id int64, plan worksp
 
 // A root's existing guard is deliberately broader than the physical target
 // guard. The latter joins nested roots without weakening same-root rules.
-const sameWorkspaceTarget = `(coalesce(i.args#>>'{plan,parent_dev_ino,0}',i.args#>>'{parent_dev_ino,0}')=$4
-        AND coalesce(i.args#>>'{plan,parent_dev_ino,1}',i.args#>>'{parent_dev_ino,1}')=$5
-        AND lower(regexp_replace(coalesce(i.args#>>'{plan,path}',i.args->>'path'), '^.*/', ''))=lower($6))`
+const sameWorkspaceTarget = `(coalesce(i.args#>>'{plan,parent_dev_ino,0}',i.args#>>'{parent_dev_ino,0}')=$3
+        AND coalesce(i.args#>>'{plan,parent_dev_ino,1}',i.args#>>'{parent_dev_ino,1}')=$4
+        AND lower(regexp_replace(coalesce(i.args#>>'{plan,path}',i.args->>'path'), '^.*/', ''))=lower($5))`
 
 func workspaceOverlapArgs(id any, plan workspace.WritePlan) []any {
-	return []any{id, plan.Scope, plan.Path, fmt.Sprint(plan.Parent[0]), fmt.Sprint(plan.Parent[1]), path.Base(plan.Path)}
+	return []any{id, plan.Scope, fmt.Sprint(plan.Parent[0]), fmt.Sprint(plan.Parent[1]), path.Base(plan.Path), plan.Path}
 }
 
 func workspaceWriteOverlap(ctx context.Context, q contextQuery, id int64, plan workspace.WritePlan) (found bool, err error) {
@@ -43,22 +43,22 @@ func workspaceWriteOverlap(ctx context.Context, q contextQuery, id int64, plan w
 	err = q.QueryRow(ctx, `SELECT EXISTS (SELECT FROM arclet_core.intent i JOIN arclet_core.task t ON t.id=i.task_id
         WHERE t.id<>$1 AND i.tool IN ('write_file','edit_file') AND i.args#>>'{plan,format}'='workspace-write/v1'
         AND ((i.args#>>'{plan,scope}'=$2 AND t.state NOT IN ('done','faulted'))
-            OR (((i.args#>>'{plan,scope}'=$2 AND lower(i.args#>>'{plan,path}')=lower($3)) OR `+sameWorkspaceTarget+`)
+            OR (((i.args#>>'{plan,scope}'=$2 AND lower(i.args#>>'{plan,path}')=lower($6)) OR `+sameWorkspaceTarget+`)
             AND t.result IS DISTINCT FROM '{"status":"written"}'::jsonb)))`, args...).Scan(&found)
 	if err != nil || found {
 		return
 	}
 	const relatedAuto = `i.args->>'format'='workspace-auto-write/v1' AND i.task_id<>$1
-        AND (i.args->>'scope'=$2 OR ` + sameWorkspaceTarget + `) AND $3::text IS NOT NULL`
+        AND (i.args->>'scope'=$2 OR ` + sameWorkspaceTarget + `)`
 	// Preserve review fallback when no automatic intent needs journal proof.
-	err = q.QueryRow(ctx, `SELECT EXISTS (SELECT FROM arclet_core.intent i WHERE `+relatedAuto+`)`, args...).Scan(&found)
+	err = q.QueryRow(ctx, `SELECT EXISTS (SELECT FROM arclet_core.intent i WHERE `+relatedAuto+`)`, args[:5]...).Scan(&found)
 	if err != nil || !found {
 		return
 	}
 	err = q.QueryRow(ctx, `SELECT EXISTS (SELECT FROM arclet_core.intent i JOIN arclet_core.task t ON t.id=i.task_id
         LEFT JOIN arclet_core.workspace_undo u USING (op_key) WHERE `+relatedAuto+`
         AND (u.disposition IN ('pending','restoring') OR
-            (u.op_key IS NULL AND t.result IS DISTINCT FROM '{"status":"written"}'::jsonb)))`, args...).Scan(&found)
+            (u.op_key IS NULL AND (t.state <> 'done' OR t.result IS DISTINCT FROM '{"status":"written"}'::jsonb))))`, args[:5]...).Scan(&found)
 	return
 }
 
@@ -209,7 +209,7 @@ func (l *Lease) applyAutoWrite(ctx context.Context, t *task, in toolInput, w *wo
 			var current bool
 			err := tx.QueryRow(query, `SELECT EXISTS (SELECT 1 FROM arclet_core.intent i JOIN arclet_core.workspace_undo u USING (op_key)
                 WHERE i.task_id=$1 AND i.op_key=$2 AND i.args=$3::jsonb AND u.install_scope=$4 AND u.disposition='pending'
-                AND u.apply_stage IS NOT DISTINCT FROM $5)`, t.id, u.key, mustJSON(plan), u.install, u.applyStage).Scan(&current)
+                AND u.apply_stage IS NOT DISTINCT FROM $5 AND coalesce(u.root_path,'')=$6)`, t.id, u.key, mustJSON(plan), u.install, u.applyStage, u.rootPath).Scan(&current)
 			if err != nil {
 				return err
 			}
@@ -323,6 +323,11 @@ func (e *Engine) UndoWorkspaceWrite(ctx context.Context, home, key string, taskI
 			return errUndoRefused
 		}
 	}
+	// For a new journal, the stored locator is authoritative. A former
+	// default can be used only if the current allowlist authorizes it.
+	if u.rootPath != "" && pin.Mode == "default" && pin != e.Workspace.pin("default") {
+		pin.Mode = "cwd"
+	}
 	_, binding, closeRead, err := e.openWorkspace(pin)
 	if err != nil {
 		return errUndoRefused
@@ -344,7 +349,7 @@ func (e *Engine) UndoWorkspaceWrite(ctx context.Context, home, key string, taskI
 	var superseded bool
 	err = e.Pool.QueryRow(ctx, `SELECT EXISTS (SELECT FROM arclet_core.intent i WHERE i.workspace_order>$1
         AND ((coalesce(i.args#>>'{plan,scope}',i.args->>'scope')=$2
-            AND lower(coalesce(i.args#>>'{plan,path}',i.args->>'path'))=lower($3)) OR `+sameWorkspaceTarget+`))`,
+            AND lower(coalesce(i.args#>>'{plan,path}',i.args->>'path'))=lower($6)) OR `+sameWorkspaceTarget+`))`,
 		workspaceOverlapArgs(u.order, plan)...).Scan(&superseded)
 	if err != nil || superseded {
 		return errUndoRefused
