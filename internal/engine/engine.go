@@ -118,9 +118,15 @@ type Engine struct {
 	Skill         string        // operator skill for schedules and delegated turns
 
 	// Workspace is bound at startup independently of the tool registry.
-		tool, known, _, _, closeRoot := e.sessionTool(ctx, q, session, p.Tool)
-		defer closeRoot()
-		return toolCallFormat, known && managedToolPolicy(p.Tool) && matchesToolOffer(p.Authority, tool.authority())
+	Workspace       WorkspaceBinding
+	runTests        *runTestsRegistration // bound at startup with the workspace
+	shell           *shellRegistration
+	workspaceOpen   WorkspaceOpen
+	workspaceCWD    bool
+	workspaceWrites func() bool
+	writeObserve    func(context.Context, string, string) error
+	// ponytail: serialize all roots; shard only with measured contention.
+	workspaceWriteLock sync.Mutex
 
 	ContextTokens int            // zero uses the default; set before admitting work
 	InputProfile  *InputProfile  // immutable operator-installed route; nil means text only
@@ -1643,14 +1649,9 @@ func (e *Engine) approvalInstall(ctx context.Context, q contextQuery, session st
 		if json.Unmarshal(c.Operation, &p) != nil {
 			return toolCallFormat, false
 		}
-<<<<<<< HEAD
-		tool, known, mcp := e.registeredTool(p.Tool)
-		return toolCallFormat, known && managedToolPolicy(p.Tool) && matchesToolOffer(p.Authority, e.toolAuthority(p.Tool, tool, mcp))
-=======
-		tool, known, _, _, closeRoot := e.sessionTool(ctx, q, session, p.Tool)
+		tool, known, mcp, _, closeRoot := e.sessionTool(ctx, q, session, p.Tool)
 		defer closeRoot()
-		return toolCallFormat, known && managedToolPolicy(p.Tool) && matchesToolOffer(p.Authority, tool.authority())
->>>>>>> 8f38f0d (Bind workspace tool authority to the admitted session)
+		return toolCallFormat, known && managedToolPolicy(p.Tool) && matchesToolOffer(p.Authority, e.toolAuthority(p.Tool, tool, mcp))
 	}
 	if !workspace.WriteVariant(c.Operation) {
 		return "", true

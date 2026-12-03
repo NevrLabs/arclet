@@ -541,7 +541,7 @@ func reservedToolName(name string) bool {
 func (e *Engine) CheckMCPTools(next map[string]Tool) error {
 	decls := make([]any, 0, len(next))
 	for name, tool := range next {
-	allowed := known && (!turnChild && !scoped && !mcp && !tool.TurnOnly || turnChild && matchesToolOffer(in.Authority, tool.authority()))
+		if _, exists := e.Tools[name]; exists || reservedToolName(name) || workspace.IsWrite(name) || readWorkspaceTool(name) || name == shellName {
 			return errors.New("mcp tool alias collision")
 		}
 		decls = append(decls, toolDeclaration(name, tool.Description, tool.Schema))
@@ -552,13 +552,7 @@ func (e *Engine) CheckMCPTools(next map[string]Tool) error {
 		ordinary++
 	}
 	for name, t := range e.Tools {
-<<<<<<< HEAD
-		write := e.writeRegistration(name, false) != nil
-		if !reservedToolName(name) && (!workspace.IsWrite(name) || write) && t.Schema != nil &&
-			(t.Run != nil || write || name == runTestsName && e.runTests != nil && t.Scope != "" || name == shellName && e.shell != nil && t.Scope != "") {
-=======
-		if !reservedToolName(name) && t.Schema != nil && (t.Run != nil || e.scopedTool(name)) {
->>>>>>> 8f38f0d (Bind workspace tool authority to the admitted session)
+		if !reservedToolName(name) && t.Schema != nil && (t.Run != nil || e.scopedTool(name) || name == shellName && e.shell != nil && t.Scope != "") {
 			ordinary++
 		}
 	}
@@ -667,17 +661,13 @@ func (l *Lease) runTool(ctx context.Context, t *task) (Outcome, error) {
 	}
 	turnChild := t.parent != nil
 	managed := turnChild && managedToolPolicy(in.Tool)
-<<<<<<< HEAD
 	shell := l.e.shell
 	if mcp || in.Tool != shellName {
 		shell = nil
 	}
-	allowed := known && (!turnChild && !mcp && !tool.TurnOnly || turnChild && matchesToolOffer(in.Authority, l.e.toolAuthority(in.Tool, tool, mcp)))
+	allowed := known && (!turnChild && !scoped && !mcp && !tool.TurnOnly || turnChild && matchesToolOffer(in.Authority, l.e.toolAuthority(in.Tool, tool, mcp)))
 	var shellWork shellAttempt
 	defer shellWork.cleanup()
-=======
-	allowed := known && (!turnChild && !scoped && !mcp && !tool.TurnOnly || turnChild && matchesToolOffer(in.Authority, tool.authority()))
->>>>>>> 8f38f0d (Bind workspace tool authority to the admitted session)
 	drain := func() (Outcome, error) { return Outcome{kind: outNoop}, l.drainAttempt(ctx, t, nil) }
 	if mcp && l.draining.Load() {
 		return drain()
