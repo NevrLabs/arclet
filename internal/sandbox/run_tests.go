@@ -2,7 +2,6 @@
 package sandbox
 
 import (
-	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -55,13 +54,13 @@ var runTestsLinux struct {
 // RunTestsGuest is the internal entry point used by the exact binary mounted
 // inside Bubblewrap. The Linux helper verifies its confinement before exec.
 func RunTestsGuest(args []string) (int, bool) {
-	if len(args) == 0 || args[0] != "_run-tests-guest-v1" {
+	if len(args) == 0 || args[0] != "_run-tests-guest-v1" && args[0] != shellGuest {
 		return 0, false
 	}
 	if runTestsLinux.guest == nil {
 		return 1, true
 	}
-	return runTestsLinux.guest(args[1:]), true
+	return runTestsLinux.guest(args), true
 }
 
 type runTestsTemplate struct {
@@ -74,6 +73,8 @@ type Config struct {
 	workspaceID, parentID os.FileInfo
 	protected             []string
 	templates             map[string]runTestsTemplate
+	shell                 bool
+	key                   os.FileInfo
 }
 
 // Plan is persisted as-is in engine intents; keep its JSON shape stable.
@@ -95,6 +96,7 @@ type Plan struct {
 type Job struct {
 	Launch  func(context.Context, []string, func(func() error) error) Result
 	Cleanup func() error
+	launch  func(context.Context, []string, time.Duration, *shellCapture, func(func() error) error) Result
 }
 
 func readRunTestsConfig(file string) ([]byte, error) {
@@ -280,7 +282,11 @@ func (c *Config) Qualify() (string, error) { return runTestsLinux.qualify(c) }
 func (c *Config) NewPlan(home, scope string, argv []string) Plan {
 	var id [16]byte
 	rand.Read(id[:]) // crypto/rand.Read fills the buffer or terminates the program.
-	return Plan{Argv: argv, Scope: scope, Config: c.digest, Profile: Profile, Workspace: c.workspace, Parent: c.parent,
+	profile := Profile
+	if c.shell {
+		profile = ShellProfile
+	}
+	return Plan{Argv: argv, Scope: scope, Config: c.digest, Profile: profile, Workspace: c.workspace, Parent: c.parent,
 		Leaf: "arclet-c9-" + runTestsHomeTag(home) + "-" + hex.EncodeToString(id[:])}
 }
 
@@ -351,27 +357,12 @@ type runTestsTail struct {
 }
 
 func (b *runTestsTail) Write(p []byte) (int, error) {
-	n := len(p)
-	if len(p) >= runTestsRaw {
-		b.truncated = b.truncated || len(b.data)+len(p) > runTestsRaw
-		b.data = append(b.data[:0], p[len(p)-runTestsRaw:]...)
-	} else if drop := len(b.data) + len(p) - runTestsRaw; drop > 0 {
-		b.truncated = true
-		b.data = b.data[:copy(b.data, b.data[drop:])]
-		b.data = append(b.data, p...)
-	} else {
-		b.data = append(b.data, p...)
-	}
-	return n, nil
+	b.data, b.truncated = appendSandboxTail(b.data, p, runTestsRaw, b.truncated)
+	return len(p), nil
 }
 
 func (b *runTestsTail) output() (string, bool) {
-	s := strings.Map(func(r rune) rune {
-		if r != '\n' && r != '\t' && (unicode.IsControl(r) || unicode.Is(unicode.Cf, r)) {
-			return -1
-		}
-		return r
-	}, string(bytes.ToValidUTF8(b.data, []byte("\uFFFD"))))
+	s := sanitizeSandboxOutput(b.data)
 	if n := len(s) - runTestsOutput; n > 0 {
 		for !utf8.RuneStart(s[n]) {
 			n++

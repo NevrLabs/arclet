@@ -68,6 +68,12 @@ func (e *Engine) RegisterRunTests(ctx context.Context, file, workspace, home str
 
 // toolAuthority binds dedicated local tools to their startup registrations.
 func (e *Engine) toolAuthority(name string, t Tool, mcp bool) string {
+	if !mcp && name == shellName && e.shell != nil {
+		if t.Scope == "" || !e.shell.current() {
+			return ""
+		}
+		return t.declarationDigest()
+	}
 	if !mcp && name == runTestsName && e.runTests != nil {
 		return e.runTests.authority(t)
 	}

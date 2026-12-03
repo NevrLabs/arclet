@@ -845,6 +845,9 @@ func serveGateway(ctx context.Context, e *engine.Engine, catalog modelCatalog, b
 		if err := registerRunTests(ctx, e, filepath.Dir(path)); err != nil {
 			return err
 		}
+		if err := registerShell(ctx, e, filepath.Dir(path)); err != nil {
+			return err
+		}
 	}
 	if err := e.RegisterSessionTools(func(name string) (string, bool) {
 		_, body, _ := scanSkills(filepath.Dir(path), name)
