@@ -163,7 +163,7 @@ func runTestsSafeBind(dir *os.File, path string, protected []string, system bool
 	if err != nil {
 		return false
 	}
-	unescape := strings.NewReplacer(`\040`, " ", `\011`, "	", `\012`, "\n", `\134`, `\`)
+	unescape := strings.NewReplacer(`\040`, " ", `\011`, "\t", `\012`, "\n", `\134`, `\`)
 	for line := range strings.SplitSeq(strings.TrimSpace(string(info)), "\n") {
 		fields := strings.Fields(line)
 		if len(fields) < 6 {
@@ -626,7 +626,7 @@ func runTestsGuestMounts() bool {
 		return false
 	}
 	status, err := os.ReadFile("/proc/self/status")
-	if err != nil || !strings.Contains(string(status), "CapEff:	0000000000000000\n") || !strings.Contains(string(status), "CapBnd:	0000000000000000\n") {
+	if err != nil || !strings.Contains(string(status), "CapEff:\t0000000000000000\n") || !strings.Contains(string(status), "CapBnd:\t0000000000000000\n") {
 		return false
 	}
 	var w, tmp, root unix.Statfs_t

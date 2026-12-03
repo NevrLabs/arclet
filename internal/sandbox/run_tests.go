@@ -34,13 +34,13 @@ const (
 )
 
 var (
-	runTestsSuiteName     = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$`)
-	runTestsExtra         = regexp.MustCompile(`^--?[a-zA-Z0-9][a-zA-Z0-9_-]*$`)
-	runTestsLeafID        = regexp.MustCompile(`^[0-9a-f]{32}$`)
-	runTestsBootID        = regexp.MustCompile(`^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$`)
-	errRunTestsConfig     = errors.New("invalid config or workspace binding")
-	ErrCleanup           = errors.New("sandbox cleanup could not be verified")
-	ErrNotStarted        = errors.New("sandbox start not authorized")
+	runTestsSuiteName = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$`)
+	runTestsExtra     = regexp.MustCompile(`^--?[a-zA-Z0-9][a-zA-Z0-9_-]*$`)
+	runTestsLeafID    = regexp.MustCompile(`^[0-9a-f]{32}$`)
+	runTestsBootID    = regexp.MustCompile(`^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$`)
+	errRunTestsConfig = errors.New("invalid config or workspace binding")
+	ErrCleanup        = errors.New("sandbox cleanup could not be verified")
+	ErrNotStarted     = errors.New("sandbox start not authorized")
 )
 
 // Only Linux registers the platform functions. Other builds keep the name
