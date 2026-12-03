@@ -317,9 +317,7 @@ func TestModelRequestRedaction(t *testing.T) {
 				failedSummary(t, "growth", "context_budget_exceeded", "summary_request")
 			})
 			t.Run("schema-key", func(t *testing.T) {
-				requireRegistryCLI(t, "saved; applies at next start\n", registryConfig(t, root, filepath.Join(root, "mcp-trace"), "schema-neutral", "redaction-key"), "add", "fixture")
-				_, err := registryCLI(t, "", "refresh")
-				stepMust(t, err)
+				requireRegistryCLI(t, "fixture: ok (1 tools)\n", registryConfig(t, root, filepath.Join(root, "mcp-trace"), "schema-neutral", "redaction-key"), "add", "fixture")
 				got := send(t, "schema", "first", "schema fixture")
 				if body := drain(); got.Error != projectionRefusal || len(body) != 0 {
 					t.Errorf("missing schema refusal: result %q, POSTs %d", got.Error, len(body))
