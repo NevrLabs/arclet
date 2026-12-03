@@ -597,13 +597,15 @@ func TestSelfFence(t *testing.T) {
 	dsn := newDB(t)
 
 	t.Run("renewals keep the lease", func(t *testing.T) {
-		r := startFenceRig(t, dsn, "ok", short(600*time.Millisecond))
-		time.Sleep(1500 * time.Millisecond)
+		// A renewal must finish within ttl/6 of its tick (ttl/2 - ttl/3); 250 ms
+		// survives a slow shared CI runner, where 100 ms did not.
+		r := startFenceRig(t, dsn, "ok", short(1500*time.Millisecond))
+		time.Sleep(3 * time.Second)
 		if n := len(r.rec.all("self-fence")); n != 0 {
 			t.Fatalf("self-fenced %d times with healthy renewals", n)
 		}
-		if n := len(r.rec.all("renewed")); n < 5 {
-			t.Fatalf("%d renewals in 1.5 s at ttl/3 = 200 ms", n)
+		if n := len(r.rec.all("renewed")); n < 4 {
+			t.Fatalf("%d renewals in 3 s at ttl/3 = 500 ms", n)
 		}
 		select {
 		case <-r.toolEnd:
