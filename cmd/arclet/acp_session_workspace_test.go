@@ -1,0 +1,313 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/NevrLabs/arclet/internal/engine"
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+type workspaceACPFixture struct {
+	*testing.T
+	db               *pgxpool.Pool
+	ctx              context.Context
+	defaultRoot, a, b string
+	allowed           string
+}
+
+func newWorkspaceACP(t *testing.T) *workspaceACPFixture {
+	t.Helper()
+	dsn := registryDB(t)
+	db, err := engine.Connect(t.Context(), dsn, engine.DefaultLimits)
+	stepMust(t, err)
+	t.Cleanup(db.Close)
+	ctx, cancel := context.WithTimeout(t.Context(), 25*time.Second)
+	t.Cleanup(cancel)
+	f := &workspaceACPFixture{T: t, db: db, ctx: ctx, defaultRoot: t.TempDir(), allowed: filepath.Join(t.TempDir(), "allowed")}
+	f.a, f.b = filepath.Join(f.allowed, "a"), filepath.Join(f.allowed, "b")
+	for root, marker := range map[string]string{f.a: "project-A", f.b: "project-B", f.defaultRoot: "default-marker"} {
+		stepMust(t, os.MkdirAll(root, 0700))
+		f.write(root, "same.txt", marker)
+		f.write(root, marker+".txt", marker)
+	}
+	t.Setenv("ARCLET_WORKSPACE", f.defaultRoot)
+	t.Setenv("ARCLET_WORKSPACE_ROOTS", f.allowed)
+	t.Setenv("ARCLET_WORKSPACE_WRITE", "1")
+	t.Setenv("ARCLET_MODEL", "fixture")
+	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Messages []struct {
+				Role    string
+				Content json.RawMessage
+			}
+		}
+		if json.NewDecoder(r.Body).Decode(&req) != nil || len(req.Messages) == 0 {
+			w.WriteHeader(400)
+			return
+		}
+		last := req.Messages[len(req.Messages)-1]
+		w.Header().Set("Content-Type", "text/event-stream")
+		if last.Role == "user" {
+			name, args := "read_file", `{"path":"same.txt"}`
+			var prompt string
+			_ = json.Unmarshal(last.Content, &prompt)
+			switch prompt {
+			case "enumerate":
+				name, args = "list_dir", `{}`
+			case "find":
+				name, args = "search", `{"path":"same.txt","pattern":"project-"}`
+			case "edit":
+				name, args = "write_file", `{"path":"same.txt","content":"edited"}`
+			}
+			fmt.Fprintf(w, "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"fixture\",\"type\":\"function\",\"function\":{\"name\":%q,\"arguments\":%q}}]}}]}\n\ndata: {\"choices\":[{\"delta\":{},\"finish_reason\":\"tool_calls\"}]}\n\n", name, args)
+		} else {
+			fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"fixture complete\"}}]}\n\n")
+		}
+		fmt.Fprint(w, "data: [DONE]\n\n")
+	}))
+	t.Cleanup(provider.Close)
+	t.Setenv("ARCLET_ENDPOINT", provider.URL)
+	profile, err := json.Marshal(engine.InputProfile{Version: engine.PartsVersion, Endpoint: provider.URL, Model: "fixture", Wire: engine.ChatPartsWire, TextFile: true})
+	stepMust(t, err)
+	t.Setenv("ARCLET_MODEL_INPUT_PROFILE", string(profile))
+	return f
+}
+
+func (f *workspaceACPFixture) write(root, name, content string) {
+	f.Helper()
+	stepMust(f.T, os.WriteFile(filepath.Join(root, name), []byte(content), 0600))
+}
+
+func (f *workspaceACPFixture) start() (*http.Client, func()) {
+	f.Helper()
+	ctx, cancel := context.WithCancel(f.ctx)
+	done := make(chan error, 1)
+	go func() { done <- run(ctx, []string{"serve"}, nil, io.Discard) }()
+	stop := func() {
+		if cancel != nil {
+			cancel()
+			cancel = nil
+			stepMust(f.T, <-done)
+		}
+	}
+	f.Cleanup(stop)
+	client, err := gatewayClient()
+	stepMust(f.T, err)
+	f.Cleanup(client.CloseIdleConnections)
+	stepWait(f.T, "workspace gateway startup", func() bool {
+		select {
+		case err := <-done:
+			cancel()
+			cancel = nil
+			f.Fatalf("gateway startup: %v", err)
+		default:
+		}
+		var sessions []string
+		return exchange(ctx, client, http.MethodGet, "http://arclet/sessions", nil, &sessions) == nil
+	})
+	return client, stop
+}
+
+type workspaceRPCReply struct {
+	Error *struct {
+		Code    int
+		Message string
+	}
+	Result struct {
+		SessionID string
+		Meta      map[string]json.RawMessage `json:"_meta"`
+	}
+}
+
+func workspaceRPC(p *acpPeer, id int, method, session, cwd string) (workspaceRPCReply, [][]byte) {
+	p.t.Helper()
+	params := map[string]string{"cwd": cwd}
+	if session != "" {
+		params["sessionId"] = session
+	}
+	p.write(map[string]any{"jsonrpc": "2.0", "id": id, "method": method, "params": params})
+	frames := p.until(id)
+	var reply workspaceRPCReply
+	stepMust(p.t, json.Unmarshal(frames[0], &reply))
+	return reply, frames[1:]
+}
+
+func (f *workspaceACPFixture) open(p *acpPeer, id int, cwd string) workspaceRPCReply {
+	f.Helper()
+	res, _ := workspaceRPC(p, id, "session/new", "", cwd)
+	if res.Error != nil || !validID(res.Result.SessionID) {
+		f.Fatalf("new workspace session: %+v", res)
+	}
+	return res
+}
+
+func (f *workspaceACPFixture) prompt(p *acpPeer, id int, session, text string, structured bool) string {
+	f.Helper()
+	blocks := []map[string]any{{"type": "text", "text": text}}
+	if structured {
+		blocks = append(blocks, map[string]any{"type": "resource", "resource": map[string]string{"uri": "file:///fixture.txt", "mimeType": "text/plain", "text": "fixture"}})
+	}
+	p.write(map[string]any{"jsonrpc": "2.0", "id": id, "method": "session/prompt", "params": map[string]any{"sessionId": session, "prompt": blocks}})
+	reply := p.until(id)[0]
+	if !strings.Contains(string(reply), `"stopReason":"end_turn"`) {
+		f.Fatalf("prompt did not complete: %s", reply)
+	}
+	return string(reply)
+}
+
+func (f *workspaceACPFixture) result(session, tool string) string {
+	f.Helper()
+	var result string
+	stepMust(f.T, f.db.QueryRow(f.ctx, `SELECT result::text FROM arclet_core.task WHERE session_id=$1 AND kind='tool' AND input->>'tool'=$2 ORDER BY id DESC LIMIT 1`, session, tool).Scan(&result))
+	return result
+}
+
+func (f *workspaceACPFixture) pin(session string) string {
+	f.Helper()
+	var value string
+	stepMust(f.T, f.db.QueryRow(f.ctx, `SELECT coalesce(workspace_binding::text,'') FROM arclet_core.session WHERE id=$1`, session).Scan(&value))
+	return value
+}
+
+func TestACPSessionWorkspaceIsolatesTwoProjects(t *testing.T) {
+	f := newWorkspaceACP(t)
+	client, _ := f.start()
+	p := connectACPPeer(t, f.ctx, client)
+	a := f.open(p, 2, f.a).Result.SessionID
+	b := f.open(p, 3, f.b).Result.SessionID
+	f.prompt(p, 4, a, "read", false)
+	f.prompt(p, 5, b, "read", true)
+	aRead, bRead := f.result(a, "read_file"), f.result(b, "read_file")
+	if !strings.Contains(aRead, "project-A") || !strings.Contains(bRead, "project-B") {
+		t.Fatalf("cwd ignored: read A=%s B=%s", aRead, bRead)
+	}
+	for _, s := range []struct{ id, root, marker string }{{a, f.a, "project-A"}, {b, f.b, "project-B"}} {
+		f.prompt(p, 6, s.id, "enumerate", false)
+		f.prompt(p, 7, s.id, "find", false)
+		if !strings.Contains(f.result(s.id, "list_dir"), s.marker+".txt") || !strings.Contains(f.result(s.id, "search"), s.marker) || !strings.Contains(f.pin(s.id), s.root) {
+			t.Fatal("list/search or durable pin did not use cwd")
+		}
+	}
+}
+
+func TestACPSessionWorkspaceDeniedDoesNotFallBack(t *testing.T) {
+	f := newWorkspaceACP(t)
+	client, _ := f.start()
+	p := connectACPPeer(t, f.ctx, client)
+	prefix := f.allowed + "-sibling"
+	link := filepath.Join(f.allowed, "outside")
+	good := filepath.Join(f.allowed, "inside")
+	git := filepath.Join(f.a, ".GiT")
+	for _, dir := range []string{prefix, git} {
+		stepMust(t, os.Mkdir(dir, 0700))
+	}
+	stepMust(t, os.Symlink(f.defaultRoot, link))
+	stepMust(t, os.Symlink(f.a, good))
+	for _, cwd := range []string{f.defaultRoot, prefix, link, os.Getenv("ARCLET_HOME"), f.db.Config().ConnConfig.Host, f.a + "/missing", git} {
+		res := f.open(p, 2, cwd)
+		f.prompt(p, 3, res.Result.SessionID, "read", false)
+		f.prompt(p, 4, res.Result.SessionID, "edit", false)
+		var intents int
+		stepMust(t, f.db.QueryRow(f.ctx, `SELECT count(*) FROM arclet_core.intent i JOIN arclet_core.task c ON c.id=i.task_id WHERE c.session_id=$1`, res.Result.SessionID).Scan(&intents))
+		meta := string(res.Result.Meta["arclet.dev/workspace"])
+		if intents != 0 || !strings.Contains(meta, `"mode":"disabled"`) || strings.Contains(meta, "/") {
+			t.Fatalf("denied cwd fell back or lacked safe status: intents=%d status=%q", intents, meta)
+		}
+	}
+	s := f.open(p, 5, good).Result.SessionID
+	f.prompt(p, 6, s, "read", false)
+	if !strings.Contains(f.result(s, "read_file"), "project-A") {
+		t.Fatal("approved symlink did not resolve to project A")
+	}
+}
+
+func TestACPSessionWorkspaceRejectsMalformedStartupPolicy(t *testing.T) {
+	f := newWorkspaceACP(t)
+	for _, list := range []string{f.a + ":", "relative", f.a + "/missing", filepath.Join(f.a, "same.txt")} {
+		t.Setenv("ARCLET_WORKSPACE_ROOTS", list)
+		ctx, cancel := context.WithTimeout(f.ctx, 500*time.Millisecond)
+		err := run(ctx, []string{"serve"}, nil, io.Discard)
+		cancel()
+		if err == nil || !strings.Contains(err.Error(), "ARCLET_WORKSPACE_ROOTS") || strings.Contains(err.Error(), list) {
+			t.Errorf("malformed roots policy did not produce a safe startup refusal: %v", err)
+		}
+	}
+}
+
+func TestACPSessionWorkspaceLoadPreservesPin(t *testing.T) {
+	f := newWorkspaceACP(t)
+	client, stop := f.start()
+	p := connectACPPeer(t, f.ctx, client)
+	a := f.open(p, 2, f.a).Result.SessionID
+	disabled := f.open(p, 3, f.defaultRoot).Result.SessionID
+	f.prompt(p, 4, a, "read", false)
+	f.prompt(p, 5, disabled, "read", false)
+	e := &engine.Engine{Pool: f.db}
+	stepMust(t, e.CreateSession(f.ctx, "legacy"))
+	stop()
+	client, stop = f.start()
+	load := func(id, cwd string, wantOK bool) {
+		t.Helper()
+		p := connectACPPeer(t, f.ctx, client)
+		res, before := workspaceRPC(p, 2, "session/load", id, cwd)
+		if (res.Error == nil) != wantOK || !wantOK && (len(before) != 0 || !strings.Contains(strings.ToLower(res.Error.Message), "workspace")) {
+			t.Errorf("workspace load: success=%v history frames=%d, want success=%v", res.Error == nil, len(before), wantOK)
+		}
+	}
+	load(a, f.a, true)
+	load(a, f.b, false)
+	load(disabled, f.a, true)
+	load("legacy", f.b, true)
+	if f.pin("legacy") != "" || !strings.Contains(f.pin(disabled), "disabled") {
+		t.Error("load changed legacy or disabled workspace authority")
+	}
+	stepMust(t, os.Rename(f.a, f.a+"-moved"))
+	load(a, f.a, false)
+	stepMust(t, os.Mkdir(f.a, 0700))
+	f.write(f.a, "same.txt", "replacement")
+	load(a, f.a, false)
+	p = connectACPPeer(t, f.ctx, client)
+	replacement := f.open(p, 2, f.a).Result.SessionID
+	f.prompt(p, 3, replacement, "read", false)
+	if !strings.Contains(f.result(replacement, "read_file"), "replacement") {
+		t.Error("a fresh session did not bind the replacement root")
+	}
+	stop()
+	t.Setenv("ARCLET_WORKSPACE_ROOTS", f.b)
+	client, _ = f.start()
+	load(replacement, f.a, false)
+}
+
+func TestWorkspaceUndoUsesOperationRoot(t *testing.T) {
+	f := newWorkspaceACP(t)
+	// Start with A as compatibility default so RED produces an actual A operation.
+	t.Setenv("ARCLET_WORKSPACE", f.a)
+	client, stop := f.start()
+	p := connectACPPeer(t, f.ctx, client)
+	s := f.open(p, 2, f.a).Result.SessionID
+	f.prompt(p, 3, s, "edit", false)
+	var key string
+	stepMust(t, f.db.QueryRow(f.ctx, `SELECT u.op_key FROM arclet_core.workspace_undo u JOIN arclet_core.intent i USING (op_key) JOIN arclet_core.task c ON c.id=i.task_id WHERE c.session_id=$1 AND u.disposition='applied'`, s).Scan(&key))
+	stop()
+	t.Setenv("ARCLET_WORKSPACE", f.b)
+	if err := run(f.ctx, []string{"workspace", "undo", key}, nil, io.Discard); err != nil {
+		t.Fatalf("undo used the current default instead of the operation root: %v", err)
+	}
+	for root, want := range map[string]string{f.a: "project-A", f.b: "project-B"} {
+		got, err := os.ReadFile(filepath.Join(root, "same.txt"))
+		stepMust(t, err)
+		if string(got) != want {
+			t.Errorf("undo changed the wrong target: %q, want %q", got, want)
+		}
+	}
+}

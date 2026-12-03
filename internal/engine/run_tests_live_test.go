@@ -24,6 +24,51 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
+func TestSessionWorkspaceRunTestsStaysOnDefault(t *testing.T) {
+	parent := os.Getenv("ARCLET_TEST_RUN_TESTS_CGROUP")
+	if parent == "" {
+		t.Skip("requires a delegated cgroup v2 parent")
+	}
+	ctx := t.Context()
+	e := newEngine(t, newDB(t), "session-run-tests", fastLimits())
+	fixture, root, home := workspaceBindingFixture(t)
+	e.Workspace = fixture.Workspace
+	config := filepath.Join(home, "run-tests.json")
+	must(t, os.WriteFile(config, []byte(fmt.Sprintf(`{"cgroup_parent":%q,"templates":{"probe":{"argv":["/usr/bin/dash","-c","printf workspace-test-ran"]}}}`, parent)), 0600))
+	must(t, e.RegisterRunTests(ctx, config, root, home, nil))
+	tool := e.Tools[runTestsName]
+	if e.runTests.authority(tool) == "" {
+		t.Fatal("sandbox fixture is not qualified")
+	}
+	for _, mode := range []string{"default", "cwd", "disabled"} {
+		t.Run(mode, func(t *testing.T) {
+			must(t, e.CreateSession(ctx, mode))
+			if mode == "cwd" {
+				fixtureWorkspacePin(t, e, mode, mode, t.TempDir(), "different-root")
+			} else {
+				fixtureWorkspacePin(t, e, mode, mode, root, e.Workspace.Scope)
+			}
+			l, id := workspaceTurn(t, e, mode, "r", "run_tests", `{"name":"probe"}`)
+			defer l.Release(ctx)
+			must(t, l.Drive(ctx))
+			count := q[int](t, e, `SELECT count(*) FROM arclet_core.intent i JOIN arclet_core.task c ON c.id=i.task_id WHERE c.parent_id=$1`, id)
+			offered := false
+			for _, decl := range e.Model.(*toolModel).reqs[0].Tools {
+				offered = offered || decl.Function.Name == runTestsName
+			}
+			if mode == "default" {
+				wantEq(t, "default tool offered", offered, true)
+				wantEq(t, "one default launch", count, 1)
+				if !strings.Contains(rawResult(t, e, workspaceChild(t, e, id)), "workspace-test-ran") {
+					t.Error("default template did not execute")
+				}
+			} else if offered || count != 0 {
+				t.Errorf("non-default binding reached startup sandbox: offered=%v intents=%d", offered, count)
+			}
+		})
+	}
+}
+
 func TestRunTestsLive(t *testing.T) {
 	parent := os.Getenv("ARCLET_TEST_RUN_TESTS_CGROUP")
 	if parent == "" {

@@ -134,6 +134,19 @@ type acpPeer struct {
 
 func startACP(t *testing.T, ctx context.Context, client *http.Client) (*acpPeer, string) {
 	t.Helper()
+	p := connectACPPeer(t, ctx, client)
+	p.write(map[string]any{"jsonrpc": "2.0", "id": 2, "method": "session/new", "params": map[string]string{"cwd": "/"}})
+	var opened struct {
+		Result struct{ SessionID string }
+	}
+	if err := json.Unmarshal(p.until(2)[0], &opened); err != nil || !validID(opened.Result.SessionID) {
+		t.Fatalf("session/new failed: %v", err)
+	}
+	return p, opened.Result.SessionID
+}
+
+func connectACPPeer(t *testing.T, ctx context.Context, client *http.Client) *acpPeer {
+	t.Helper()
 	in, peerIn := io.Pipe()
 	peerOut, out := io.Pipe()
 	closeAll := func() { peerIn.Close(); peerOut.Close(); in.Close(); out.Close() }
@@ -145,14 +158,7 @@ func startACP(t *testing.T, ctx context.Context, client *http.Client) (*acpPeer,
 	p := &acpPeer{t: t, send: json.NewEncoder(peerIn), recv: bufio.NewReader(peerOut)}
 	p.write(map[string]any{"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": map[string]int{"protocolVersion": 1}})
 	p.until(1)
-	p.write(map[string]any{"jsonrpc": "2.0", "id": 2, "method": "session/new", "params": map[string]string{"cwd": "/"}})
-	var opened struct {
-		Result struct{ SessionID string }
-	}
-	if err := json.Unmarshal(p.until(2)[0], &opened); err != nil || !validID(opened.Result.SessionID) {
-		t.Fatalf("session/new failed: %v", err)
-	}
-	return p, opened.Result.SessionID
+	return p
 }
 
 func (p *acpPeer) write(v any) {

@@ -1,0 +1,276 @@
+package engine
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"testing"
+
+	"github.com/jackc/pgx/v5"
+)
+
+func fixtureWorkspacePin(t *testing.T, e *Engine, session, mode, root, scope string) {
+	t.Helper()
+	pin := map[string]string{"mode": mode}
+	if mode != "disabled" {
+		info, err := os.Stat(root)
+		must(t, err)
+		st := info.Sys().(*syscall.Stat_t)
+		pin["path"], pin["scope"] = root, scope
+		pin["dev"], pin["ino"] = fmt.Sprint(uint64(st.Dev)), fmt.Sprint(uint64(st.Ino))
+	}
+	_, err := e.Pool.Exec(t.Context(), `UPDATE arclet_core.session SET workspace_binding=$2::jsonb WHERE id=$1 AND workspace_binding IS NULL`, session, mustJSON(pin))
+	must(t, err)
+}
+
+func workspaceTurn(t *testing.T, e *Engine, session, request, tool, args string) (*Lease, int64) {
+	t.Helper()
+	e.Model = &toolModel{step: oneRound(callJSON("c", tool, args))}
+	id, err := e.SubmitTurn(t.Context(), session, request, tool, "")
+	must(t, err)
+	l, err := e.Acquire(t.Context(), session)
+	must(t, err)
+	return l, id
+}
+
+func workspaceChild(t *testing.T, e *Engine, id int64) int64 {
+	t.Helper()
+	return q[int64](t, e, `SELECT id FROM arclet_core.task WHERE parent_id=$1 AND kind='tool'`, id)
+}
+
+func TestSessionWorkspaceReadIntentRejectsOtherRoot(t *testing.T) {
+	for _, replace := range []bool{false, true} {
+		t.Run(fmt.Sprintf("replace=%t", replace), func(t *testing.T) {
+			ctx := t.Context()
+			e := newEngine(t, newDB(t), "read-replay", fastLimits())
+			fixture, root, _ := workspaceBindingFixture(t)
+			e.Workspace = fixture.Workspace
+			must(t, os.WriteFile(filepath.Join(root, "same.txt"), []byte("A"), 0600))
+			readRoot, err := os.OpenRoot(root)
+			must(t, err)
+			t.Cleanup(func() { must(t, readRoot.Close()) })
+			calls := 0
+			read := schemaTool("safe", func(ctx context.Context, _ json.RawMessage, _ string) (any, error) {
+				calls++
+				data, err := readRoot.ReadFile("same.txt")
+				return string(data), err
+			})
+			read.Scope = e.Workspace.Scope
+			e.Tools["read_file"] = read
+			must(t, e.CreateSession(ctx, "a"))
+			fixtureWorkspacePin(t, e, "a", "cwd", root, read.Scope)
+			l, id := workspaceTurn(t, e, "a", "r", "read_file", `{"path":"same.txt"}`)
+			drive, cancel := context.WithCancelCause(ctx)
+			lost := errors.New("lost read settlement")
+			e.afterTool = func() { cancel(lost) }
+			if err := l.Drive(drive); !errors.Is(err, lost) {
+				t.Fatalf("read fixture missed committed intent: %v", err)
+			}
+			must(t, l.Release(ctx))
+			child := workspaceChild(t, e, id)
+			const intent = `SELECT op_key FROM arclet_core.intent WHERE task_id=$1`
+			key := q[string](t, e, intent, child)
+			if replace {
+				moved := filepath.Join(t.TempDir(), "moved")
+				must(t, os.Rename(root, moved))
+				must(t, os.Mkdir(root, 0700))
+				must(t, os.WriteFile(filepath.Join(root, "same.txt"), []byte("B"), 0600))
+			}
+			e.afterTool = nil
+			subagentDrive(t, e, "a")
+			wantEq(t, "same intent", q[string](t, e, intent, child), key)
+			if replace {
+				wantEq(t, "dispatches after replacing physical root", calls, 1)
+				wantJSON(t, e, child, interruptedJSON)
+			} else {
+				wantEq(t, "same-root replay", calls, 2)
+				wantJSON(t, e, child, `"A"`)
+			}
+		})
+	}
+}
+
+func TestSessionWorkspaceWriteReplayKeepsOriginalRoot(t *testing.T) {
+	for _, point := range []string{"intent_ack", "renamed"} {
+		t.Run(point, func(t *testing.T) {
+			ctx := t.Context()
+			drive, cancel := context.WithCancelCause(ctx)
+			lost := errors.New("lost write attempt")
+			var events []string
+			e, root, _ := newWorkspaceWriteTestEngine(t, true, func(_ context.Context, event, _ string) error {
+				events = append(events, event)
+				if event == point {
+					cancel(lost)
+					return lost
+				}
+				return nil
+			})
+			must(t, e.CreateSession(ctx, "a"))
+			fixtureWorkspacePin(t, e, "a", "cwd", root, e.Workspace.Scope)
+			l, id := workspaceTurn(t, e, "a", "r", "write_file", `{"path":"same.txt","content":"A"}`)
+			if err := l.Drive(drive); !errors.Is(err, lost) {
+				t.Fatalf("fixture missed %s: %v", point, err)
+			}
+			must(t, l.Release(ctx))
+			child := workspaceChild(t, e, id)
+			const journal = `SELECT disposition FROM arclet_core.workspace_undo JOIN arclet_core.intent USING (op_key) WHERE task_id=$1`
+			wantEq(t, "committed journal", q[string](t, e, journal, child), "pending")
+			must(t, os.Rename(root, filepath.Join(t.TempDir(), "moved")))
+			must(t, os.Mkdir(root, 0700))
+			target := filepath.Join(root, "same.txt")
+			must(t, os.WriteFile(target, []byte("B"), 0600))
+			events = nil
+			subagentDrive(t, e, "a")
+			wantEq(t, "journal still unresolved", q[string](t, e, journal, child), "pending")
+			data, err := os.ReadFile(target)
+			must(t, err)
+			wantEq(t, "replacement unmodified", string(data), "B")
+			if len(events) != 0 {
+				t.Errorf("stale root reached writer boundaries %v; refuse before opening/locking writer", events)
+			}
+			wantJSON(t, e, child, `{"error":"workspace_effect_unconfirmed","interrupted":true}`)
+		})
+	}
+}
+
+func TestSessionWorkspaceChildInheritsBinding(t *testing.T) {
+	for _, mode := range []string{"cwd", "disabled"} {
+		t.Run(mode, func(t *testing.T) {
+			ctx := t.Context()
+			e := newEngine(t, newDB(t), "child-workspace", fastLimits())
+			fixture, root, _ := workspaceBindingFixture(t)
+			e.Workspace = fixture.Workspace
+			subagentTools(t, e)
+			must(t, e.CreateSession(ctx, "parent"))
+			fixtureWorkspacePin(t, e, "parent", mode, root, e.Workspace.Scope)
+			_, err := e.SubmitTurn(ctx, "parent", "first", "fixture", "")
+			must(t, err)
+			child, err := e.submitChild(ctx, "parent", "workspace", sessionStart, childArgs{Prompt: "read fixture"}, nil)
+			must(t, err)
+			var receipt struct{ Session string }
+			must(t, json.Unmarshal(mustJSON(child), &receipt))
+			const query = `SELECT coalesce(workspace_binding::text,'') FROM arclet_core.session WHERE id=$1`
+			parentPin := q[string](t, e, query, "parent")
+			wantEq(t, "child bound at creation to parent", q[string](t, e, query, receipt.Session), parentPin)
+			_, err = e.SubmitTurn(ctx, receipt.Session, "second", "fixture", "")
+			must(t, err)
+			wantEq(t, "child's binding after follow-up", q[string](t, e, query, receipt.Session), parentPin)
+		})
+	}
+}
+
+func TestWorkspaceNestedRootsShareWriteFence(t *testing.T) {
+	ctx := t.Context()
+	drive, cancel := context.WithCancelCause(ctx)
+	lost := errors.New("unsettled ancestor intent")
+	e, root, home := newWorkspaceWriteTestEngine(t, true, func(_ context.Context, event, _ string) error {
+		if event == "intent_ack" {
+			cancel(lost)
+			return lost
+		}
+		return nil
+	})
+	inner := filepath.Join(root, "descendant")
+	must(t, os.Mkdir(inner, 0700))
+	must(t, e.CreateSession(ctx, "a"))
+	fixtureWorkspacePin(t, e, "a", "cwd", root, e.Workspace.Scope)
+	la, ida := workspaceTurn(t, e, "a", "r", "write_file", `{"path":"descendant/same.txt","content":"A"}`)
+	if err := la.Drive(drive); !errors.Is(err, lost) {
+		t.Fatalf("fixture missed ancestor intent: %v", err)
+	}
+	must(t, la.Release(ctx))
+	a := workspaceChild(t, e, ida)
+	wantEq(t, "ancestor intent pending", q[string](t, e, `SELECT disposition FROM arclet_core.workspace_undo JOIN arclet_core.intent USING (op_key) WHERE task_id=$1`, a), "pending")
+	// The predecessor can configure only one root per engine; use the same DB
+	// and install with a second engine to reach its actual overlap predicate.
+	b := &Engine{Pool: e.Pool, Runtime: "descendant", Lim: fastLimits(), noRenew: true, standing: e.standing}
+	rootInfo, err := os.Stat(inner)
+	must(t, err)
+	homeInfo, err := os.Stat(home)
+	must(t, err)
+	host, err := os.Hostname()
+	must(t, err)
+	r, h := rootInfo.Sys().(*syscall.Stat_t), homeInfo.Sys().(*syscall.Stat_t)
+	b.Workspace = WorkspaceBinding{Root: rootInfo, Scope: fmt.Sprintf("%q:%d:%d:%d:%d", host, r.Dev, r.Ino, h.Dev, h.Ino)}
+	closeRoot, err := b.RegisterWorkspaceWrites(inner, func() bool { return true }, nil)
+	must(t, err)
+	defer closeRoot()
+	must(t, b.CreateSession(ctx, "b"))
+	fixtureWorkspacePin(t, b, "b", "cwd", inner, b.Workspace.Scope)
+	lb, idb := workspaceTurn(t, b, "b", "r", "write_file", `{"path":"same.txt","content":"B"}`)
+	must(t, lb.Drive(ctx))
+	must(t, lb.Release(ctx))
+	child := workspaceChild(t, b, idb)
+	if result := rawResult(t, b, child); !strings.Contains(result, "workspace_write_in_progress") {
+		t.Errorf("descendant ignored unresolved ancestor intent: %s", result)
+	}
+	wantEq(t, "no descendant intent", q[int](t, b, `SELECT count(*) FROM arclet_core.intent WHERE task_id=$1`, child), 0)
+	_, err = os.Stat(filepath.Join(inner, "same.txt"))
+	if !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("descendant wrote before ancestor settled: %v", err)
+	}
+}
+
+func TestSessionWorkspaceMigrationAndCLIDefault(t *testing.T) {
+	ctx := t.Context()
+	e := newEngine(t, newDB(t), "workspace-compat", fastLimits())
+	fixture, root, _ := workspaceBindingFixture(t)
+	e.Workspace = fixture.Workspace
+	const query = `SELECT coalesce(workspace_binding::text,'') FROM arclet_core.session WHERE id=$1`
+	must(t, e.CreateSession(ctx, "legacy"))
+	wantEq(t, "legacy session has no inferred pin", q[string](t, e, query, "legacy"), "")
+	_, err := e.SubmitTurn(ctx, "legacy", "r", "ordinary turn", "")
+	must(t, err)
+	pin := q[string](t, e, query, "legacy")
+	if !strings.Contains(pin, `"default"`) || !strings.Contains(pin, root) {
+		t.Errorf("ordinary admission left default unbound: %q", pin)
+	}
+	off := &Engine{Pool: e.Pool, Runtime: "no-workspace", Lim: fastLimits()}
+	must(t, off.CreateSession(ctx, "no-root"))
+	_, err = off.SubmitTurn(ctx, "no-root", "r", "ordinary turn", "")
+	must(t, err)
+	if !strings.Contains(q[string](t, e, query, "no-root"), `"disabled"`) {
+		t.Error("ordinary admission did not pin disabled without a configured default")
+	}
+	_, err = off.SubmitTurn(ctx, "legacy", "next", "ordinary turn", "")
+	must(t, err)
+	wantEq(t, "changed default did not redirect binding", q[string](t, e, query, "legacy"), pin)
+}
+
+func TestSessionWorkspaceApprovalRefusesDrift(t *testing.T) {
+	ctx := t.Context()
+	e, root, _ := newWorkspaceWriteTestEngine(t, false, nil)
+	must(t, e.CreateSession(ctx, "a"))
+	fixtureWorkspacePin(t, e, "a", "cwd", root, e.Workspace.Scope)
+	l, id := workspaceTurn(t, e, "a", "r", "write_file", `{"path":"same.txt","content":"A"}`)
+	defer l.Release(ctx)
+	must(t, l.Drive(ctx))
+	raw, err := e.PendingApproval(ctx, "a", "r")
+	must(t, err)
+	var d approvalDescriptor
+	must(t, json.Unmarshal(raw, &d))
+	must(t, os.Rename(root, filepath.Join(t.TempDir(), "moved")))
+	must(t, os.Mkdir(root, 0700))
+	if got, err := e.PendingApproval(ctx, "a", "r"); err == nil && len(got) != 0 {
+		t.Error("pending approval retained write authority after root drift")
+	}
+	st, err := e.Signal(ctx, "a", "r", "reviewer", d.Task, d.Wait, d.Name, d.Bind, "allow_once")
+	if err == nil && st == Delivered {
+		t.Error("approval granted after root drift")
+	}
+	must(t, pgx.BeginFunc(ctx, e.Pool, func(tx pgx.Tx) error {
+		cards, err := e.ReadToolCards(ctx, tx, "a", "r", id, true)
+		must(t, err)
+		for _, card := range cards {
+			if len(card.Locations) != 0 || card.Diff != nil {
+				t.Error("tool card projected stale workspace authority")
+			}
+		}
+		return nil
+	}))
+}
