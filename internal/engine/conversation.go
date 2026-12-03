@@ -20,6 +20,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/NevrLabs/arclet/internal/strictjson"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -210,7 +211,7 @@ func (e *Engine) toolDecls(memoryAllowed bool, rules []ToolRule) ([]any, map[str
 		if !fromMCP {
 			t, _ = e.builtinTool(name)
 		}
-		if authority := t.authority(); authority != "" {
+		if authority := e.toolAuthority(name, t, fromMCP); authority != "" {
 			switch toolDecision(rules, name, t, fromMCP) {
 			case ToolApproved:
 			case ToolAsk:
@@ -299,81 +300,13 @@ const (
 	maxAttachmentBytes   = 16 << 10
 )
 
-// InputFields reads an exact-key object before any case-insensitive struct or
-// union decode. Keep raw members for nested validation and JSON string checks.
+// InputFields reads a strict JSON object before decoding its members.
 func InputFields(raw json.RawMessage) (map[string]json.RawMessage, bool) {
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	if !utf8.Valid(raw) {
-		return nil, false
-	}
-	if prefix, err := dec.Token(); err != nil || prefix != json.Delim('{') {
-		return nil, false
-	}
-	fields := make(map[string]json.RawMessage)
-	for dec.More() {
-		key, err := dec.Token()
-		if err != nil {
-			return nil, false
-		}
-		name := key.(string)
-		if _, exists := fields[name]; exists {
-			return nil, false
-		}
-		var value json.RawMessage
-		if dec.Decode(&value) != nil {
-			return nil, false
-		}
-		fields[name] = value
-	}
-	end, err := dec.Token()
-	return fields, err == nil && end == json.Delim('}') && dec.Decode(new(any)) == io.EOF
+	return strictjson.Fields(raw)
 }
 
-// InputString also rejects unpaired escaped surrogates (encoding/json would
-// silently substitute U+FFFD). A literal, valid U+FFFD is allowed.
-func InputString(raw json.RawMessage, out *string) bool {
-	if len(raw) == 0 || raw[0] != '"' || !utf8.Valid(raw) || json.Unmarshal(raw, out) != nil || strings.ContainsRune(*out, 0) {
-		return false
-	}
-	if !strings.ContainsRune(*out, utf8.RuneError) {
-		return true
-	}
-	return validInputSurrogates(raw)
-}
-
-func validInputSurrogates(raw []byte) bool {
-	for i := 1; i < len(raw)-1; i++ {
-		if raw[i] != '\\' {
-			continue
-		}
-		i++
-		if raw[i] != 'u' {
-			continue
-		}
-		var code uint16
-		for _, c := range raw[i+1 : i+5] {
-			if c >= 'a' {
-				c -= 'a' - 10
-			} else if c >= 'A' {
-				c -= 'A' - 10
-			} else {
-				c -= '0'
-			}
-			code = code<<4 | uint16(c)
-		}
-		i += 4
-		if code >= 0xdc00 && code <= 0xdfff {
-			return false
-		}
-		if code >= 0xd800 && code <= 0xdbff {
-			if i+6 >= len(raw) || raw[i+1] != '\\' || raw[i+2] != 'u' || raw[i+3]|32 != 'd' || (raw[i+4]|32) < 'c' || (raw[i+4]|32) > 'f' {
-				return false
-			}
-			i += 6
-		}
-	}
-	return true
-}
+// InputString rejects NUL and unpaired escaped surrogates.
+func InputString(raw json.RawMessage, out *string) bool { return strictjson.String(raw, out) }
 
 // DecodeInputParts validates the canonical storage/admission shape. B1 uses
 // this without any model authority so disabling parts cannot erase history.
@@ -1299,7 +1232,7 @@ func (l *Lease) runTurn(ctx context.Context, t *task) error {
 			}), nil)
 		} else {
 			tool, _, mcp := l.e.registeredTool(name)
-			if authority := st.Offered[name]; matchesToolOffer(authority, tool.authority()) {
+			if authority := st.Offered[name]; matchesToolOffer(authority, l.e.toolAuthority(name, tool, mcp)) {
 				// Validate the original argument string before Spawn stores it as JSONB.
 				if tool.ValidateArgs != nil && !tool.ValidateArgs(json.RawMessage(c.Function.Arguments)) {
 					addReply(tool.invalidArgsReply(mcp))
@@ -1442,7 +1375,7 @@ func (l *Lease) runTurn(ctx context.Context, t *task) error {
 			if name == memoryToolName || (tool.write != nil && offered[name] != "") {
 				// The outer tool-call envelope must not have lost UTF-8 or UTF-16 data
 				// before validation of the argument string itself.
-				if !utf8.Valid(raw) || !validInputSurrogates(raw) {
+				if !utf8.Valid(raw) || !strictjson.ValidSurrogates(raw) {
 					return invalid()
 				}
 				if name == memoryToolName {

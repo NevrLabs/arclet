@@ -9,6 +9,8 @@ import (
 	"runtime"
 	"syscall"
 	"testing"
+
+	"github.com/NevrLabs/arclet/internal/sandbox"
 )
 
 func workspaceBindingFixture(t *testing.T) (*Engine, string, string) {
@@ -108,7 +110,7 @@ func TestWorkspaceBindingRunTestsWithoutReadFile(t *testing.T) {
 			file := filepath.Join(home, "run-tests.json")
 			raw := fmt.Sprintf(`{"cgroup_parent":%q,"templates":{"unit":{"argv":["/usr/bin/true"]}}}`, parent)
 			must(t, os.WriteFile(file, []byte(raw), 0600))
-			want := callDigest(e.Workspace.Scope + "\x00" + callDigest(raw) + "\x00" + runTestsProfile)
+			want := callDigest(e.Workspace.Scope + "\x00" + callDigest(raw) + "\x00" + sandbox.Profile)
 			if replaced {
 				root, want = t.TempDir(), ""
 			}

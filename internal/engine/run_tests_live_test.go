@@ -12,11 +12,13 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/NevrLabs/arclet/internal/sandbox"
 )
 
 func TestMain(m *testing.M) {
 	// The production launcher mounts and re-execs /proc/self/exe as the guest.
-	if code, guest := RunTestsGuest(os.Args[1:]); guest {
+	if code, guest := sandbox.RunTestsGuest(os.Args[1:]); guest {
 		os.Exit(code)
 	}
 	os.Exit(m.Run())
@@ -46,7 +48,7 @@ func TestRunTestsLive(t *testing.T) {
 			raw := fmt.Sprintf(`{"cgroup_parent":%q,"templates":{"exit":{"argv":["/usr/bin/dash","-c",%q]},"stop":{"argv":["/usr/bin/dash","-c","exec /usr/bin/sleep 60"]}}}`, parent,
 				`if ( : > /workspace/writable ) 2>/dev/null; then exit 99; fi; printf workspace-read-only; exit 3`)
 			must(t, os.WriteFile(file, []byte(raw), 0600))
-			off, stage, err := CheckRunTests(file, root, home, nil)
+			off, stage, err := sandbox.CheckRunTests(file, root, home, nil)
 			if off != "" || err != nil {
 				t.Fatalf("sandbox qualification: off=%q stage=%q err=%v", off, stage, err)
 			}

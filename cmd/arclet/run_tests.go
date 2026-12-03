@@ -6,6 +6,7 @@ import (
 	"os"
 
 	"github.com/NevrLabs/arclet/internal/engine"
+	"github.com/NevrLabs/arclet/internal/sandbox"
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
@@ -36,7 +37,7 @@ func runTestsDoctorChecks(home string, cfg *pgconn.Config) []check {
 	} else {
 		home = "" // A configured runner must protect the actual PG socket paths.
 	}
-	off, failed, err := engine.CheckRunTests(file, os.Getenv("ARCLET_WORKSPACE"), home, sockets)
+	off, failed, err := sandbox.CheckRunTests(file, os.Getenv("ARCLET_WORKSPACE"), home, sockets)
 	if off != "" {
 		name := "config"
 		if off == "Linux only" {
