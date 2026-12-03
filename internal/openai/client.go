@@ -11,7 +11,6 @@ import (
 	"io"
 	"mime"
 	"net/http"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -19,6 +18,7 @@ import (
 
 	"github.com/NevrLabs/arclet/internal/engine"
 	"github.com/NevrLabs/arclet/internal/secrets"
+	"github.com/NevrLabs/arclet/internal/strictjson"
 )
 
 // Client uses a full chat-completions URL and an optional caller-supplied bearer key.
@@ -65,8 +65,7 @@ type tool struct {
 }
 
 const (
-	maxToolCalls  = 4        // per model step
-	maxArgBytes   = 16 << 10 // per call
+	maxToolCalls  = 4 // per model step
 	maxIDBytes    = 256
 	maxNameBytes  = 64
 	maxToolsInput = 32
@@ -75,41 +74,7 @@ const (
 func validCall(c ToolCall) bool {
 	return c.Type == "function" && c.ID != "" && len(c.ID) <= maxIDBytes && !strings.ContainsRune(c.ID, 0) &&
 		c.Function.Name != "" && len(c.Function.Name) <= maxNameBytes && !strings.ContainsRune(c.Function.Name, 0) &&
-		validArguments(c.Function.Arguments)
-}
-
-// Arguments later become raw jsonb. JSON syntax alone permits escapes that
-// PostgreSQL rejects: NUL and unpaired UTF-16 surrogates.
-func validArguments(args string) bool {
-	if len(args) > maxArgBytes || !utf8.ValidString(args) || !json.Valid([]byte(args)) {
-		return false
-	}
-	for {
-		i := strings.IndexByte(args, '\\')
-		if i < 0 {
-			return true
-		}
-		if args[i+1] != 'u' {
-			args = args[i+2:]
-			continue
-		}
-		// json.Valid guarantees a complete escape with four hex digits.
-		n, _ := strconv.ParseUint(args[i+2:i+6], 16, 16)
-		args = args[i+6:]
-		switch {
-		case n == 0 || n >= 0xDC00 && n <= 0xDFFF:
-			return false
-		case n >= 0xD800 && n <= 0xDBFF:
-			if !strings.HasPrefix(args, `\u`) {
-				return false
-			}
-			low, _ := strconv.ParseUint(args[2:6], 16, 16)
-			if low < 0xDC00 || low > 0xDFFF {
-				return false
-			}
-			args = args[6:]
-		}
-	}
+		strictjson.ValidToolArguments(c.Function.Arguments)
 }
 
 func validMessage(m message) bool {
@@ -441,7 +406,7 @@ func (s *stream) decodeEvent(data []byte) (string, error) {
 		if !merge(&c.ID, d.ID) || !merge(&c.Type, d.Type) || !merge(&c.Function.Name, d.Function.Name) {
 			return "", errBadCall
 		}
-		if c.Function.Arguments += d.Function.Arguments; len(c.Function.Arguments) > maxArgBytes {
+		if c.Function.Arguments += d.Function.Arguments; len(c.Function.Arguments) > strictjson.MaxToolArguments {
 			return "", errors.New("openai: tool call arguments too large")
 		}
 	}

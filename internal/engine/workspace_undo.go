@@ -8,11 +8,11 @@ import (
 	"os"
 	"path"
 	"reflect"
-	"regexp"
 	"strings"
 	"time"
 	"unicode/utf8"
 
+	"github.com/NevrLabs/arclet/internal/redact"
 	"github.com/NevrLabs/arclet/internal/workspace"
 	"github.com/jackc/pgx/v5"
 )
@@ -644,10 +644,8 @@ func (e *Engine) toolCardEdit(ctx context.Context, tx pgx.Tx, session string, ch
 
 // This is a conservative display filter, not a guarantee that arbitrary
 // workspace text contains no credentials. Suppress both sides on any match.
-var toolCardCredential = regexp.MustCompile(`(?im)-----BEGIN [A-Z ]*PRIVATE KEY-----|\b(?:sk-(?:proj-)?[a-z0-9_-]{16,}|gh[pousr]_[a-z0-9]{16,}|github_pat_[a-z0-9_]{16,}|xox[baprs]-[a-z0-9-]{12,}|(?:AKIA|ASIA)[A-Z0-9]{16})\b|\bbearer[ 	]+\S+|\b(?:api[_-]?key|access[_-]?token|client[_-]?secret|password|secret|token)["']?[ 	]*[:=][ 	]*\S+|://[^/\s:@]+:[^/\s@]+@`)
-
 func toolCardSafeText(s string) bool {
-	return len(s) <= 4<<10 && utf8.ValidString(s) && !toolCardCredential.MatchString(s) &&
+	return len(s) <= 4<<10 && utf8.ValidString(s) && !redact.CardCredential(s) &&
 		strings.IndexFunc(s, func(r rune) bool { return r != '\n' && r != '\r' && r != '	' && unsafeReviewRune(r) }) < 0
 }
 
