@@ -13,6 +13,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/NevrLabs/arclet/internal/workspace"
 	"github.com/jackc/pgx/v5"
 	"golang.org/x/sys/unix"
 )
@@ -56,7 +57,7 @@ func (w *workspaceWrites) lock() (*os.File, error) {
 	return f, nil
 }
 
-func (w *workspaceWrites) sameParent(ctx context.Context, plan writePlan) bool {
+func (w *workspaceWrites) sameParent(ctx context.Context, plan workspace.WritePlan) bool {
 	p, id, err := w.parent(ctx, plan.Path)
 	if p != nil {
 		p.Close()
@@ -64,7 +65,7 @@ func (w *workspaceWrites) sameParent(ctx context.Context, plan writePlan) bool {
 	return err == nil && id == plan.Parent
 }
 
-func insertWorkspaceIntent(ctx context.Context, tx pgx.Tx, id int64, plan writePlan, args json.RawMessage, key string) error {
+func insertWorkspaceIntent(ctx context.Context, tx pgx.Tx, id int64, plan workspace.WritePlan, args json.RawMessage, key string) error {
 	_, err := tx.Exec(ctx, `INSERT INTO arclet_core.intent(task_id,tool,tool_version,replay,args,op_key,workspace_order)
         VALUES ($1,$2,$3,'unsafe',$4,$5,nextval('arclet_core.workspace_write_order'))`, id, plan.Tool, plan.Version, args, key)
 	return err
@@ -77,7 +78,7 @@ func workspaceWriteOverlap(ctx context.Context, q contextQuery, id int64, scope,
         AND i.args#>>'{plan,format}'=$3 AND i.args#>>'{plan,scope}'=$2
         AND (t.state NOT IN ('done','faulted') OR (lower(i.args#>>'{plan,path}')=lower($4)
             AND t.result IS DISTINCT FROM '{"status":"written"}'::jsonb)))`,
-		id, scope, writeFormat, target).Scan(&found)
+		id, scope, workspace.WriteFormat, target).Scan(&found)
 	return
 }
 
@@ -109,13 +110,13 @@ type undoRecord struct {
 	preStamp, applyStage, postStamp, restoreStage *string
 }
 
-func newUndoRecord(key string, e *Engine, plan writePlan, before string, stamp writeStamp) undoRecord {
-	u := undoRecord{key: key, scope: plan.Scope, path: plan.Path, disposition: "pending", postHash: plan.Post.SHA256, absent: plan.Pre.writeImage == nil}
+func newUndoRecord(key string, e *Engine, plan workspace.WritePlan, before string, stamp writeStamp) undoRecord {
+	u := undoRecord{key: key, scope: plan.Scope, path: plan.Path, disposition: "pending", postHash: plan.Post.SHA256, absent: plan.Pre.WriteImage == nil}
 	if e.standing != nil {
 		u.install = e.standing.scope
 	}
 	if !u.absent {
-		im := plan.Pre.writeImage
+		im := plan.Pre.WriteImage
 		s := stamp.String()
 		u.before, u.mode, u.uid, u.gid, u.preStamp = []byte(before), &im.Mode, &im.UID, &im.GID, &s
 	}
@@ -145,27 +146,27 @@ func readAutoIntent(ctx context.Context, q contextQuery, taskID int64) (undoReco
 	return u, err
 }
 
-func (u undoRecord) plan() (writePlan, bool) {
-	var plan writePlan
+func (u undoRecord) plan() (workspace.WritePlan, bool) {
+	var plan workspace.WritePlan
 	if len(u.raw) > 4096 || json.Unmarshal(u.raw, &plan) != nil || !equalWriteJSON(u.raw, mustJSON(plan)) ||
-		plan.Format != autoWriteFormat || plan.Version != 1 || plan.Version != u.version || plan.Tool != u.tool || !isWorkspaceWrite(plan.Tool) ||
+		plan.Format != autoWriteFormat || plan.Version != 1 || plan.Version != u.version || plan.Tool != u.tool || !workspace.IsWrite(plan.Tool) ||
 		plan.Authority == "" || plan.ReviewSHA256 != "" || plan.Scope != u.scope || plan.Path != u.path || plan.Post.SHA256 != u.postHash ||
-		plan.Post.Mode > 0777 || plan.Post.Length < 0 || plan.Post.Length > writeLimit || plan.Post.UID != uint32(os.Geteuid()) {
+		plan.Post.Mode > 0777 || plan.Post.Length < 0 || plan.Post.Length > workspace.WriteLimit || plan.Post.UID != uint32(os.Geteuid()) {
 		return plan, false
 	}
-	if normalized, ok := workspacePath(plan.Path); !ok || normalized != plan.Path {
+	if normalized, ok := workspace.Path(plan.Path); !ok || normalized != plan.Path {
 		return plan, false
 	}
 	if u.absent {
-		return plan, plan.Pre.writeImage == nil && plan.Tool == "write_file" && plan.Post.Mode == 0600
+		return plan, plan.Pre.WriteImage == nil && plan.Tool == "write_file" && plan.Post.Mode == 0600
 	}
-	im := plan.Pre.writeImage
-	return plan, im != nil && u.preStamp != nil && u.mode != nil && u.uid != nil && u.gid != nil && len(u.before) <= writeLimit &&
+	im := plan.Pre.WriteImage
+	return plan, im != nil && u.preStamp != nil && u.mode != nil && u.uid != nil && u.gid != nil && len(u.before) <= workspace.WriteLimit &&
 		im.Length == int64(len(u.before)) && im.SHA256 == callDigest(string(u.before)) && im.Mode == *u.mode && im.UID == *u.uid && im.GID == *u.gid &&
 		im.Mode == plan.Post.Mode && im.UID == plan.Post.UID && im.GID == plan.Post.GID && *im != plan.Post
 }
 
-func (l *Lease) journalWrite(ctx context.Context, t *task, in toolInput, plan writePlan, u undoRecord) (overlap bool, err error) {
+func (l *Lease) journalWrite(ctx context.Context, t *task, in toolInput, plan workspace.WritePlan, u undoRecord) (overlap bool, err error) {
 	query, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	err = l.Commit(query, func(tx pgx.Tx) error {
@@ -221,7 +222,7 @@ func (l *Lease) journalWrite(ctx context.Context, t *task, in toolInput, plan wr
 }
 
 func (l *Lease) applyAutoWrite(ctx context.Context, t *task, in toolInput, w *workspaceWrites, p *os.File,
-	plan writePlan, u undoRecord, a workspaceArgs, current writePre, text string, stamp writeStamp) (Outcome, error) {
+	plan workspace.WritePlan, u undoRecord, a workspace.WriteArgs, current workspace.WritePre, text string, stamp writeStamp) (Outcome, error) {
 	conflict := writeError("workspace_conflict", true)
 	unconfirmed := writeError("workspace_effect_unconfirmed", true)
 	if l.e.standing == nil || u.install != l.e.standing.scope || u.disposition != "pending" {
@@ -230,8 +231,8 @@ func (l *Lease) applyAutoWrite(ctx context.Context, t *task, in toolInput, w *wo
 	leaf := path.Base(plan.Path)
 	// A post-image is evidence of our rename only if it has the recorded
 	// stage identity. Equal bytes in a third inode cannot settle this intent.
-	already := current.writeImage != nil && *current.writeImage == plan.Post && u.applyStage != nil && *u.applyStage == writeIdentity(stamp.id)
-	preMatches := func(im writePre, bytes string, stamp writeStamp) bool {
+	already := current.WriteImage != nil && *current.WriteImage == plan.Post && u.applyStage != nil && *u.applyStage == writeIdentity(stamp.id)
+	preMatches := func(im workspace.WritePre, bytes string, stamp writeStamp) bool {
 		return reflect.DeepEqual(im, plan.Pre) && (u.absent || (u.preStamp != nil && *u.preStamp == stamp.String() && bytes == string(u.before)))
 	}
 	if !already && !preMatches(current, text, stamp) {
@@ -265,7 +266,7 @@ func (l *Lease) applyAutoWrite(ctx context.Context, t *task, in toolInput, w *wo
 		})
 	}
 	if !already {
-		post, code := a.output(in.Tool, current, text)
+		post, code := a.Output(in.Tool, current, text)
 		if code != "" || int64(len(post)) != plan.Post.Length || callDigest(post) != plan.Post.SHA256 {
 			return conflict, nil
 		}
@@ -303,7 +304,7 @@ func (l *Lease) applyAutoWrite(ctx context.Context, t *task, in toolInput, w *wo
 		return Outcome{}, err
 	}
 	final, _, stamp, err := w.stampedSnapshot(ctx, p, leaf, true)
-	if err != nil || !w.sameParent(ctx, plan) || final.writeImage == nil || *final.writeImage != plan.Post ||
+	if err != nil || !w.sameParent(ctx, plan) || final.WriteImage == nil || *final.WriteImage != plan.Post ||
 		*u.applyStage != writeIdentity(stamp.id) {
 		return unconfirmed, nil
 	}
@@ -379,14 +380,14 @@ func (e *Engine) UndoWorkspaceWrite(ctx context.Context, home, key string, taskI
 	return e.restoreWorkspaceWrite(ctx, w, p, plan, u)
 }
 
-func (e *Engine) restoreWorkspaceWrite(ctx context.Context, w *workspaceWrites, p *os.File, plan writePlan, u undoRecord) error {
+func (e *Engine) restoreWorkspaceWrite(ctx context.Context, w *workspaceWrites, p *os.File, plan workspace.WritePlan, u undoRecord) error {
 	leaf := path.Base(plan.Path)
-	matchesPost := func(im writePre, stamp writeStamp) bool {
-		return im.writeImage != nil && *im.writeImage == plan.Post && u.postStamp != nil && *u.postStamp == stamp.String()
+	matchesPost := func(im workspace.WritePre, stamp writeStamp) bool {
+		return im.WriteImage != nil && *im.WriteImage == plan.Post && u.postStamp != nil && *u.postStamp == stamp.String()
 	}
-	matchesRestore := func(im writePre, text string, stamp writeStamp) bool {
+	matchesRestore := func(im workspace.WritePre, text string, stamp writeStamp) bool {
 		if u.absent {
-			return im.writeImage == nil
+			return im.WriteImage == nil
 		}
 		return reflect.DeepEqual(im, plan.Pre) && text == string(u.before) &&
 			u.restoreStage != nil && *u.restoreStage == writeIdentity(stamp.id)
@@ -425,7 +426,7 @@ func (e *Engine) restoreWorkspaceWrite(ctx context.Context, w *workspaceWrites, 
 		}
 		var stage writeStage
 		if !u.absent {
-			stage, err = w.stage(ctx, p, plan.Path, u.key, string(u.before), *plan.Pre.writeImage)
+			stage, err = w.stage(ctx, p, plan.Path, u.key, string(u.before), *plan.Pre.WriteImage)
 			if err != nil {
 				return errors.New("workspace undo could not stage the pre-image")
 			}
@@ -540,8 +541,8 @@ func (e *Engine) ReadToolCards(ctx context.Context, tx pgx.Tx, session, request 
 				if loc, ok := toolCardReadLocation(in.Args); ok {
 					card.Locations = append(card.Locations, loc)
 				}
-			} else if args, code := decodeWorkspaceArgs(in.Tool, string(in.Args)); code == "" && toolCardSafePath(args.path) {
-				loc := ToolCardLocation{Path: args.path}
+			} else if args, code := workspace.DecodeWriteArgs(in.Tool, string(in.Args)); code == "" && toolCardSafePath(args.Path) {
+				loc := ToolCardLocation{Path: args.Path}
 				if card.Status == "completed" && result == "written" {
 					card.Diff, loc.Line, err = e.toolCardEdit(ctx, tx, session, c.id, in, tool, args, diffs)
 					if err != nil {
@@ -604,11 +605,11 @@ func toolCardReadLocation(raw json.RawMessage) (ToolCardLocation, bool) {
 			return ToolCardLocation{}, false
 		}
 	}
-	label, ok = workspacePath(label)
+	label, ok = workspace.Path(label)
 	return ToolCardLocation{Path: label, Line: max(1, line)}, ok && toolCardSafePath(label)
 }
 
-func (e *Engine) toolCardEdit(ctx context.Context, tx pgx.Tx, session string, child int64, in toolInput, tool Tool, args workspaceArgs, diffs bool) (*ToolCardDiff, int64, error) {
+func (e *Engine) toolCardEdit(ctx context.Context, tx pgx.Tx, session string, child int64, in toolInput, tool Tool, args workspace.WriteArgs, diffs bool) (*ToolCardDiff, int64, error) {
 	if tool.write == nil || e.standing == nil {
 		return nil, 0, nil
 	}
@@ -631,17 +632,17 @@ func (e *Engine) toolCardEdit(ctx context.Context, tx pgx.Tx, session string, ch
 		return nil, 0, err
 	}
 	if u.key != fmt.Sprintf("%s:%d", session, child) || u.install != e.standing.scope || u.scope != tool.write.scope ||
-		u.path != args.path || u.tool != in.Tool || u.version != tool.Version || u.postStamp == nil || u.applyStage == nil ||
+		u.path != args.Path || u.tool != in.Tool || u.version != tool.Version || u.postStamp == nil || u.applyStage == nil ||
 		!strings.HasPrefix(*u.postStamp, *u.applyStage+":") ||
 		(u.disposition != "applied" && u.disposition != "restoring" && u.disposition != "restored") {
 		return nil, 0, nil
 	}
 	plan, ok := u.plan()
-	if !ok || plan.Authority != in.Authority || !reflect.DeepEqual(args.fingerprints(in.Tool), plan.Args) {
+	if !ok || plan.Authority != in.Authority || !reflect.DeepEqual(args.Fingerprints(in.Tool), plan.Args) {
 		return nil, 0, nil
 	}
 	before := string(u.before)
-	post, code := args.output(in.Tool, plan.Pre, before)
+	post, code := args.Output(in.Tool, plan.Pre, before)
 	if code != "" || int64(len(post)) != plan.Post.Length || callDigest(post) != u.postHash || post == before {
 		return nil, 0, nil
 	}

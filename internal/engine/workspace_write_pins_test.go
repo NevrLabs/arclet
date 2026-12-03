@@ -5,6 +5,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/NevrLabs/arclet/internal/workspace"
 )
 
 func TestWorkspaceWritePins(t *testing.T) {
@@ -52,14 +54,14 @@ func TestWorkspaceWritePins(t *testing.T) {
 		wantEq(t, "plan argument fingerprints", q[bool](t, e,
 			`SELECT checkpoint #> '{approval_operation,args}' = $2::jsonb FROM arclet_core.task WHERE id=$1`, d.Task, fingerprints), true)
 
-		var p writePlan
+		var p workspace.WritePlan
 		operation := q[string](t, e, `SELECT (checkpoint->'approval_operation')::text FROM arclet_core.task WHERE id=$1`, d.Task)
 		must(t, json.Unmarshal([]byte(operation), &p))
-		wantEq(t, "committed bind", d.Bind, p.bind())
+		wantEq(t, "committed bind", d.Bind, p.Bind())
 		// Rebind the same plan with fixed filesystem IDs so the digest is portable.
 		p.Parent = [2]uint64{11, 22}
 		p.Pre.UID, p.Pre.GID, p.Post.UID, p.Post.GID = 33, 44, 33, 44
-		wantEq(t, "normalized review bind", p.bind(), "a3da7851754e12bbfce12c51cd16e845b6b1e723b2ed8ff6e05a8bb74063da30")
+		wantEq(t, "normalized review bind", p.Bind(), "a3da7851754e12bbfce12c51cd16e845b6b1e723b2ed8ff6e05a8bb74063da30")
 
 		st, err := e.Signal(ctx, "valid", "r", "reviewer", d.Task, d.Wait, d.Name, d.Bind, "allow_once")
 		must(t, err)

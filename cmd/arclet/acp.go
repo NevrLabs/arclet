@@ -25,6 +25,7 @@ import (
 
 	"github.com/NevrLabs/arclet/internal/engine"
 	"github.com/NevrLabs/arclet/internal/memory"
+	"github.com/NevrLabs/arclet/internal/workspace"
 	acp "github.com/coder/acp-go-sdk"
 )
 
@@ -1637,7 +1638,7 @@ func (v approvalView) valid(request string) bool {
 	return true
 }
 
-func (v approvalView) workspaceReview() (r engine.WorkspaceWriteReview, ok bool) {
+func (v approvalView) workspaceReview() (r workspace.WriteReview, ok bool) {
 	fields := acpEditorObject(v.Review)
 	if len(fields) != 9 {
 		return r, false

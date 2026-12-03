@@ -22,6 +22,7 @@ import (
 
 	"github.com/NevrLabs/arclet/internal/memory"
 	"github.com/NevrLabs/arclet/internal/strictjson"
+	"github.com/NevrLabs/arclet/internal/workspace"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -1386,8 +1387,8 @@ func (l *Lease) runTurn(ctx context.Context, t *task) error {
 					}
 					redact = c.WriteRefusal != ""
 				} else {
-					_, c.WriteRefusal = decodeWorkspaceArgs(name, args)
-					redact = len(args) > writeLimit || !json.Valid([]byte(args)) || strings.ContainsRune(args, 0)
+					_, c.WriteRefusal = workspace.DecodeWriteArgs(name, args)
+					redact = len(args) > workspace.WriteLimit || !json.Valid([]byte(args)) || strings.ContainsRune(args, 0)
 				}
 			} else if !json.Valid([]byte(args)) || (name == editorToolName && args != "{}") {
 				return invalid()

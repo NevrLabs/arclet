@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/NevrLabs/arclet/internal/workspace"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -75,7 +76,7 @@ func sessionToolRules(ctx context.Context, db contextQuery, session string) ([]T
 
 func managedToolPolicy(name string) bool {
 	// These tools retain their existing dedicated authority and effect paths.
-	return !reservedToolName(name) && !isWorkspaceWrite(name) && name != runTestsName
+	return !reservedToolName(name) && !workspace.IsWrite(name) && name != runTestsName
 }
 
 func toolDecision(rules []ToolRule, name string, tool Tool, mcp bool) string {

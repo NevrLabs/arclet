@@ -33,6 +33,7 @@ import (
 	"github.com/NevrLabs/arclet/internal/sandbox"
 	"github.com/NevrLabs/arclet/internal/secrets"
 	"github.com/NevrLabs/arclet/internal/tools"
+	"github.com/NevrLabs/arclet/internal/workspace"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"golang.org/x/sys/unix"
@@ -1273,7 +1274,7 @@ func serveApproval(w http.ResponseWriter, r *http.Request, e *engine.Engine) {
 			http.Error(w, "cannot read approval", http.StatusServiceUnavailable)
 			return
 		}
-		var review engine.WorkspaceWriteReview
+		var review workspace.WriteReview
 		var mem memory.MemoryReview
 		var call engine.ToolCallReview
 		var projection any
