@@ -104,7 +104,7 @@ def quit_before_ack(binary, env, gateway_path, run_tui):
 
 
 @contextmanager
-def acp_client(binary, home):
+def acp_client(binary, home, open_session=True):
     with subprocess.Popen([binary, 'acp'], env={'ARCLET_HOME': home}, stdin=subprocess.PIPE,
                           stdout=subprocess.PIPE, stderr=subprocess.PIPE) as child:
         buffer = bytearray()
@@ -145,12 +145,14 @@ def acp_client(binary, home):
             caps = hello['result']['agentCapabilities']
             assert caps.get('loadSession') is True, 'ACP does not advertise session/load'
             assert caps['sessionCapabilities']['list'] == {}
-            opened, updates = call(2, 'session/new', {'cwd': home, 'mcpServers': []})
-            session = opened['result']['sessionId']
-            assert re.fullmatch(r'[a-f0-9]{32}', session)
-            assert [u['update']['sessionUpdate'] for u in updates] == ['available_commands_update'], updates
-            assert updates[0]['update']['availableCommands'] == [
-                {'description': 'Show Arclet session status', 'name': 'status'}], updates
+            session = None
+            if open_session:
+                opened, updates = call(2, 'session/new', {'cwd': home, 'mcpServers': []})
+                session = opened['result']['sessionId']
+                assert re.fullmatch(r'[a-f0-9]{32}', session)
+                assert [u['update']['sessionUpdate'] for u in updates] == ['available_commands_update'], updates
+                assert updates[0]['update']['availableCommands'] == [
+                    {'description': 'Show Arclet session status', 'name': 'status'}], updates
             yield child, send, call, session
         finally:
             if child.poll() is None:
@@ -267,7 +269,7 @@ def acp_load_smoke(binary, home, cli, provider):
     assert len(imported_history) == 8 and all(row.startswith('[hermes:') for row in imported_history[:6])
     user, agent = 'user_message_chunk', 'agent_message_chunk'
     before = cli('sessions'), provider.calls
-    with acp_client(binary, home) as (child, _, call, _):
+    with acp_client(binary, home, open_session=False) as (child, _, call, _):
         listed, updates = call(3, 'session/list', {'cwd': home})
         assert not updates and not listed['result'].get('nextCursor')
         assert [row['sessionId'] for row in listed['result']['sessions']] == before[0].splitlines()
