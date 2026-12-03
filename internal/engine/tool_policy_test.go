@@ -74,12 +74,12 @@ func TestSessionToolPolicyDurableWait(t *testing.T) {
 				calls++
 				return "ran", nil
 			})
-			tool.MCPValidate = func(json.RawMessage) bool { return true }
+			tool.ValidateArgs = func(json.RawMessage) bool { return true }
 			tool.Scope = "fixture peer catalog"
 			install := func(e *Engine) {
 				if mode == "builtin_ask" {
 					builtin := tool
-					builtin.MCPValidate, builtin.Replay = nil, "safe"
+					builtin.ValidateArgs, builtin.Replay = nil, "safe"
 					e.Tools[name] = builtin
 				} else {
 					must(t, e.SetMCPTools(map[string]Tool{name: tool}))

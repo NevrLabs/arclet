@@ -30,6 +30,7 @@ import (
 	"github.com/NevrLabs/arclet/internal/engine"
 	"github.com/NevrLabs/arclet/internal/openai"
 	"github.com/NevrLabs/arclet/internal/secrets"
+	"github.com/NevrLabs/arclet/internal/tools"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"golang.org/x/sys/unix"
@@ -851,9 +852,14 @@ func serveGateway(ctx context.Context, e *engine.Engine, catalog modelCatalog, b
 		return err
 	}
 	if recall == "1" {
-		if err := e.RegisterSessionRecall(filepath.Dir(path)); err != nil {
+		if _, exists := e.Tools[tools.SessionSearchName]; exists {
+			return errors.New("session_search tool name collision")
+		}
+		scope, search, err := e.BindHistorySearch(filepath.Dir(path))
+		if err != nil {
 			return err
 		}
+		e.Tools[tools.SessionSearchName] = tools.SessionSearch(scope, search)
 	}
 	if info, err := os.Lstat(path); err == nil {
 		if info.Mode()&os.ModeSocket == 0 {

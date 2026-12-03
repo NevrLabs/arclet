@@ -78,12 +78,12 @@ func managedToolPolicy(name string) bool {
 	return !reservedToolName(name) && !isWorkspaceWrite(name) && name != runTestsName
 }
 
-func toolDecision(rules []ToolRule, name string, tool Tool) string {
+func toolDecision(rules []ToolRule, name string, tool Tool, mcp bool) string {
 	if !managedToolPolicy(name) {
 		return ToolApproved
 	}
 	decision := ToolApproved
-	if tool.MCPValidate != nil && tool.replay() == "unsafe" {
+	if mcp && tool.replay() == "unsafe" {
 		decision = ToolAsk
 	}
 	best := 0

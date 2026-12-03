@@ -534,8 +534,8 @@ func (e *Engine) ReadToolCards(ctx context.Context, tx pgx.Tx, session, request 
 		case c.state == "running" && c.attempt == "running":
 			card.Status = "in_progress"
 		}
-		tool := e.Tools[in.Tool]
-		if tool.Scope != "" && in.Authority != "" && in.Authority == tool.authority() && tool.MCPValidate == nil {
+		tool, _, mcp := e.registeredTool(in.Tool)
+		if !mcp && tool.Scope != "" && in.Authority != "" && in.Authority == tool.authority() {
 			if in.Tool == "read_file" {
 				if loc, ok := toolCardReadLocation(in.Args); ok {
 					card.Locations = append(card.Locations, loc)

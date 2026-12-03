@@ -498,19 +498,22 @@ func (d *messageDelivery) validReply(target messageTarget) bool {
 // Tool is a registered tool. Replay defaults to unsafe. A tool with a
 // Schema (JSON Schema of its arguments) is offered to the model in turns.
 type Tool struct {
-	Version        int
-	Replay         string // "safe" or anything else = unsafe
-	CompatibleWith func(stored int) bool
-	Run            func(ctx context.Context, args json.RawMessage, opKey string) (any, error)
-	Description    string
-	Schema         json.RawMessage
-	MCPValidate    func(json.RawMessage) bool // D4 only: requires a durable turn offer
-	MCPNoReplay    bool                       // HTTP has no durable operation key at the peer
-	Scope          string                     // stable identity of the authority behind this registration
-	WorkspaceKey   os.FileInfo                // protected identity from the read-only workspace registration
-	memory         bool                       // dedicated standing-memory child; no generic Run
-	write          *workspaceWrites
-	runTests       *runTestsRegistration
+	Version          int
+	Replay           string // "safe" or anything else = unsafe
+	CompatibleWith   func(stored int) bool
+	Run              func(ctx context.Context, args json.RawMessage, opKey string) (any, error)
+	Description      string
+	Schema           json.RawMessage
+	ValidateArgs     func(json.RawMessage) bool // before JSONB storage and again before execution
+	InvalidArgsReply string                     // optional JSON refusal; defaults by registry origin
+	TurnOnly         bool                       // cannot run as a standalone task
+	ReplyLimit       int                        // encoded turn reply bytes; zero uses the reservation
+	MCPNoReplay      bool                       // HTTP has no durable operation key at the peer
+	Scope            string                     // stable identity of the authority behind this registration
+	WorkspaceKey     os.FileInfo                // protected identity from the read-only workspace registration
+	memory           bool                       // dedicated standing-memory child; no generic Run
+	write            *workspaceWrites
+	runTests         *runTestsRegistration
 }
 
 func (t Tool) replay() string {
@@ -588,12 +591,13 @@ func (e *Engine) mcpSnapshot() map[string]Tool {
 	return nil
 }
 
-// registeredTool is ordinary registry authority, never live editor authority.
-func (e *Engine) registeredTool(name string) (Tool, bool) {
+// registeredTool returns the tool, whether it exists, and whether it came from MCP.
+func (e *Engine) registeredTool(name string) (Tool, bool, bool) {
 	if t, ok := e.mcpSnapshot()[name]; ok {
-		return t, true
+		return t, true, true
 	}
-	return e.builtinTool(name)
+	t, ok := e.builtinTool(name)
+	return t, ok, false
 }
 
 func (e *Engine) builtinTool(name string) (Tool, bool) {
@@ -617,6 +621,16 @@ type toolInput struct {
 
 const interruptedResult = `{"note": "may have partially run", "interrupted": true}` // jsonb output
 const mcpInvalidArguments = `{"error":"mcp_invalid_arguments"}`
+
+func (t Tool) invalidArgsReply(mcp bool) string {
+	if t.InvalidArgsReply != "" {
+		return t.InvalidArgsReply
+	}
+	if mcp {
+		return mcpInvalidArguments
+	}
+	return `{"error":"invalid arguments"}`
+}
 
 var (
 	ErrMCPDrain           = errors.New("mcp draining")
@@ -649,20 +663,19 @@ func (l *Lease) runTool(ctx context.Context, t *task) (Outcome, error) {
 	if t.parent != nil && in.Tool == editorToolName {
 		return l.runEditorTool(ctx, t)
 	}
-	tool, known := l.e.registeredTool(in.Tool)
+	tool, known, mcp := l.e.registeredTool(in.Tool)
 	if tool.runTests != nil {
 		return l.runTestsChild(ctx, t, in, tool)
 	}
-	mcp := tool.MCPValidate != nil
 	turnChild := t.parent != nil
 	managed := turnChild && managedToolPolicy(in.Tool)
-	allowed := known && (!turnChild && !mcp && in.Tool != sessionRecallName && !isSessionChildTool(in.Tool) || turnChild && matchesToolOffer(in.Authority, tool.authority()))
+	allowed := known && (!turnChild && !mcp && !tool.TurnOnly || turnChild && matchesToolOffer(in.Authority, tool.authority()))
 	drain := func() (Outcome, error) { return Outcome{kind: outNoop}, l.drainAttempt(ctx, t, nil) }
 	if mcp && l.draining.Load() {
 		return drain()
 	}
 	opKey := fmt.Sprintf("%s:%d", l.Session, t.id)
-	validArgs := !mcp || !allowed || tool.MCPValidate(in.Args)
+	validArgs := !allowed || tool.ValidateArgs == nil || tool.ValidateArgs(in.Args)
 	var storedVer int
 	var storedReplay string
 	var running, replay, sameIntent, ask bool
@@ -692,7 +705,7 @@ func (l *Lease) runTool(ctx context.Context, t *task) (Outcome, error) {
 			if err != nil {
 				return err
 			}
-			decision := toolDecision(rules, in.Tool, tool)
+			decision := toolDecision(rules, in.Tool, tool, mcp)
 			allowed = decision == ToolApproved || decision == ToolAsk
 			// A later grant never removes a review required by the model's offer.
 			ask = decision == ToolAsk || strings.HasPrefix(in.Authority, askOffer)
@@ -737,7 +750,7 @@ func (l *Lease) runTool(ctx context.Context, t *task) (Outcome, error) {
 	}
 	if replay {
 		compatible := tool.Version == storedVer || (!mcp && tool.CompatibleWith != nil && tool.CompatibleWith(storedVer))
-		if !allowed || ask || managed && t.phase != 0 || storedReplay != "safe" || tool.replay() != "safe" || !compatible || mcp && !sameIntent {
+		if !allowed || !validArgs || ask || managed && t.phase != 0 || storedReplay != "safe" || tool.replay() != "safe" || !compatible || mcp && !sameIntent {
 			return Done(json.RawMessage(interruptedResult)), nil
 		}
 	} else if !allowed {
@@ -746,7 +759,7 @@ func (l *Lease) runTool(ctx context.Context, t *task) (Outcome, error) {
 		}
 		return Done(map[string]string{"error": "unknown tool " + in.Tool}), nil
 	} else if !validArgs {
-		return Done(json.RawMessage(mcpInvalidArguments)), nil
+		return Done(json.RawMessage(tool.invalidArgsReply(mcp))), nil
 	} else if refusal != "" {
 		return Done(map[string]string{"error": refusal}), nil
 	} else if ask && t.phase == 0 {
@@ -797,11 +810,10 @@ func (l *Lease) runTool(ctx context.Context, t *task) (Outcome, error) {
 	if limit == 0 {
 		limit = maxTurnContext // pre-T5 child; the parent still checks the remaining space
 	}
-	recall := in.Tool == sessionRecallName
-	if recall {
-		limit = min(limit, sessionRecallResultLimit)
+	if tool.ReplyLimit > 0 {
+		limit = min(limit, tool.ReplyLimit)
 	}
-	out, err := l.boundToolResultMeasured(ctx, l.e.Pool, res, limit, 0, recall)
+	out, err := l.boundToolResultMeasured(ctx, l.e.Pool, res, limit, 0, tool.ReplyLimit > 0)
 	if out.omission != nil {
 		out.omission.call = in.Call
 	}
@@ -1145,7 +1157,7 @@ func (l *Lease) boundToolResultMeasured(ctx context.Context, q contextQuery, res
 		storageLimit = min(limit, canonicalLimit)
 	}
 	// JSONB can add whitespace or expand numbers, and pgx reads its text.
-	// Recall's bounded hit list needs an encoded size even when omitted.
+	// A tool-specific cap reports the encoded size even when the reply is omitted.
 	var stored *string
 	var size int
 	err = q.QueryRow(ctx, `WITH result AS MATERIALIZED (SELECT $1::jsonb::text AS body)

@@ -206,12 +206,12 @@ func (e *Engine) toolDecls(memoryAllowed bool, rules []ToolRule) ([]any, map[str
 	names := slices.AppendSeq(slices.Collect(maps.Keys(e.Tools)), maps.Keys(mcp))
 	slices.Sort(names)
 	for _, name := range names {
-		t, ok := mcp[name]
-		if !ok {
+		t, fromMCP := mcp[name]
+		if !fromMCP {
 			t, _ = e.builtinTool(name)
 		}
 		if authority := t.authority(); authority != "" {
-			switch toolDecision(rules, name, t) {
+			switch toolDecision(rules, name, t, fromMCP) {
 			case ToolApproved:
 			case ToolAsk:
 				authority = askOffer + authority
@@ -1298,16 +1298,11 @@ func (l *Lease) runTurn(ctx context.Context, t *task) error {
 				Tool: name, Call: callDigest(c.ID), Args: json.RawMessage(c.Function.Arguments), Authority: authority, ReplyBytes: replyLimit(),
 			}), nil)
 		} else {
-			tool, _ := l.e.registeredTool(name)
+			tool, _, mcp := l.e.registeredTool(name)
 			if authority := st.Offered[name]; matchesToolOffer(authority, tool.authority()) {
 				// Validate the original argument string before Spawn stores it as JSONB.
-				if (name == sessionRecallName && !validSessionRecallArgs(json.RawMessage(c.Function.Arguments))) ||
-					(isSessionChildTool(name) && !validSessionChildArgs(name, json.RawMessage(c.Function.Arguments))) {
-					addReply(sessionRecallInvalidReply)
-					continue
-				}
-				if tool.MCPValidate != nil && !tool.MCPValidate(json.RawMessage(c.Function.Arguments)) {
-					addReply(mcpInvalidArguments)
+				if tool.ValidateArgs != nil && !tool.ValidateArgs(json.RawMessage(c.Function.Arguments)) {
+					addReply(tool.invalidArgsReply(mcp))
 					continue
 				}
 				if tool.write != nil && c.WriteRefusal != "" {

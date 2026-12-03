@@ -637,14 +637,14 @@ func (s *MCPSource) tools(digest [32]byte, catalog []mcpObject) (map[string]engi
 		}
 		out[s.config.alias(name)] = engine.Tool{
 			Version: 1, Replay: replay, Scope: fmt.Sprintf("arclet-mcp-tool/v1:%x:%s", digest, name),
-			MCPNoReplay: s.http != nil, Description: desc, Schema: wire, MCPValidate: validate,
+			MCPNoReplay: s.http != nil, Description: desc, Schema: wire, ValidateArgs: validate,
 			Run: func(ctx context.Context, args json.RawMessage, _ string) (any, error) {
 				return s.call(ctx, digest, name, args, validate)
 			},
 		}
 	}
 	for name := range s.config.policy {
-		if out[s.config.alias(name)].MCPValidate == nil {
+		if _, ok := out[s.config.alias(name)]; !ok {
 			return nil, errMCPCatalog
 		}
 	}

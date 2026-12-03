@@ -31,10 +31,6 @@ var (
 	errChildDepth       = errors.New("only root sessions can start children")
 )
 
-func isSessionChildTool(name string) bool {
-	return name == sessionStart || name == sessionSend || name == sessionRead
-}
-
 // IsChildReportRequest recognizes the reserved, server-generated request ID.
 func IsChildReportRequest(request string) bool {
 	rest, ok := strings.CutPrefix(request, "child:")
@@ -184,6 +180,8 @@ func (e *Engine) RegisterSessionTools(skill func(string) (string, bool)) error {
 	}
 	for name, tool := range tools {
 		tool.Version, tool.Replay, tool.Scope = 1, "safe", "arclet:"+name+"/v1"
+		tool.TurnOnly = true
+		tool.ValidateArgs = func(raw json.RawMessage) bool { return validSessionChildArgs(name, raw) }
 		tool.Run = func(ctx context.Context, raw json.RawMessage, key string) (any, error) {
 			caller, task, _ := strings.Cut(key, ":")
 			n, err := strconv.ParseInt(task, 10, 64)
