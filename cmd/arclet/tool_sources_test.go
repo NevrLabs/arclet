@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -37,6 +38,24 @@ func init() {
 	fmt.Fprintln(f, "start "+description)
 	scanner := bufio.NewScanner(os.Stdin)
 	out := json.NewEncoder(os.Stdout)
+	var wire sync.Mutex
+	send := func(frame map[string]any) {
+		wire.Lock()
+		defer wire.Unlock()
+		if out.Encode(frame) != nil {
+			os.Exit(2)
+		}
+	}
+	if mode == "notify" {
+		go func() {
+			for range time.Tick(10 * time.Millisecond) {
+				if _, err := os.Stat(trace + ".notify"); err == nil {
+					send(map[string]any{"jsonrpc": "2.0", "method": "notifications/tools/list_changed"})
+					return
+				}
+			}
+		}()
+	}
 	for scanner.Scan() {
 		var req struct {
 			ID     int
@@ -48,10 +67,16 @@ func init() {
 		var result any
 		switch req.Method {
 		case "initialize":
-			result = map[string]any{"protocolVersion": "2025-06-18", "serverInfo": map[string]string{"name": "fixture", "version": "1"}, "capabilities": map[string]any{"tools": map[string]any{}}}
+			result = map[string]any{"protocolVersion": "2025-06-18", "serverInfo": map[string]string{"name": "fixture", "version": "1"}, "capabilities": map[string]any{"tools": map[string]bool{"listChanged": mode == "notify"}}}
 		case "notifications/initialized":
 			continue
 		case "tools/list":
+			if mode == "notify" {
+				if changed, err := os.ReadFile(trace + ".notify"); err == nil {
+					description = string(changed)
+				}
+				fmt.Fprintln(f, "list "+description)
+			}
 			decl := map[string]any{"name": "probe", "description": description,
 				"inputSchema": json.RawMessage(`{"type":"object","properties":{"label":{"type":"string"}},"additionalProperties":false}`)}
 			if mode == "mutates" {
@@ -67,9 +92,7 @@ func init() {
 		default:
 			os.Exit(2)
 		}
-		if out.Encode(map[string]any{"jsonrpc": "2.0", "id": req.ID, "result": result}) != nil {
-			os.Exit(2)
-		}
+		send(map[string]any{"jsonrpc": "2.0", "id": req.ID, "result": result})
 	}
 	os.Exit(0)
 }
@@ -115,7 +138,7 @@ func TestToolSourceCLIRoundTrip(t *testing.T) {
 	config := registryConfig(t, dir, filepath.Join(dir, "trace"), "old", "")
 	const deferred = "saved; applies at next start\n"
 	requireRegistryCLI(t, deferred, config, "add", "fixture")
-	requireRegistryCLI(t, "fixture\n", "", "list")
+	requireRegistryCLI(t, "fixture\tstdio\n", "", "list")
 	for _, tc := range []struct{ name, config string }{
 		{"BAD", config}, {strings.Repeat("x", 33), config},
 		{"fixture", `{"server":"wrong",` + config[1:]},
@@ -273,7 +296,7 @@ func TestToolSourceWithdrawBeforeSend(t *testing.T) {
 	dir := t.TempDir()
 	trace := filepath.Join(dir, "trace")
 	ctx := t.Context()
-	peer, added, err := tools.StartMCPStdio(ctx, ctx, "fixture", []byte(registryConfig(t, dir, trace, "old", "")))
+	peer, added, err := tools.StartMCPSource(ctx, ctx, "fixture", []byte(registryConfig(t, dir, trace, "old", "")), nil)
 	stepMust(t, err)
 	defer peer.Close()
 	// The window between Withdraw and the snapshot swap: a child may still reach Run.

@@ -848,7 +848,17 @@ func serveGateway(ctx context.Context, e *engine.Engine, catalog modelCatalog, b
 		return err
 	}
 	registryCtx, stopRegistry := context.WithCancel(ctx)
-	registry := toolRegistry{gateway: registryCtx, e: e, running: make(map[string]runningToolSource)}
+	registry := toolRegistry{
+		gateway: registryCtx, e: e, running: make(map[string]runningToolSource),
+		resolve: func(ctx context.Context, name, endpoint string) (string, error) {
+			key, err := secrets.ReadKey(filepath.Dir(path))
+			if err != nil {
+				return "", err
+			}
+			defer clear(key)
+			return secrets.Resolve(ctx, e.Pool, key, name, endpoint, plaintextSecretAllowed())
+		},
+	}
 	defer func() {
 		stopRegistry()
 		serveErr = errors.Join(serveErr, registry.close())
