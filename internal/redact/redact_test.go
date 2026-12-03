@@ -24,8 +24,8 @@ func TestRedactSpans(t *testing.T) {
 		{nil, `token = process.env.API_TOKEN; token = load(x); "password": null`, `token = process.env.API_TOKEN; token = load(x); "password": null`},
 		{nil, `token = os.getenv("MY_TOKEN"); revision deadbeef12345678`, `token = os.getenv("MY_TOKEN"); revision deadbeef12345678`},
 	} {
-		m := newMatcher(tc.values)
-		got, ok := m.text(tc.input, true, maxRequest)
+		m := NewMatcher(tc.values)
+		got, ok := m.text(tc.input, true, MaxRequest)
 		if got != tc.want || ok != (tc.want != "") {
 			t.Errorf("case %d: span union, shape or output check failed (ok=%t)", i, ok)
 		}
@@ -36,8 +36,8 @@ func TestRedactEscapes(t *testing.T) {
 	value := `quoted"<fixture`
 	assignment := `{"password":"synthetic42Value"}`
 	for depth := range 4 {
-		m := newMatcher([]string{`quoted"<fixture`})
-		got, ok := m.text(value+" "+assignment, true, maxRequest)
+		m := NewMatcher([]string{`quoted"<fixture`})
+		got, ok := m.text(value+" "+assignment, true, MaxRequest)
 		if !ok || !strings.HasPrefix(got, "[REDACTED:secret] ") || !strings.Contains(got, "[REDACTED:credential]") || strings.Contains(got, "synthetic42Value") {
 			t.Errorf("failed at escape depth %d", depth)
 		}
@@ -48,30 +48,30 @@ func TestRedactEscapes(t *testing.T) {
 }
 
 func TestRedactBounds(t *testing.T) {
-	m := newMatcher([]string{"AAAAAAAA"})
-	if _, ok := m.text(strings.Repeat("A", maxSpans+8), true, maxRequest); ok {
+	m := NewMatcher([]string{"AAAAAAAA"})
+	if _, ok := m.text(strings.Repeat("A", maxSpans+8), true, MaxRequest); ok {
 		t.Error("span flood accepted")
 	}
-	m = newMatcher([]string{"AAAAAAAA"})
+	m = NewMatcher([]string{"AAAAAAAA"})
 	if _, ok := m.text("AAAAAAAA", true, 8); ok {
 		t.Error("expanded output exceeded available space")
 	}
-	m = newMatcher([]string{"AAAAAAAA"})
+	m = NewMatcher([]string{"AAAAAAAA"})
 	m.work = 20
 	for range 2 {
-		if _, ok := m.text("xx", true, maxRequest); !ok {
+		if _, ok := m.text("xx", true, MaxRequest); !ok {
 			t.Fatal("in-budget scan refused")
 		}
 	}
-	if _, ok := m.text("xx", true, maxRequest); ok {
+	if _, ok := m.text("xx", true, MaxRequest); ok {
 		t.Error("cumulative regex work not bounded")
 	}
-	m = newMatcher([]string{"AAAAAAAA"})
+	m = NewMatcher([]string{"AAAAAAAA"})
 	m.work = 40
-	if _, ok := m.text("AAAAAAAA", true, maxRequest); ok {
+	if _, ok := m.text("AAAAAAAA", true, MaxRequest); ok {
 		t.Error("output verification not charged")
 	}
-	if _, ok := newMatcher(nil).text(strings.Repeat("x", maxRequest+1), true, maxRequest); ok {
+	if _, ok := NewMatcher(nil).text(strings.Repeat("x", MaxRequest+1), true, MaxRequest); ok {
 		t.Error("oversize input accepted")
 	}
 }
@@ -92,7 +92,7 @@ func TestRedactReplay(t *testing.T) {
 		{"at-limit", `"` + strings.Repeat("x", 16382) + `"`, `"` + strings.Repeat("x", 16382) + `"`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got, ok := newMatcher([]string{"sample/foo", "12345678"}).replayArguments(tc.input)
+			got, ok := NewMatcher([]string{"sample/foo", "12345678"}).replayArguments(tc.input)
 			if got != tc.want || ok != (tc.want != "") {
 				t.Fatalf("wrong replay projection (accepted=%t)", ok)
 			}
