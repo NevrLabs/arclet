@@ -204,7 +204,7 @@ func TestModelRequestRedaction(t *testing.T) {
 				mask(t, body[0], "archive-neutral [REDACTED:secret]", "archive answer", "after import")
 			})
 			t.Run("compaction", func(t *testing.T) {
-				seed("compact", "oldest-neutral "+projectionValue+strings.Repeat("x", 3000), 4, 1800)
+				seed("compact", "oldest-neutral "+projectionValue+strings.Repeat("x", 3000), 12, 550)
 				got := send(t, "compact", "first", "compact fixture")
 				body := drain()
 				if got.Text != "fixture answer" || len(body) != 2 || !strings.Contains(body[0], "Summarize facts, decisions") {
@@ -313,7 +313,7 @@ func TestModelRequestRedaction(t *testing.T) {
 				}
 			}
 			t.Run("summary-growth", func(t *testing.T) {
-				seed("growth", strings.Repeat(projectionValue+" ", 500), 3, 1800)
+				seed("growth", strings.Repeat(projectionValue+" ", 495), 12, 550)
 				failedSummary(t, "growth", "context_budget_exceeded", "summary_request")
 			})
 			t.Run("schema-key", func(t *testing.T) {
@@ -326,7 +326,7 @@ func TestModelRequestRedaction(t *testing.T) {
 				}
 			})
 			t.Run("corrupt-inventory", func(t *testing.T) {
-				seed("corrupt-summary", "oldest-neutral "+projectionValue+strings.Repeat("x", 3000), 4, 1800)
+				seed("corrupt-summary", "oldest-neutral "+projectionValue+strings.Repeat("x", 3000), 12, 550)
 				_, err := pool.Exec(ctx, `UPDATE arclet_core.secrets SET sealed=set_byte(sealed,0,get_byte(sealed,0)#1) WHERE name='standby'`)
 				stepMust(t, err)
 				got := send(t, "corrupt", "first", "refusal fixture")
