@@ -66,6 +66,7 @@ jobs:
           printf '+cpu +memory +pids\n' | sudo tee /sys/fs/cgroup/cgroup.subtree_control
           sudo mkdir "$parent"
           printf '+cpu +memory +pids\n' | sudo tee "$parent/cgroup.subtree_control"
+          sudo mkdir "$parent/supervisor"
           sudo chown "$(id -u):$(id -g)" "$parent" "$parent/cgroup.procs" "$parent/cgroup.subtree_control"
           printf 'ARCLET_TEST_RUN_TESTS_CGROUP=%s\n' "$parent" >> "$GITHUB_ENV"
       - name: Gate (${{ inputs.focus || 'full' }})
@@ -73,6 +74,9 @@ jobs:
           FOCUS: ${{ inputs.focus }}
         run: |
           set -o pipefail
+          # Atomic child placement needs a writable common ancestor. Keep
+          # the gate in a sibling leaf, outside any sandbox job limits.
+          printf '%s\n' "$$" | sudo tee "$ARCLET_TEST_RUN_TESTS_CGROUP/supervisor/cgroup.procs" >/dev/null
           receipt="$RUNNER_TEMP/arclet-receipt.log"
           echo "commit $(git rev-parse HEAD)" | tee "$receipt"
           if [[ -n $FOCUS ]]; then

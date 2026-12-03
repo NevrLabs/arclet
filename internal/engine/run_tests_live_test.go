@@ -41,8 +41,10 @@ func TestRunTestsLive(t *testing.T) {
 			// The guest UID could write here but for the read-only mount.
 			must(t, os.Chmod(root, 0777))
 			file := filepath.Join(home, "run-tests.json")
-			raw := fmt.Sprintf(`{"cgroup_parent":%q,"templates":{"exit":{"argv":["/usr/bin/dash","-c",%q]},"stop":{"argv":["/usr/bin/sleep","60"]}}}`, parent,
-				`if touch /workspace/writable 2>/dev/null; then exit 99; fi; printf workspace-read-only; exit 3`)
+			// Invoke sleep inside the guest: on Ubuntu 26.04 it is a symlink
+			// into /usr/lib, not an eligible top-level template executable.
+			raw := fmt.Sprintf(`{"cgroup_parent":%q,"templates":{"exit":{"argv":["/usr/bin/dash","-c",%q]},"stop":{"argv":["/usr/bin/dash","-c","exec /usr/bin/sleep 60"]}}}`, parent,
+				`if ( : > /workspace/writable ) 2>/dev/null; then exit 99; fi; printf workspace-read-only; exit 3`)
 			must(t, os.WriteFile(file, []byte(raw), 0600))
 			off, stage, err := CheckRunTests(file, root, home, nil)
 			if off != "" || err != nil {
