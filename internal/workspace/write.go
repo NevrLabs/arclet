@@ -166,7 +166,6 @@ func (r WriteReview) Valid() bool {
 	return false
 }
 
-
 func writeDiff(target string, pre, post string, absent bool) (string, bool) {
 	lines := func(s string) []string {
 		out := strings.SplitAfter(s, "\n")
