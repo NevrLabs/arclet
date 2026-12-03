@@ -267,17 +267,21 @@ func TestACPSessionWorkspaceLoadPreservesPin(t *testing.T) {
 	stepMust(t, e.CreateSession(f.ctx, "legacy"))
 	stop()
 	client, stop = f.start()
-	load := func(id, cwd string, wantOK bool) {
+	load := func(id, cwd string, wantCode int) {
 		t.Helper()
 		p := connectACPPeer(t, f.ctx, client)
 		res, before := workspaceRPC(p, 2, "session/load", id, cwd)
-		if (res.Error == nil) != wantOK || !wantOK && (len(before) != 0 || !strings.Contains(strings.ToLower(res.Error.Message), "workspace")) {
-			t.Errorf("workspace load: error=%+v history frames=%d, want success=%v", res.Error, len(before), wantOK)
+		code := 0
+		if res.Error != nil {
+			code = res.Error.Code
+		}
+		if code != wantCode || wantCode != 0 && len(before) != 0 {
+			t.Errorf("workspace load: error=%+v history frames=%d, want code=%d", res.Error, len(before), wantCode)
 		}
 	}
-	load(a, f.a, true)
-	load(a, f.b, false)
-	load(disabled, f.a, true)
+	load(a, f.a, 0)
+	load(a, f.b, -32003)
+	load(disabled, f.a, 0)
 	legacyPeer := connectACPPeer(t, f.ctx, client)
 	legacy, _ := workspaceRPC(legacyPeer, 2, "session/load", "legacy", f.b)
 	if legacy.Error != nil || string(legacy.Result.Meta[acpWorkspaceMetaKey]) != `{"mode":"default"}` {
@@ -291,10 +295,10 @@ func TestACPSessionWorkspaceLoadPreservesPin(t *testing.T) {
 		t.Error("legacy first turn did not use the default root")
 	}
 	stepMust(t, os.Rename(f.a, f.a+"-moved"))
-	load(a, f.a, false)
+	load(a, f.a, -32603) // The missing path cannot be verified.
 	stepMust(t, os.Mkdir(f.a, 0700))
 	f.write(f.a, "same.txt", "replacement")
-	load(a, f.a, false)
+	load(a, f.a, -32003) // The path resolves to a different pin.
 	p = connectACPPeer(t, f.ctx, client)
 	replacement := f.open(p, 2, f.a).Result.SessionID
 	f.prompt(p, 3, replacement, "read", false)
@@ -304,7 +308,7 @@ func TestACPSessionWorkspaceLoadPreservesPin(t *testing.T) {
 	stop()
 	t.Setenv("ARCLET_WORKSPACE_ROOTS", f.b)
 	client, _ = f.start()
-	load(replacement, f.a, false)
+	load(replacement, f.a, -32003)
 }
 
 func TestACPSessionWorkspaceVerificationFailure(t *testing.T) {
