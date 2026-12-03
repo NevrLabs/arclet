@@ -83,10 +83,9 @@ func TestRedactInventory(t *testing.T) {
 	// The invalid envelopes must never reach decryption when either SQL limit trips.
 	exec(`INSERT INTO arclet_core.secrets SELECT 'bad-'||i, decode(repeat('00',41),'hex'), NULL FROM generate_series(1,126) i`)
 	refuse(errInventoryLimit)
-	exec(`DELETE FROM arclet_core.secrets WHERE name LIKE 'bad-%'`)
-	// 4 × 262000 + 4 × 41 fits without origins; 4 × 267 tips it over.
+	// 128 × (4000 + 4136) fits without origins; 128 × 267 tips it over.
 	exec(`TRUNCATE arclet_core.secrets`)
-	exec(`INSERT INTO arclet_core.secrets SELECT i||repeat('n',261999), decode(repeat('00',41),'hex'), repeat('x',267) FROM generate_series(1,4) i`)
+	exec(`INSERT INTO arclet_core.secrets SELECT lpad(i::text,3,'0')||repeat('n',3997), decode(repeat('00',4136),'hex'), repeat('x',267) FROM generate_series(1,128) i`)
 	refuse(errInventoryLimit)
 }
 
