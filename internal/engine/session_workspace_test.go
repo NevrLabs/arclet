@@ -147,7 +147,8 @@ func TestSessionWorkspaceChildInheritsBinding(t *testing.T) {
 	for _, mode := range []string{"cwd", "disabled"} {
 		t.Run(mode, func(t *testing.T) {
 			ctx := t.Context()
-			e := newEngine(t, newDB(t), "child-workspace", fastLimits())
+			dsn := newDB(t)
+			e := newEngine(t, dsn, "child-workspace", fastLimits())
 			fixture, root, _ := workspaceBindingFixture(t)
 			e.Workspace = fixture.Workspace
 			must(t, os.WriteFile(filepath.Join(root, "same.txt"), []byte("project-A"), 0600))
@@ -171,8 +172,8 @@ func TestSessionWorkspaceChildInheritsBinding(t *testing.T) {
 			const query = `SELECT coalesce(workspace_binding::text,'') FROM arclet_core.session WHERE id=$1`
 			parentPin := q[string](t, e, query, "parent")
 			wantEq(t, "child bound at creation to parent", q[string](t, e, query, receipt.Session), parentPin)
-			worker := &Engine{Pool: e.Pool, Runtime: "restarted-child-worker", Lim: fastLimits(), noRenew: true,
-				Workspace: e.Workspace, Tools: e.Tools}
+			worker := newEngine(t, dsn, "restarted-child-worker", fastLimits())
+			worker.Workspace, worker.Tools = e.Workspace, e.Tools
 			worker.Model = &toolModel{step: oneRound(callJSON("c", "read_file", `{"path":"same.txt"}`))}
 			subagentDrive(t, worker, receipt.Session)
 			l, id := workspaceTurn(t, worker, receipt.Session, "second", "read_file", `{"path":"same.txt"}`)
@@ -214,6 +215,9 @@ func TestWorkspaceNestedRootsShareWriteFence(t *testing.T) {
 	// The predecessor can configure only one root per engine; use the same DB
 	// and install with a second engine to reach its actual overlap predicate.
 	b := &Engine{Pool: e.Pool, Runtime: "descendant", Lim: fastLimits(), noRenew: true, standing: e.standing}
+	clearKey, err := b.BindRedaction(ctx, e.redactKey)
+	must(t, err)
+	defer clearKey()
 	rootInfo, err := os.Stat(inner)
 	must(t, err)
 	homeInfo, err := os.Stat(home)
@@ -276,7 +280,10 @@ func TestWorkspaceNestedRootsShareWriteFence(t *testing.T) {
 
 func TestSessionWorkspaceMigrationAndCLIDefault(t *testing.T) {
 	ctx := t.Context()
-	e := newEngine(t, newEmptyDB(t), "workspace-compat", fastLimits())
+	pool, err := Connect(ctx, newEmptyDB(t), fastLimits())
+	must(t, err)
+	defer pool.Close()
+	e := &Engine{Pool: pool, Runtime: "workspace-compat", Lim: fastLimits()}
 	must(t, pgx.BeginFunc(ctx, e.Pool, func(tx pgx.Tx) error {
 		for i := range 17 {
 			data := migrationBytes(i)

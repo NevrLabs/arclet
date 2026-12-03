@@ -114,6 +114,7 @@ type Engine struct {
 	Tools         map[string]Tool // built-ins; immutable once workers start
 	mcpTools      atomic.Pointer[map[string]Tool]
 	Model         Model
+	redactKey     []byte        // validated install key, bound before workers start
 	ModelRegistry ModelRegistry // nil keeps legacy routing for unpinned work
 	Skill         string        // operator skill for schedules and delegated turns
 

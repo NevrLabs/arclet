@@ -22,6 +22,9 @@ func TestWorkspaceBindingReadAuthority(t *testing.T) {
 	stepMust(t, err)
 	defer pool.Close()
 	e := &engine.Engine{Pool: pool, Runtime: "workspace-binding", Lim: engine.DefaultLimits}
+	clearKey, err := e.BindRedaction(ctx, make([]byte, 32))
+	stepMust(t, err)
+	defer clearKey()
 	root, home := t.TempDir(), t.TempDir()
 	key := secrets.KeyPath(home)
 	stepMust(t, os.MkdirAll(filepath.Dir(key), 0700))

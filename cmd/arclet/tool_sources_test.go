@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/NevrLabs/arclet/internal/engine"
+	"github.com/NevrLabs/arclet/internal/secrets"
 	"github.com/NevrLabs/arclet/internal/tools"
 )
 
@@ -81,6 +82,9 @@ func init() {
 				"inputSchema": json.RawMessage(`{"type":"object","properties":{"label":{"type":"string"}},"additionalProperties":false}`)}
 			if mode == "mutates" {
 				decl["annotations"] = map[string]bool{"readOnlyHint": false}
+			}
+			if mode == "redaction-key" {
+				decl["inputSchema"] = json.RawMessage(`{"type":"object","properties":{"sample/foo":{"type":"string"}},"additionalProperties":false}`)
 			}
 			result = map[string]any{"tools": []any{decl}}
 		case "tools/call":
@@ -179,6 +183,7 @@ func registryGateway(t *testing.T, dsn string) (*http.Client, <-chan registryMod
 	pool, err := engine.Connect(t.Context(), dsn, engine.DefaultLimits)
 	stepMust(t, err)
 	t.Cleanup(pool.Close)
+	stepMust(t, secrets.InitKey(os.Getenv("ARCLET_HOME")))
 	steps := make(chan registryModelStep)
 	e := &engine.Engine{Pool: pool, Runtime: "registry-fixture", Lim: engine.DefaultLimits,
 		Model: modelOpener(func(ctx context.Context, raw json.RawMessage) (io.ReadCloser, error) {

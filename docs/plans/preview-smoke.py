@@ -653,7 +653,8 @@ def doctor_upgrade(binary, env, db, query, snapshot_schema):
             lines = doctor.splitlines()
             assert sum(line.startswith('OFF   run_tests/') for line in lines) == 1
             assert lines.count('OFF   shell/config ARCLET_SHELL is not enabled') == 1
-            assert len(lines) == 12 and sum(line.startswith('OK    ') for line in lines) == 10
+            assert lines.count('OK    redaction 0 stored value(s) under 8 bytes') == 1
+            assert len(lines) == 13 and sum(line.startswith('OK    ') for line in lines) == 11
             status, status_err = cli('status')
             assert 'tasks      ready 1, running 1' in status and 'attempts   1 running' in status
             for output in (raw, doctor + stderr, status + status_err):

@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/NevrLabs/arclet/internal/engine"
+	"github.com/NevrLabs/arclet/internal/secrets"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -29,6 +30,7 @@ type workspaceACPFixture struct {
 func newWorkspaceACP(t *testing.T) *workspaceACPFixture {
 	t.Helper()
 	dsn := registryDB(t)
+	stepMust(t, secrets.InitKey(os.Getenv("ARCLET_HOME")))
 	db, err := engine.Connect(t.Context(), dsn, engine.DefaultLimits)
 	stepMust(t, err)
 	t.Cleanup(db.Close)

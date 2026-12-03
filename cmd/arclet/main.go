@@ -873,6 +873,16 @@ func serveGateway(ctx context.Context, e *engine.Engine, catalog modelCatalog, b
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
+	key, err := secrets.ReadKey(filepath.Dir(path))
+	if err != nil {
+		return err
+	}
+	clearRedaction, err := e.BindRedaction(ctx, key)
+	clear(key)
+	if err != nil {
+		return err
+	}
+	defer clearRedaction()
 	registryCtx, stopRegistry := context.WithCancel(ctx)
 	registry := toolRegistry{
 		gateway: registryCtx, e: e, running: make(map[string]runningToolSource),

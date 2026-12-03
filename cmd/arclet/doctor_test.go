@@ -151,6 +151,9 @@ func TestDoctorKey(t *testing.T) {
 	if c := findCheck(t, doctorChecks(ctx), "secret key"); c.err == nil || !strings.Contains(c.err.Error(), "missing") {
 		t.Fatalf("absent key = %v, want missing", c.err)
 	}
+	if c := findCheck(t, doctorChecks(ctx), "redaction"); c.err != errSkipped {
+		t.Fatal("redaction should be skipped without a key")
+	}
 	dir := filepath.Join(doctorHome(t), "keys")
 	if err := os.Mkdir(dir, 0o700); err != nil {
 		t.Fatal(err)
@@ -354,6 +357,8 @@ func TestDoctorHealthyRun(t *testing.T) {
 	if err := secrets.Set(ctx, pool, key, "provider", origin, []byte(token)); err != nil {
 		t.Fatal(err)
 	}
+	const shortToken = "abc!xyz"
+	stepMust(t, secrets.Set(ctx, pool, key, "short", origin, []byte(shortToken)))
 	pool.Close()
 	fakeGateway(t, home, nil)
 	var out bytes.Buffer
@@ -361,8 +366,11 @@ func TestDoctorHealthyRun(t *testing.T) {
 		t.Fatalf("doctor on a healthy install = %v, output:\n%s", err, out.String())
 	}
 	report := out.String()
-	if got := strings.Count(report, "OK    "); got != 10 {
-		t.Fatalf("doctor printed %d OK lines, want 10:\n%s", got, report)
+	if !strings.Contains(report, "OK    redaction 1 stored value(s) under 8 bytes\n") || strings.Contains(report, shortToken) {
+		t.Error("doctor did not report just the short-value count")
+	}
+	if got := strings.Count(report, "OK    "); got != 11 {
+		t.Errorf("doctor printed %d OK lines, want 11", got)
 	}
 	if strings.Contains(report, "FAIL") {
 		t.Fatalf("doctor printed a failure on a healthy install:\n%s", report)

@@ -6,11 +6,15 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"golang.org/x/crypto/chacha20poly1305"
 )
 
 var errInventoryLimit = errors.New("secret inventory limit exceeded")
+
+// ErrInventoryTransient is safe to report without exposing database details.
+var ErrInventoryTransient = errors.New("secret inventory temporarily unavailable")
 
 // ReadInventory authenticates one bounded snapshot, including legacy unbound
 // records. Only eligible values are returned; shorter values are counted.
@@ -24,7 +28,7 @@ func ReadInventory(ctx context.Context, pool *pgxpool.Pool, key []byte) ([]strin
 	short := 0
 	err := pgx.BeginTxFunc(ctx, pool, pgx.TxOptions{AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, `SET LOCAL statement_timeout = '2s'`); err != nil {
-			return errResolve
+			return err
 		}
 		// The aggregate only touches lengths and needs at most one overflow
 		// row. Do not materialize any oversized row values on the client.
@@ -37,7 +41,7 @@ func ReadInventory(ctx context.Context, pool *pgxpool.Pool, key []byte) ([]strin
 		SELECT ok, name, sealed, provider_origin FROM limits
 		LEFT JOIN arclet_core.secrets ON ok`)
 		if err != nil {
-			return errResolve
+			return err
 		}
 		defer rows.Close()
 		for rows.Next() {
@@ -66,8 +70,14 @@ func ReadInventory(ctx context.Context, pool *pgxpool.Pool, key []byte) ([]strin
 		}
 		return rows.Err()
 	})
-	if err == errInventoryLimit {
-		return nil, 0, errInventoryLimit
+	if err == errInventoryLimit || err == errResolve {
+		return nil, 0, err
+	}
+	var pgErr *pgconn.PgError
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) || errors.Is(err, context.DeadlineExceeded) ||
+		pgconn.Timeout(err) || pgconn.SafeToRetry(err) ||
+		errors.As(err, &pgErr) && (pgErr.Code == "57014" || pgErr.Code == "55P03" || pgErr.Code == "57P01" || pgErr.Code == "57P03") {
+		return nil, 0, ErrInventoryTransient
 	}
 	if err != nil || ctx.Err() != nil {
 		return nil, 0, errResolve

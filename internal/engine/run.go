@@ -16,6 +16,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/NevrLabs/arclet/internal/memory"
+	"github.com/NevrLabs/arclet/internal/redact"
 	"github.com/NevrLabs/arclet/internal/sandbox"
 	"github.com/NevrLabs/arclet/internal/workspace"
 	"github.com/jackc/pgx/v5"
@@ -1531,6 +1532,8 @@ func (l *Lease) runCompaction(ctx context.Context, t *task) error {
 		request, estimate, err := encodeContext(messages, []any(nil))
 		if err != nil || !policy.valid() || estimate > policy.Tokens {
 			reason = "context_budget_exceeded"
+		} else if request, err = l.e.projectModelRequest(ctx, request); err != nil {
+			reason = redact.Reason
 		} else {
 			text, reason = l.readSummary(modelContext(ctx, policy, l.e.turnInputProfile(), request, messages), opener, request, policy)
 		}
@@ -1628,7 +1631,11 @@ func (l *Lease) runModel(ctx context.Context, t *task) error {
 	if l.e.ModelRegistry != nil {
 		return l.finish(ctx, t, Done(map[string]string{"error": ErrPinnedModelUnavailable.Error()}), nil)
 	}
-	return l.streamModel(ctx, l.e.Model, t, t.input, nil)
+	request, err := l.e.projectModelRequest(ctx, t.input)
+	if err != nil {
+		return l.refuseRedaction(ctx, t)
+	}
+	return l.streamModel(ctx, l.e.Model, t, request, nil)
 }
 
 // streamModel streams one model call. Checkpoint commits run in the background so

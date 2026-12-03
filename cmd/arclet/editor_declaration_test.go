@@ -6,6 +6,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"os"
 	"reflect"
 	"strings"
 	"sync"
@@ -17,6 +18,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/NevrLabs/arclet/internal/engine"
+	"github.com/NevrLabs/arclet/internal/secrets"
 )
 
 const declarationName = "orchestrator_capabilities"
@@ -123,6 +125,7 @@ func TestEditorDeclarationHTTP(t *testing.T) {
 		}),
 	}
 	t.Setenv("ARCLET_HOME", doctorHome(t))
+	stepMust(t, secrets.InitKey(os.Getenv("ARCLET_HOME")))
 	t.Setenv("ARCLET_SKILL", "")
 	done := make(chan error, 1)
 	go func() { done <- serve(ctx, e) }()

@@ -578,6 +578,9 @@ type inputProjection struct {
 	image, textFile bool
 }
 
+// Source-kind authority comes from the typed parts: text_file and text share
+// a wire type. Redaction cannot change any part kind, URL or route. Bind this
+// metadata to the exact projected request sent to the opener.
 func modelContext(ctx context.Context, policy contextPolicy, profile *InputProfile, request json.RawMessage, messages []message) context.Context {
 	ctx = context.WithValue(ctx, contextBudgetKey{}, policy)
 	var projection inputProjection
@@ -1296,8 +1299,7 @@ func (l *Lease) runTurn(ctx context.Context, t *task) error {
 		return err
 	}
 	ordinaryDecls := len(decls)
-	// Live authority is rechecked when constructing the request, and again
-	// below after a dispatch receipt, which can only remove this declaration.
+	// Live authority is rechecked before constructing the outbound request.
 	declaredEditor := declareEditor && l.editorDeclarationCurrent(ctx, t.id)
 	if declaredEditor {
 		decls = append(decls, toolDeclaration(editorToolName, "Read the editor's orchestration capabilities.",
@@ -1337,12 +1339,6 @@ func (l *Lease) runTurn(ctx context.Context, t *task) error {
 	}
 	messages = append(messages, user(note))
 	messages = append(messages, st.Msgs...)
-	if rev.id != 0 {
-		ok, err := l.recordContext(ctx, t, contextEvent{disposition: "context_used", reason: "dispatch", revision: &rev.id})
-		if err != nil || !ok {
-			return err
-		}
-	}
 	if l.draining.Load() {
 		return l.drainAttempt(ctx, t, nil)
 	}
@@ -1359,6 +1355,17 @@ func (l *Lease) runTurn(ctx context.Context, t *task) error {
 			"estimate": estimate, "limit": policy.Tokens,
 		})
 	}
+	request, err = l.e.projectModelRequest(ctx, request)
+	if err != nil {
+		return l.refuseRedaction(ctx, t)
+	}
+	if rev.id != 0 {
+		ok, err := l.recordContext(ctx, t, contextEvent{disposition: "context_used", reason: "dispatch", revision: &rev.id})
+		if err != nil || !ok {
+			return err
+		}
+	}
+	estimate = contextEstimate(len(request), len(messages), len(decls))
 	// Meter the dispatched projection for the ACP context meter. It is advisory
 	// and in-process, and only the user-facing root turn sets it.
 	if t.kind == TurnKind && t.parent == nil {
