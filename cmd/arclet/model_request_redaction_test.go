@@ -361,7 +361,7 @@ func TestModelRequestRedaction(t *testing.T) {
 				failedSummary(t, "growth", "context_budget_exceeded", "summary_request")
 			})
 			t.Run("turn-growth", func(t *testing.T) {
-				got := send(t, "turn-growth", "first", strings.Repeat(projectionValue+" ", 495))
+				got := send(t, "turn-growth", "first", strings.Repeat(projectionValue+" ", 350))
 				var reason string
 				stepMust(t, pool.QueryRow(ctx, `SELECT coalesce((SELECT reason FROM arclet_core.context_event
 					WHERE session_id='turn-growth' AND disposition='context_budget_exceeded'), '')`).Scan(&reason))
