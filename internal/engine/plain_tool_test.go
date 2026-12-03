@@ -13,13 +13,14 @@ func TestPlainToolRegistration(t *testing.T) {
 		t.Run(mode, func(t *testing.T) {
 			ctx := t.Context()
 			e := newEngine(t, newDB(t), "plain", fastLimits())
-			calls := 0
+			calls, validations := 0, 0
 			tool := schemaTool("safe", func(context.Context, json.RawMessage, string) (any, error) {
 				calls++
 				return "ran", nil
 			})
 			tool.TurnOnly = true
 			tool.ValidateArgs = func(raw json.RawMessage) bool {
+				validations++
 				_, ok := InputFields(raw)
 				return ok
 			}
@@ -59,7 +60,10 @@ func TestPlainToolRegistration(t *testing.T) {
 			case "duplicate":
 				wantEq(t, "children for duplicate raw keys", q[int](t, e, `SELECT count(*) FROM arclet_core.task WHERE parent_id=$1`, id), 0)
 				wantEq(t, "duplicate invocations", calls, 0)
-				wantJSON(t, e, id, `{"text":"c={\"error\":\"invalid arguments\"}"}`)
+				wantEq(t, "raw arguments rejected by the tool validator", validations, 1)
+				// The fake model can emit arguments the HTTP adapter would reject.
+				// They cannot be safely projected into the next model request.
+				wantJSON(t, e, id, `{"error":"redaction_unavailable"}`)
 			case "unsafe_mcp_without_validator":
 				wantEq(t, "MCP waits for approval", approval != nil, true)
 				wantEq(t, "MCP invocations before approval", calls, 0)
