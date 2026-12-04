@@ -284,7 +284,9 @@ func TestACPRequestPermissionForScheduleCreate(t *testing.T) {
 			var args string
 			stepMust(t, f.pool.QueryRow(f.ctx, `SELECT input->'args' FROM arclet_core.task
 				WHERE kind='tool' ORDER BY id DESC LIMIT 1`).Scan(&args))
-			want, complete := reviewtext.Escape(args, 768)
+			var compact bytes.Buffer
+			stepMust(t, json.Compact(&compact, []byte(args)))
+			want, complete := reviewtext.Escape(compact.String(), 768)
 			if !complete {
 				t.Fatalf("fixture args do not fit the card: %q", args)
 			}
