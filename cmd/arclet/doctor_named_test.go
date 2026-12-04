@@ -8,11 +8,15 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+
+	"github.com/NevrLabs/arclet/internal/secrets"
 )
 
 func TestDoctorNamedResponses(t *testing.T) {
 	home := doctorHome(t)
 	pinDoctorEnv(t, home)
+	t.Setenv("ARCLET_DSN", doctorTestDB(t, true))
+	stepMust(t, secrets.InitKey(home))
 	var requests atomic.Int32
 	peer := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { requests.Add(1) }))
 	defer peer.Close()
@@ -34,6 +38,9 @@ func TestDoctorNamedResponses(t *testing.T) {
 	}
 	if c := findCheck(t, checks, "provider secret"); c.err != nil || c.info != "checked with named catalog" {
 		t.Fatalf("keyless named provider diagnostic: %+v", c)
+	}
+	if c := findCheck(t, checks, "redaction"); c.err != nil || c.info != "0 stored value(s) under 8 bytes" {
+		t.Fatalf("named provider redaction diagnostic: %+v", c)
 	}
 
 	t.Run("conflicting legacy setting", func(t *testing.T) {

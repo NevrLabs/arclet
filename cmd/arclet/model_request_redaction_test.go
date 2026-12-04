@@ -28,8 +28,9 @@ const projectionValue = "sample/foo"
 const projectionRefusal = "redaction_unavailable"
 
 func TestModelRequestRedaction(t *testing.T) {
-	for _, route := range []string{"default", "named"} {
+	for _, route := range []string{"default", "named", "named-responses"} {
 		t.Run(route, func(t *testing.T) {
+			responses := route == "named-responses"
 			ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
 			defer cancel()
 			dsn := registryDB(t)
@@ -40,19 +41,27 @@ func TestModelRequestRedaction(t *testing.T) {
 			auth := "synthetic-auth/" + route
 			posts := make(chan string, 48)
 			provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if r.Method != http.MethodPost || r.Header.Get("Authorization") != "Bearer "+auth {
-					t.Error("wrong provider method or credential delegate")
-					w.WriteHeader(401)
-					return
-				}
 				body, err := io.ReadAll(r.Body)
 				if err != nil {
 					t.Error("could not capture POST")
 					return
 				}
-				posts <- string(body)
-				w.Header().Set("Content-Type", "text/event-stream")
 				post := string(body)
+				posts <- post
+				if r.Method != http.MethodPost || r.Header.Get("Authorization") != "Bearer "+auth {
+					t.Error("wrong provider method or credential delegate")
+					w.WriteHeader(401)
+					return
+				}
+				w.Header().Set("Content-Type", "text/event-stream")
+				if responses {
+					if r.URL.Path != "/responses" {
+						t.Error("wrong Responses route")
+					}
+					fmt.Fprint(w, `data: {"type":"response.output_text.delta","delta":"fixture answer"}`+"\n\n")
+					fmt.Fprint(w, `data: {"type":"response.completed","response":{"status":"completed","output":[{"type":"message","role":"assistant","status":"completed","content":[{"type":"output_text","text":"fixture answer"}]}]}}`+"\n\n")
+					return
+				}
 				var req struct {
 					Messages []struct{ Content json.RawMessage }
 				}
@@ -98,13 +107,17 @@ func TestModelRequestRedaction(t *testing.T) {
 				stepMust(t, secrets.Set(ctx, pool, key, name, origin, []byte(value)))
 			}
 			t.Setenv("ARCLET_ALLOW_PLAINTEXT_SECRET", "1")
-			if route == "named" {
+			if route != "default" {
 				for _, name := range []string{"ARCLET_ENDPOINT", "ARCLET_MODEL", "ARCLET_PROVIDER_SECRET"} {
 					t.Setenv(name, "")
 					stepMust(t, os.Unsetenv(name))
 				}
+				wire := "openai-chat"
+				if responses {
+					wire = "openai-responses"
+				}
 				path := filepath.Join(home, "models.json")
-				catalog := fmt.Sprintf(`{"default":{"provider":"fixture","model":"fixture"},"providers":[{"id":"fixture","wire":"openai-chat","base_url":%q,"secret_name":"auth","models":[{"id":"fixture","label":"Fixture","context_tokens":8192}]}]}`, provider.URL)
+				catalog := fmt.Sprintf(`{"default":{"provider":"fixture","model":"fixture"},"providers":[{"id":"fixture","wire":%q,"base_url":%q,"secret_name":"auth","models":[{"id":"fixture","label":"Fixture","context_tokens":8192}]}]}`, wire, provider.URL)
 				stepMust(t, os.WriteFile(path, []byte(catalog), 0600))
 				t.Setenv("ARCLET_MODELS", path)
 			} else {
@@ -169,6 +182,22 @@ func TestModelRequestRedaction(t *testing.T) {
 						t.Errorf("missing expected neutral canary or marker %q", needle)
 					}
 				}
+			}
+			if responses {
+				got := send(t, "responses", "first", "responses-neutral "+projectionValue)
+				body := drain()
+				if got.Text != "fixture answer" || len(body) != 1 {
+					t.Fatalf("setup: no completed Responses request (result %q, posts %d)", got.Error, len(body))
+				}
+				mask(t, body[0], `"input":`, "responses-neutral [REDACTED:secret]")
+
+				_, err := pool.Exec(ctx, `UPDATE arclet_core.secrets SET sealed=set_byte(sealed,0,get_byte(sealed,0)#1) WHERE name='standby'`)
+				stepMust(t, err)
+				got = send(t, "responses", "second", "refusal fixture")
+				if body := drain(); got.Error != projectionRefusal || len(body) != 0 {
+					t.Errorf("missing Responses refusal: result %q, POSTs %d", got.Error, len(body))
+				}
+				return
 			}
 			t.Run("fresh-resumed-native", func(t *testing.T) {
 				got := send(t, "file", "first", "read fixture")

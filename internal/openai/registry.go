@@ -116,12 +116,13 @@ func NewModelRegistry(ctx context.Context, pool *pgxpool.Pool, key []byte, allow
 			}
 			client := Client{Endpoint: endpoint, Model: m.ID}
 			var opener engine.Model = client
-			if p.Wire == "openai-responses" {
+			textOnly := p.Wire == "openai-responses"
+			if textOnly {
 				opener = responsesClient{client: client, resolve: resolve}
 			} else if resolve != nil {
 				opener = namedOpener{client, resolve}
 			}
-			models[m.ID] = engine.ModelTarget{Wire: p.Wire, Origin: origin, ContextTokens: m.ContextTokens, Opener: opener}
+			models[m.ID] = engine.ModelTarget{Wire: p.Wire, Origin: origin, ContextTokens: m.ContextTokens, Opener: opener, TextOnly: textOnly}
 		}
 		if resolve != nil {
 			if _, err := resolve(ctx); err != nil {
