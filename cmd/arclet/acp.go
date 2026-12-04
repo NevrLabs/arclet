@@ -902,13 +902,11 @@ func (a *acpPilot) loadSession(ctx context.Context, params json.RawMessage) (any
 		}
 	}
 	// ACP plans are session state, not transcript: replay the latest one once.
+	// Like the context meter, a missing plan is advisory and never fails load.
 	var plan struct {
 		Entries []engine.PlanEntry `json:"entries"`
 	}
-	if err := exchange(work, a.client, http.MethodGet, "http://arclet/session/"+string(req.SessionID)+"/plan", nil, &plan); err != nil {
-		return nil, acp.NewInternalError("Cannot read the session plan")
-	}
-	if len(plan.Entries) != 0 {
+	if err := exchange(work, a.client, http.MethodGet, "http://arclet/session/"+string(req.SessionID)+"/plan", nil, &plan); err == nil && len(plan.Entries) != 0 {
 		if err := a.sessionUpdate(work, req.SessionID, acp.UpdatePlan(acpPlanEntries(plan.Entries)...)); err != nil {
 			return nil, acp.NewInternalError("Session history replay interrupted; reopen on a fresh connection")
 		}

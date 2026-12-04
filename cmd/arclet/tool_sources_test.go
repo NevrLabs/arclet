@@ -227,7 +227,7 @@ func registryStep(t *testing.T, steps <-chan registryModelStep, description stri
 	t.Helper()
 	select {
 	case s := <-steps:
-		want := map[string]string{"session_start": "", "session_send": "", "session_read": ""}
+		want := map[string]string{"session_start": "", "session_send": "", "session_read": "", "update_plan": ""}
 		if description != "" {
 			want[registryAlias] = description
 		}

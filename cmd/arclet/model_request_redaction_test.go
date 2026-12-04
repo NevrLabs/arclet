@@ -395,12 +395,17 @@ func TestModelRequestRedaction(t *testing.T) {
 				failedSummary(t, "growth", "context_budget_exceeded", "summary_request")
 			})
 			t.Run("turn-growth", func(t *testing.T) {
-				got := send(t, "turn-growth", "first", strings.Repeat(projectionValue+" ", 350))
-				var reason string
+				// The raw turn, declarations included, must fit the estimate; the
+				// redacted POST is longer by the placeholder growth, so it alone
+				// overflows at the adapter.
+				got := send(t, "turn-growth", "first", strings.Repeat(projectionValue+" ", 320))
+				var reason, details string
 				stepMust(t, pool.QueryRow(ctx, `SELECT coalesce((SELECT reason FROM arclet_core.context_event
-					WHERE session_id='turn-growth' AND disposition='context_budget_exceeded'), '')`).Scan(&reason))
+					WHERE session_id='turn-growth' AND disposition='context_budget_exceeded'), ''),
+					coalesce((SELECT details::text FROM arclet_core.context_event
+					WHERE session_id='turn-growth' AND disposition='context_budget_exceeded'), '')`).Scan(&reason, &details))
 				if body := drain(); got.Error != "context_budget_exceeded" || reason != "adapter" || len(body) != 0 {
-					t.Errorf("wrong turn budget outcome: result %q, reason %q, POSTs %d", got.Error, reason, len(body))
+					t.Errorf("wrong turn budget outcome: result %q, reason %q, details %s, POSTs %d", got.Error, reason, details, len(body))
 				}
 			})
 			t.Run("schema-key", func(t *testing.T) {
