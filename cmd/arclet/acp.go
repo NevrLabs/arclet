@@ -1840,8 +1840,12 @@ type acpPermission struct {
 	done        chan string
 }
 
-// approvalCard builds one session/request_permission frame for a full review:
-// the title is the header and the content block carries the review text.
+// approvalCard builds one session/request_permission frame for a full review.
+// Some clients render only the tool-call title (T3 does), so a complete review
+// is repeated there; the content block still carries it for text-rendering
+// peers. Allow is offered only when the title holds the whole review and the
+// operator attested the peer, and the review is never truncated: an incomplete
+// or unframeable review is header-only and Reject-only.
 func approvalCard(session acp.SessionId, options []acp.PermissionOption, id acp.ToolCallId, review approvalText, complete, attest bool) (json.RawMessage, bool) {
 	card := func(options []acp.PermissionOption, title string) json.RawMessage {
 		params, _ := json.Marshal(map[string]any{"sessionId": session, "options": options, "toolCall": map[string]any{
@@ -1851,11 +1855,18 @@ func approvalCard(session acp.SessionId, options []acp.PermissionOption, id acp.
 		}})
 		return params
 	}
-	// The review goes in the title only once something vouches for it.
-	if complete && attest {
-		return card(options, review.title), true
+	title := review.title + "\n\n" + review.text
+	if !complete || len(card(options, title))+1 > maxACPFrameBytes {
+		title = review.title
 	}
-	return card(options[1:], review.title), false
+	if complete && title != review.title && attest {
+		return card(options, title), true
+	}
+	params := card(options[1:], title)
+	if len(params)+1 > maxACPFrameBytes {
+		return nil, false // fail closed: no frame the output guard would refuse
+	}
+	return params, false
 }
 
 func (a *acpPilot) offerApproval(ctx context.Context, ref acpTurnRef, conn *http.ClientConn, v approvalView) *acpPermission {
