@@ -101,7 +101,7 @@ func TestScheduleOriginSQLFailureRefuses(t *testing.T) {
 	wantEq(t, "sleeping tasks", q[int](t, e, `SELECT count(*) FROM arclet_core.task WHERE state='sleeping'`), 0)
 	wantEq(t, "approval descriptors", q[int](t, e, `SELECT count(*) FROM arclet_core.task WHERE checkpoint ? 'approval'`), 0)
 	wantEq(t, "root woken", q[string](t, e, `SELECT state FROM arclet_core.task WHERE id=$1`, id), "done")
-	wantEq(t, "refusal", q[bool](t, e, `SELECT result = '{\"error\":\"approval unavailable\"}'::jsonb FROM arclet_core.task
+	wantEq(t, "refusal", q[bool](t, e, `SELECT result = '{"error":"approval unavailable"}'::jsonb FROM arclet_core.task
 		WHERE parent_id=$1 AND kind='tool'`, id), true)
 }
 
