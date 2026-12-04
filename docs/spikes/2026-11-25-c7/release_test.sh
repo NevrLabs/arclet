@@ -455,8 +455,16 @@ export PATH="$D/shims:$PATH"
 sh install.sh --version "$1" --prefix "$D/prefix" --artifacts /dist --allowed-signers /dist/allowed_signers
 [ "$("$D/prefix/bin/arclet" version)" = 'arclet (devel) rev unknown clean' ]
 [ "$(sha256sum "$D/prefix/bin/arclet" | cut -d ' ' -f1)" = "$2" ]
+for unit in arclet.service arclet-backup.service arclet-backup.timer; do
+    path="deploy/systemd/$unit"
+    tar -xOzf "arclet-$1-linux-arm64.tar.gz" "$path" > "$D/$unit"
+    cmp "$D/$unit" "$D/prefix/share/arclet/$path"
+done
 printf unrelated > "$D/prefix/bin/unrelated"
 sh install.sh --uninstall --prefix "$D/prefix"
+for unit in arclet.service arclet-backup.service arclet-backup.timer; do
+    [ ! -e "$D/prefix/share/arclet/deploy/systemd/$unit" ]
+done
 [ ! -e "$D/prefix/bin/arclet" ] && [ ! -e "$C7_TRACE" ]
 [ "$(cat "$D/prefix/bin/unrelated")" = unrelated ] && [ "$(cat "$ARCLET_HOME/sentinel")" = keep ]
 '''
