@@ -289,7 +289,7 @@ func TestACPRequestPermissionForScheduleCreate(t *testing.T) {
 			}
 			f.peer.write(map[string]any{"jsonrpc": "2.0", "id": json.RawMessage(p.ID),
 				"result": map[string]any{"outcome": map[string]string{"outcome": "selected", "optionId": option}}})
-			frames := p.until(3)
+			frames := f.peer.until(3)
 			if !bytes.Contains(frames[0], []byte(`"stopReason":"end_turn"`)) {
 				t.Fatalf("terminal response: %s", frames[0])
 			}
