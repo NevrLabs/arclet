@@ -74,9 +74,8 @@ func TestUpdatePlanDecodesEntries(t *testing.T) {
 		t.Fatal("ValidateArgs refused valid entries")
 	}
 	res, err := tool.Run(t.Context(), json.RawMessage(args), "k")
-	if err != nil || res != struct {
-		OK bool `json:"ok"`
-	}{true} {
-		t.Fatalf("Run = %v, %v; want the ok envelope", res, err)
+	body, marshalErr := json.Marshal(res)
+	if err != nil || marshalErr != nil || string(body) != `{"ok":true}` {
+		t.Fatalf("Run = %s, %v; want the ok envelope", body, err)
 	}
 }

@@ -11,6 +11,9 @@ import (
 const (
 	// PlanToolName is the one built-in whose accepted calls are the session plan.
 	PlanToolName = "update_plan"
+)
+
+const (
 	// PlanEntriesMax and PlanContentBytes bound one plan, as ACP renders it.
 	PlanEntriesMax   = 50
 	PlanContentBytes = 500

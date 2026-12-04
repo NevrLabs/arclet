@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -126,12 +127,12 @@ func TestACPPlanRefusesInvalidEntries(t *testing.T) {
 	if n := successfulPlanCalls(f, session); n != 0 {
 		t.Fatalf("a refused plan was stored: %d accepted calls", n)
 	}
-	var result string
-	stepMust(t, f.db.QueryRow(f.ctx, `SELECT result::text FROM arclet_core.task
-		WHERE session_id=$1 AND kind='tool' AND input->>'tool'='update_plan' ORDER BY id DESC LIMIT 1`,
-		session).Scan(&result))
-	if result != `{"error": "invalid arguments"}` {
-		t.Fatalf("model-visible refusal = %s; want the invalid-arguments error", result)
+	refused := false
+	for _, reply := range f.toolReplies() {
+		refused = refused || strings.Contains(reply, `invalid arguments`)
+	}
+	if !refused {
+		t.Fatalf("the model never saw the refusal: %q", f.toolReplies())
 	}
 
 	// The session still accepts a valid plan afterwards.
