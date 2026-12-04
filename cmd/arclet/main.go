@@ -68,7 +68,10 @@ func main() {
 }
 
 func run(ctx context.Context, args []string, in io.Reader, out io.Writer) error {
-	usage := errors.New("usage: arclet init | migrate [--plan] | serve | doctor | status | version | secrets list | secrets set NAME --origin URL | secrets rebind NAME --origin URL | sessions [after] | chat [session] | history [session [request]] | " + searchUsage + " | tui [session] | cancel SESSION REQUEST | schedule add|list|pause|resume|rm | import hermes --from PATH [--apply] | import definitions --from DIR [--apply] | memory list|show ID|rm ID|adopt|activate ID | workspace undo OP-KEY | skill list|show SESSION|set SESSION NAME|clear SESSION|inherit SESSION | " + modelUsage + " | " + toolsUsage + " | backup --out DIR [--keep N] | restore-drill --from FILE | acp")
+	usage := errors.New("usage: arclet init | migrate [--plan] | serve | doctor | status | version | secrets list | secrets set NAME --origin URL | secrets rebind NAME --origin URL | sessions [after] | chat [session] | history [session [request]] | " + searchUsage + " | tui [session] | cancel SESSION REQUEST | schedule add|list|pause|resume|rm | import hermes --from PATH [--apply] | import definitions --from DIR [--apply] | memory list|show ID|rm ID|adopt|activate ID | workspace undo OP-KEY | skill list|show SESSION|set SESSION NAME|clear SESSION|inherit SESSION | " + modelUsage + " | " + toolsUsage + " | backup --out DIR [--keep N] | restore-drill --from FILE | acp | " + webUsage)
+	if len(args) > 0 && args[0] == "web" {
+		return runWeb(ctx, args[1:], out)
+	}
 	if len(args) == 1 && args[0] == "doctor" {
 		return runDoctor(ctx, out)
 	}
@@ -1602,6 +1605,10 @@ func readHistoryPage(w http.ResponseWriter, r *http.Request, e *engine.Engine) {
 	}
 	if !exists {
 		http.NotFound(w, r)
+		return
+	}
+	if r.Method == http.MethodHead {
+		w.WriteHeader(http.StatusOK)
 		return
 	}
 	page := historyPage{Turns: make([]turn, 0, historyPageSize)}

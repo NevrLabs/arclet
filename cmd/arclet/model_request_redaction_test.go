@@ -12,6 +12,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -117,7 +118,11 @@ func TestModelRequestRedaction(t *testing.T) {
 					wire = "openai-responses"
 				}
 				path := filepath.Join(home, "models.json")
-				catalog := fmt.Sprintf(`{"default":{"provider":"fixture","model":"fixture"},"providers":[{"id":"fixture","wire":%q,"base_url":%q,"secret_name":"auth","models":[{"id":"fixture","label":"Fixture","context_tokens":8192}]}]}`, wire, provider.URL)
+				models := `{"id":"fixture","label":"Fixture","context_tokens":8192}`
+				if responses {
+					models += `,{"id":"text-choice","label":"Fixture Text","context_tokens":8192}`
+				}
+				catalog := fmt.Sprintf(`{"default":{"provider":"fixture","model":"fixture"},"providers":[{"id":"fixture","wire":%q,"base_url":%q,"secret_name":"auth","models":[%s]}]}`, wire, provider.URL, models)
 				stepMust(t, os.WriteFile(path, []byte(catalog), 0600))
 				t.Setenv("ARCLET_MODELS", path)
 			} else {
@@ -263,6 +268,32 @@ func TestModelRequestRedaction(t *testing.T) {
 				}
 			})
 			if responses {
+				t.Run("web-text-only", func(t *testing.T) {
+					const session = "web-responses"
+					const settings = "/settings/" + session
+					stepMust(t, e.CreateSession(ctx, session))
+					browser := webGatewayBrowser(t, client)
+					page := browser(http.MethodGet, settings, nil)
+					if page.Code != http.StatusOK || !strings.Contains(page.Body.String(), `value="fixture:text-choice"`) {
+						t.Fatal("TextOnly model is not available in web Settings")
+					}
+					selected := browser(http.MethodPost, settings, url.Values{"choice": {"fixture:text-choice"}})
+					if selected.Code != http.StatusSeeOther || selected.Header().Get("Location") != settings {
+						t.Fatalf("TextOnly model selection was not confirmed: HTTP %d", selected.Code)
+					}
+					page = browser(http.MethodGet, settings, nil)
+					if page.Code != http.StatusOK || !strings.Contains(page.Body.String(), `value="fixture:text-choice" selected`) || len(drain()) != 0 {
+						t.Fatal("TextOnly selection was not read back or settings caused a model call")
+					}
+					id, _ := webGatewaySend(t, browser, session, "web-neutral "+projectionValue)
+					got, err := waitTurn(ctx, client, "http://arclet/session/"+session, id)
+					stepMust(t, err)
+					body := drain()
+					if got.Text != "fixture answer" || len(body) != 1 || strings.Contains(body[0], `"tools":`) {
+						t.Fatal("web turn did not complete with exactly one tool-free Responses request")
+					}
+					mask(t, body[0], `"model":"text-choice"`, "web-neutral [REDACTED:secret]")
+				})
 				t.Run("fresh-and-refused", func(t *testing.T) {
 					got := send(t, "responses", "first", "responses-neutral "+projectionValue)
 					body := drain()

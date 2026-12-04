@@ -75,6 +75,8 @@ func newWorkspaceACP(t *testing.T) *workspaceACPFixture {
 				name, args = "search", `{"path":"same.txt","pattern":"project-"}`
 			case "edit":
 				name, args = "write_file", `{"path":"same.txt","content":"edited"}`
+			case "edit masked value":
+				name, args = "write_file", `{"path":"same.txt","content":"[REDACTED:secret]"}`
 			case "policy edit", "policy edit control":
 				name, args = "edit_file", `{"path":"same.txt","old_string":"project-B","new_string":"changed-B"}`
 				if prompt == "policy edit" {
