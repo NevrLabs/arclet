@@ -105,6 +105,18 @@ Loopback TCP does not authenticate the listening OS user; only opt in on a
 trusted host where you accept sending the bearer, prompts, and history in
 plaintext. A credential-free loopback endpoint needs no opt-in.
 
+## Optional standalone web UI
+
+With the gateway running, use `ARCLET_WEB_UI=1 arclet web serve` in a separate
+terminal under the same user and `ARCLET_HOME`. Open the printed `.localhost`
+URL, then run `arclet web login` in another terminal and enter the one-time
+code in the browser. `arclet web logout --all` revokes browser sessions.
+
+Ordinary `arclet serve` never starts the web UI. The browser listener binds
+only to IPv4 loopback; do not forward or expose its port. The UI does not
+answer approvals. Catalog-backed model selection requires `ARCLET_MODELS` on
+the gateway; catalog options are model choices, not promises of tool support.
+
 ## Linux (systemd)
 
 1. Create `~/.config/arclet/gateway.env` with mode `0600`. Put `ARCLET_DSN`,

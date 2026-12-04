@@ -84,6 +84,9 @@ func privateWebSocket(info os.FileInfo) bool {
 }
 
 func serveWeb(ctx context.Context, out io.Writer) error {
+	if os.Getenv("ARCLET_WEB_UI") != "1" {
+		return errors.New("web listener disabled; set ARCLET_WEB_UI=1 to enable it")
+	}
 	gateway, err := gatewayClient()
 	if err != nil {
 		return err
