@@ -117,6 +117,22 @@ only to IPv4 loopback; do not forward or expose its port. The UI does not
 answer approvals. Catalog-backed model selection requires `ARCLET_MODELS` on
 the gateway; catalog options are model choices, not promises of tool support.
 
+## Editor (ACP) approvals
+
+`arclet acp` speaks the Agent Client Protocol to an editor. A write, memory or
+tool-call approval is offered as a permission request whose text block holds
+the whole review (diff, argument preview or memory text). The card shows that
+review even with `ARCLET_ACP_WRITE_REVIEW` unset, but only Reject is offered;
+the Allow option appears only when the review is complete and the bridge was
+launched with `ARCLET_ACP_WRITE_REVIEW=1`.
+
+That variable is an attestation, not a setting: it claims the launched client
+displays the entire review before the operator chooses. Arclet now repeats the
+complete review in the permission title as well as the content block, so the
+claim holds for clients that render either one. Some clients render only the
+title (T3 Code shows the title alone). Verify your client yourself before
+setting it; an incomplete or oversized review never offers Allow.
+
 ## Linux (systemd)
 
 1. Create `~/.config/arclet/gateway.env` with mode `0600`. Put `ARCLET_DSN`,

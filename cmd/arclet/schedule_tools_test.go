@@ -320,6 +320,11 @@ func TestACPRequestPermissionForScheduleCreate(t *testing.T) {
 			if len(p.Params.ToolCall.Content) != 1 || p.Params.ToolCall.Content[0].Content.Text != want {
 				t.Fatalf("card text = %q, want the exact argument preview %q", p.Params.ToolCall.Content, want)
 			}
+			// T3 renders only the title, so it repeats the header and the whole preview.
+			if !strings.HasPrefix(p.Params.ToolCall.Title, "schedule_create (expires ") ||
+				!strings.HasSuffix(p.Params.ToolCall.Title, "\n\n"+want) {
+				t.Fatalf("card title = %q, want the header and the exact argument preview %q", p.Params.ToolCall.Title, want)
+			}
 			option := ""
 			for _, o := range p.Params.Options {
 				if o.Kind == tc.option {

@@ -1840,6 +1840,35 @@ type acpPermission struct {
 	done        chan string
 }
 
+// approvalCard builds one session/request_permission frame for a full review.
+// Some clients render only the tool-call title (T3 does), so a complete review
+// is repeated there; the content block still carries it for text-rendering
+// peers. Allow is offered only when the title holds the whole review and the
+// operator attested the peer, and the review is never truncated: an incomplete
+// or unframeable review is header-only and Reject-only.
+func approvalCard(session acp.SessionId, options []acp.PermissionOption, id acp.ToolCallId, review approvalText, complete, attest bool) (json.RawMessage, bool) {
+	card := func(options []acp.PermissionOption, title string) json.RawMessage {
+		params, _ := json.Marshal(map[string]any{"sessionId": session, "options": options, "toolCall": map[string]any{
+			"toolCallId": id, "title": title, "content": []any{map[string]any{
+				"type": "content", "content": map[string]string{"type": "text", "text": review.text},
+			}},
+		}})
+		return params
+	}
+	title := review.title + "\n\n" + review.text
+	if !complete || len(card(options, title))+1 > maxACPFrameBytes {
+		title = review.title
+	}
+	if complete && title != review.title && attest {
+		return card(options, title), true
+	}
+	params := card(options[1:], title)
+	if len(params)+1 > maxACPFrameBytes {
+		return nil, false // fail closed: no frame the output guard would refuse
+	}
+	return params, false
+}
+
 func (a *acpPilot) offerApproval(ctx context.Context, ref acpTurnRef, conn *http.ClientConn, v approvalView) *acpPermission {
 	ctx, cancel := context.WithDeadline(ctx, v.Deadline)
 	p := &acpPermission{ctx: ctx, cancel: cancel, ref: ref, conn: conn, allow: "allow:" + newID(), deny: "reject:" + newID(), done: make(chan string, 1)}
@@ -1852,16 +1881,16 @@ func (a *acpPilot) offerApproval(ctx context.Context, ref acpTurnRef, conn *http
 		// The SDK restarts its numeric IDs on each pipe. Use a separate wire
 		// ID so even a stale request ID paired with a fresh option is refused.
 		p.id = `"arclet-permission:` + newID() + `"`
-		// Operator attests this launched peer renders the entire text block before selection.
-		if !complete || os.Getenv("ARCLET_ACP_WRITE_REVIEW") != "1" {
-			p.allow, options = "", options[1:]
+		// Operator attests this launched peer renders the entire review before selection.
+		params, offered := approvalCard(ref.Session, options, call.ToolCallId, review, complete, os.Getenv("ARCLET_ACP_WRITE_REVIEW") == "1")
+		if params == nil {
+			cancel()
+			return nil
 		}
-		// This door uses the ACP plain-text content block, never editor FS or diff actions.
-		p.params, _ = json.Marshal(map[string]any{"sessionId": ref.Session, "options": options, "toolCall": map[string]any{
-			"toolCallId": call.ToolCallId, "title": review.title, "content": []any{map[string]any{
-				"type": "content", "content": map[string]string{"type": "text", "text": review.text},
-			}},
-		}})
+		p.params = params
+		if !offered {
+			p.allow = ""
+		}
 	} else {
 		var inert map[string]string
 		_ = json.Unmarshal(v.Review, &inert)
