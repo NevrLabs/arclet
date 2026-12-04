@@ -494,3 +494,25 @@ func TestScheduleTwoIdenticalCreates(t *testing.T) {
 }
 
 func ptr[T any](v T) *T { return &v }
+
+// TestScheduleToolControls pins the two post-GREEN controls §6 names: a
+// redaction marker never reaches the handler, and a direct task cannot run a
+// turn-only tool.
+func TestScheduleToolControls(t *testing.T) {
+	e := scheduleToolEngine(t)
+	scheduleCall(t, e, ScheduleCreateName, fmt.Sprintf(`{"at":%q,"prompt":"[REDACTED:secret]"}`, atAhead(time.Hour)))
+	id, l := scheduleTurn(t, e, "s", "r", "remind me")
+	if _, ok := schedulePending(t, e, "s", "r"); ok {
+		t.Fatal("marked arguments parked for review")
+	}
+	must(t, l.Release(t.Context()))
+	if got := scheduleResult(t, e, id); !strings.Contains(got, "redaction_placeholder") {
+		t.Fatalf("result = %s, want redaction_placeholder", got)
+	}
+	wantEq(t, "rows", scheduleRows(t, e), 0)
+	direct, err := e.Submit(t.Context(), "s", "direct", "tool", toolInput{Tool: ScheduleCreateName,
+		Args: json.RawMessage(fmt.Sprintf(`{"at":%q,"prompt":"x"}`, atAhead(time.Hour)))})
+	must(t, err)
+	drainTurn(t, e, "s")
+	wantJSON(t, e, direct, `{"error":"unknown tool schedule_create"}`)
+}
