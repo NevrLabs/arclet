@@ -80,3 +80,12 @@ Controls that pass today and must keep passing: `TestScheduleRace`, `TestSchedul
 - **Q3 Cancel review.** Review plus prompt compare-and-swap (recommended), or a bare `{id}` with no review?
 - **Q4 Visibility.** Accept "appears on the next load, prompt rendered as a user chunk" for G12 (recommended) and schedule ACP catch-up replay with a labeled chunk next, or push `session/update` to an attached client now (needs a fresh T3 pin)?
 - **Q5 Recursion.** A fired turn may create schedules only under an explicit `approved` rule and within the cap. Ship without a guard (recommended), or stop offering `schedule_create` inside fired turns?
+
+## 10. Owner amendments v1.1 (2026-12-04, binding over §§1–9)
+
+- **A1 (Q1):** fire-time authority = the session's settings at fire time, as for a human turn. No creation-time ceiling. Ceiling deferred until an unattended session is expected to be loosened later.
+- **A2 (Q2):** opt-in `ARCLET_SCHEDULE_TOOLS=1` for one release; off keeps declarations byte-identical.
+- **A3 (Q3):** `schedule_cancel` takes `id` + `prompt`, is reviewed, and deletes only on the exact (id, session, prompt) match. A mismatch is a model-visible refusal and removes nothing.
+- **A4 (Q4):** output appears on the next `session/load`. No push and no wire change in G12. ACP catch-up replay with a labeled chunk is a later slice.
+- **A5 (Q5):** no recursion guard. A fired turn creates only under an explicit `approved` rule and within the cap of 10 per session; with no client, an `ask` expires to `approval_expired`.
+- **A6 (re-anchor):** implementation re-derives every citation on `origin/main` = `c82c6e1` (v0.18.0). On a `TextOnly` target (Responses wire) no tools are declared, so schedule tools are absent and a fired turn in such a session runs tool-less. Accepted; it needs no special case.
