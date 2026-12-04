@@ -187,48 +187,59 @@ func schedulePromptError(prompt string) error {
 	return nil
 }
 
-// AddSchedule validates, then creates the session if needed and stores the
-// schedule in one transaction, so a rejected add leaves nothing behind.
-// expr nonempty = recurring in tz; otherwise at is the one-shot fire time.
-// Validation failures wrap ErrInvalidSchedule.
-func (e *Engine) AddSchedule(ctx context.Context, session, name, prompt, expr, tz string, at *time.Time) (int64, error) {
+// scheduleTarget validates the shared schedule inputs and computes the first
+// occurrence from the gateway clock. AddSchedule keeps its CLI semantics: any
+// 5-field cron is accepted and a past `at` fires as a catch-up.
+func scheduleTarget(name, prompt, expr, tz string, at *time.Time) (string, time.Time, error) {
 	invalid := func(format string, a ...any) error {
 		return fmt.Errorf("%w: %s", ErrInvalidSchedule, fmt.Sprintf(format, a...))
 	}
 	if !validScheduleName(name) {
-		return 0, invalid("schedule name must be 1-64 letters, digits, underscores or dashes")
+		return "", time.Time{}, invalid("schedule name must be 1-64 letters, digits, underscores or dashes")
 	}
 	if err := schedulePromptError(prompt); err != nil {
-		return 0, invalid("%v", err)
+		return "", time.Time{}, invalid("%v", err)
 	}
 	if tz == "" {
 		tz = "UTC"
 	}
 	loc, err := time.LoadLocation(tz)
 	if err != nil {
-		return 0, invalid("unknown timezone %q", tz)
+		return "", time.Time{}, invalid("unknown timezone %q", tz)
 	}
 	var next time.Time
 	switch {
 	case expr != "":
 		if at != nil {
-			return 0, invalid("set either a cron expression or a time, not both")
+			return "", time.Time{}, invalid("set either a cron expression or a time, not both")
 		}
 		if len(expr) > maxCron {
-			return 0, invalid("cron expression longer than %d bytes", maxCron)
+			return "", time.Time{}, invalid("cron expression longer than %d bytes", maxCron)
 		}
 		spec, err := parseCron(expr)
 		if err != nil {
-			return 0, invalid("%v", err)
+			return "", time.Time{}, invalid("%v", err)
 		}
 		var ok bool
 		if next, ok = nextAfter(spec, loc, time.Now()); !ok {
-			return 0, invalid("cron %q never matches", expr)
+			return "", time.Time{}, invalid("cron %q never matches", expr)
 		}
 	case at != nil:
 		next = at.UTC()
 	default:
-		return 0, invalid("a schedule needs a cron expression or a time")
+		return "", time.Time{}, invalid("a schedule needs a cron expression or a time")
+	}
+	return tz, next, nil
+}
+
+// AddSchedule validates, then creates the session if needed and stores the
+// schedule in one transaction, so a rejected add leaves nothing behind.
+// expr nonempty = recurring in tz; otherwise at is the one-shot fire time.
+// Validation failures wrap ErrInvalidSchedule.
+func (e *Engine) AddSchedule(ctx context.Context, session, name, prompt, expr, tz string, at *time.Time) (int64, error) {
+	tz, next, err := scheduleTarget(name, prompt, expr, tz, at)
+	if err != nil {
+		return 0, err
 	}
 	var id int64
 	err = pgx.BeginFunc(ctx, e.Pool, func(tx pgx.Tx) error {
@@ -283,6 +294,20 @@ func (e *Engine) SetSchedule(ctx context.Context, id int64, enabled bool) error 
 
 func (e *Engine) DeleteSchedule(ctx context.Context, id int64) error {
 	tag, err := e.Pool.Exec(ctx, `DELETE FROM arclet_core.schedule WHERE id=$1`, id)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNoSchedule
+	}
+	return nil
+}
+
+// DeleteSessionSchedule removes one row only on an exact (id, session, prompt)
+// match, so a model cannot remove another session's schedule and a
+// misremembered prompt removes nothing. Occurrences already admitted still run.
+func (e *Engine) DeleteSessionSchedule(ctx context.Context, session string, id int64, prompt string) error {
+	tag, err := e.Pool.Exec(ctx, `DELETE FROM arclet_core.schedule WHERE id=$1 AND session_id=$2 AND prompt=$3`, id, session, prompt)
 	if err != nil {
 		return err
 	}

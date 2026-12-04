@@ -116,10 +116,23 @@ func TestScheduleToolsBehindFlag(t *testing.T) {
 func TestScheduleToolsFlagRefusesOtherValues(t *testing.T) {
 	for _, value := range []string{"", "yes", "2"} {
 		t.Run(value, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
 			t.Setenv("ARCLET_SCHEDULE_TOOLS", value)
 			t.Setenv("ARCLET_HOME", doctorHome(t))
 			stepMust(t, secrets.InitKey(os.Getenv("ARCLET_HOME")))
-			err := serveGateway(t.Context(), &engine.Engine{}, modelCatalog{}, false)
+			pool, err := engine.Connect(ctx, doctorTestDB(t, true), engine.DefaultLimits)
+			stepMust(t, err)
+			defer pool.Close()
+			done := make(chan error, 1)
+			go func() { done <- serveGateway(ctx, &engine.Engine{Pool: pool}, modelCatalog{}, false) }()
+			select {
+			case err = <-done:
+			case <-time.After(5 * time.Second):
+				cancel()
+				<-done
+				t.Fatalf("startup accepted ARCLET_SCHEDULE_TOOLS=%q", value)
+			}
 			if err == nil || !strings.Contains(err.Error(), "ARCLET_SCHEDULE_TOOLS must be 0 or 1") {
 				t.Fatalf("ARCLET_SCHEDULE_TOOLS=%q: %v", value, err)
 			}

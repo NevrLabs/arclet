@@ -509,11 +509,18 @@ type Tool struct {
 	Schema           json.RawMessage
 	ValidateArgs     func(json.RawMessage) bool // before JSONB storage and again before execution
 	InvalidArgsReply string                     // optional JSON refusal; defaults by registry origin
+	InvalidArgsWhy   ArgsRefusal                // optional per-call refinement of that refusal
+	AlwaysAsk        bool                       // managed local tool that needs review in every mode
 	TurnOnly         bool                       // cannot run as a standalone task
 	ReplyLimit       int                        // encoded turn reply bytes; zero uses the reservation
 	MCPNoReplay      bool                       // HTTP has no durable operation key at the peer
 	Scope            string                     // stable identity of the authority behind this registration
 }
+
+// ArgsRefusal narrows InvalidArgsReply for one call: the JSON refusal the
+// model sees when ValidateArgs rejected it for a reason it can act on, or ""
+// to keep the tool's default.
+type ArgsRefusal func(json.RawMessage) string
 
 func (t Tool) replay() string {
 	if t.Replay == "safe" {
@@ -626,7 +633,12 @@ type toolInput struct {
 const interruptedResult = `{"note": "may have partially run", "interrupted": true}` // jsonb output
 const mcpInvalidArguments = `{"error":"mcp_invalid_arguments"}`
 
-func (t Tool) invalidArgsReply(mcp bool) string {
+func (t Tool) invalidArgsReply(mcp bool, args json.RawMessage) string {
+	if t.InvalidArgsWhy != nil {
+		if reply := t.InvalidArgsWhy(args); reply != "" {
+			return reply
+		}
+	}
 	if t.InvalidArgsReply != "" {
 		return t.InvalidArgsReply
 	}
@@ -694,7 +706,7 @@ func (l *Lease) runTool(ctx context.Context, t *task) (Outcome, error) {
 	validArgs := !allowed || tool.ValidateArgs == nil || tool.ValidateArgs(in.Args)
 	var storedVer int
 	var storedReplay string
-	var running, replay, sameIntent, ask bool
+	var running, replay, sameIntent, ask, scheduled bool
 	var refusal string
 	// Authorize and commit the intent at the same fence as Stop and rule edits.
 	err := l.Commit(ctx, func(tx pgx.Tx) error {
@@ -725,6 +737,12 @@ func (l *Lease) runTool(ctx context.Context, t *task) (Outcome, error) {
 			allowed = decision == ToolApproved || decision == ToolAsk
 			// A later grant never removes a review required by the model's offer.
 			ask = decision == ToolAsk || strings.HasPrefix(in.Authority, askOffer)
+			if ask && t.phase == 0 {
+				// A fired turn has no client to answer a review (B6).
+				if scheduled, err = firedRoot(ctx, tx, t.id); err != nil {
+					return err
+				}
+			}
 		}
 		if (mcp || scoped && shell == nil) && allowed && validArgs {
 			err = tx.QueryRow(ctx, `SELECT tool_version, replay, tool=$2 AND args=$3::jsonb AND op_key=$4
@@ -792,10 +810,13 @@ func (l *Lease) runTool(ctx context.Context, t *task) (Outcome, error) {
 		}
 		return Done(map[string]string{"error": "unknown tool " + in.Tool}), nil
 	} else if !validArgs {
-		return Done(json.RawMessage(tool.invalidArgsReply(mcp))), nil
+		return Done(json.RawMessage(tool.invalidArgsReply(mcp, in.Args))), nil
 	} else if refusal != "" {
 		return Done(map[string]string{"error": refusal}), nil
 	} else if ask && t.phase == 0 {
+		if scheduled {
+			return Done(map[string]string{"error": approvalUnavailable}), nil
+		}
 		return toolCallWait(in), nil
 	}
 	if ctx.Err() != nil {
@@ -862,6 +883,16 @@ func (l *Lease) runTool(ctx context.Context, t *task) (Outcome, error) {
 		out.omission.call = in.Call
 	}
 	return out, err
+}
+
+// parkedFired reports whether this task belongs to a turn admitted by
+// FireDueSchedules: such a turn never parks for approval (B6).
+func (l *Lease) parkedFired(ctx context.Context, t *task) bool {
+	if t.parent == nil {
+		return false
+	}
+	fired, err := firedRoot(ctx, l.e.Pool, t.id)
+	return err == nil && fired
 }
 
 // Only an acknowledged fresh intent can proceed to the separate start fence.

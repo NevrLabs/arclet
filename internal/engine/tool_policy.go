@@ -98,6 +98,9 @@ func toolDecision(p sessionPolicy, name string, tool Tool, mcp bool) string {
 		return ToolApproved
 	}
 	decision := ToolApproved
+	if tool.AlwaysAsk {
+		decision = ToolAsk
+	}
 	if write && p.mode != ApprovalAcceptEdits || name == shellName || mcp && tool.replay() == "unsafe" {
 		decision = ToolAsk
 	}
@@ -107,6 +110,11 @@ func toolDecision(p sessionPolicy, name string, tool Tool, mcp bool) string {
 			return rule.Decision
 		}
 		if prefix, wildcard := strings.CutSuffix(rule.Pattern, "*"); wildcard && len(rule.Pattern) > best && strings.HasPrefix(name, prefix) {
+			// B1: a wildcard never approves a persistent, unattended authority;
+			// only an exact-named rule does. Wildcard ask and denied still apply.
+			if tool.AlwaysAsk && rule.Decision == ToolApproved {
+				continue
+			}
 			best, decision = len(rule.Pattern), rule.Decision
 		}
 	}
