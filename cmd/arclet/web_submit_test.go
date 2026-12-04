@@ -22,6 +22,7 @@ import (
 
 func TestWebChatComposer(t *testing.T) {
 	t.Setenv("ARCLET_HOME", doctorHome(t))
+	t.Setenv("ARCLET_WEB_UI", "1")
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()
 	socket, err := socketPath(false)

@@ -25,9 +25,34 @@ func (c webReadyOutput) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
+func TestWebListenerOptIn(t *testing.T) {
+	home := doctorHome(t)
+	t.Setenv("ARCLET_HOME", home)
+	for _, flag := range []string{"unset", "0", "invalid"} {
+		t.Run(flag, func(t *testing.T) {
+			t.Setenv("ARCLET_WEB_UI", flag)
+			if flag == "unset" {
+				stepMust(t, os.Unsetenv("ARCLET_WEB_UI"))
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+			defer cancel()
+			var out bytes.Buffer
+			if err := run(ctx, []string{"web", "serve"}, nil, &out); err == nil || !strings.Contains(err.Error(), "ARCLET_WEB_UI") || out.Len() != 0 {
+				t.Fatal("web serve did not refuse startup without explicit opt-in")
+			}
+			for _, name := range []string{"web.sock", "web.lock"} {
+				if _, err := os.Lstat(filepath.Join(home, name)); !os.IsNotExist(err) {
+					t.Fatalf("disabled web startup touched %s", name)
+				}
+			}
+		})
+	}
+}
+
 func TestWebCLIReadOnlyListener(t *testing.T) {
 	home := doctorHome(t)
 	t.Setenv("ARCLET_HOME", home)
+	t.Setenv("ARCLET_WEB_UI", "1")
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()
 	command := func(args ...string) (string, error) {
