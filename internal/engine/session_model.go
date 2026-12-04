@@ -22,6 +22,7 @@ type ModelTarget struct {
 	Wire, Origin  string
 	ContextTokens int
 	Opener        Model
+	TextOnly      bool // This target cannot accept tool declarations or tool calls.
 }
 
 var (
@@ -163,22 +164,22 @@ func (e *Engine) freezeSessionModel(ctx context.Context, tx pgx.Tx, session stri
 
 // turnModel resolves only the root's durable pin, never the session setting.
 // A pinned turn cannot silently fall back even if named routing is disabled.
-func (e *Engine) turnModel(input json.RawMessage) (Model, error) {
+func (e *Engine) turnModel(input json.RawMessage) (ModelTarget, error) {
 	var root map[string]json.RawMessage
 	_ = json.Unmarshal(input, &root) // historical turns may be plain JSON strings
 	raw := root["model_selection"]
 	if raw == nil && e.ModelRegistry == nil {
-		return e.Model, nil
+		return ModelTarget{Opener: e.Model}, nil
 	}
 	pin, ok := parseModelSelection(raw)
 	if e.ModelRegistry == nil || !ok {
-		return nil, ErrPinnedModelUnavailable
+		return ModelTarget{}, ErrPinnedModelUnavailable
 	}
 	target, err := e.ModelRegistry.Lookup(ModelChoice{pin.ProviderID, pin.ModelID})
 	if err != nil || target.Opener == nil || target.Wire != pin.Wire || target.Origin != pin.Origin {
-		return nil, ErrPinnedModelUnavailable
+		return ModelTarget{}, ErrPinnedModelUnavailable
 	}
-	return target.Opener, nil
+	return target, nil
 }
 
 func parseModelSelection(raw json.RawMessage) (modelSelection, bool) {

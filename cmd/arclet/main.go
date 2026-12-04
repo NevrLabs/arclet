@@ -451,13 +451,12 @@ func listProviderSecrets(ctx context.Context, pool *pgxpool.Pool, out io.Writer)
 }
 
 func databaseCommand(ctx context.Context, cmd string) error {
-	_, named := os.LookupEnv("ARCLET_MODELS")
-	named = named && cmd == "serve"
-	if named {
-		for _, name := range []string{"ARCLET_ENDPOINT", "ARCLET_MODEL", "ARCLET_PROVIDER_SECRET"} {
-			if _, set := os.LookupEnv(name); set {
-				return errors.New("ARCLET_MODELS is mutually exclusive with ARCLET_ENDPOINT, ARCLET_MODEL, and ARCLET_PROVIDER_SECRET")
-			}
+	var named bool
+	if cmd == "serve" {
+		var err error
+		named, err = namedModelMode()
+		if err != nil {
+			return err
 		}
 	}
 	var window int

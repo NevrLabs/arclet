@@ -156,23 +156,45 @@ func doctorChecks(ctx context.Context) []check {
 		}
 	}
 
-	// Provider endpoint/model and the plaintext-secret rule (shared with serve).
-	client, name, err := providerCheck()
-	info := ""
-	if err == nil {
-		info = "model " + client.Model
-	}
-	add("provider", info, err)
+	if named, err := namedModelMode(); named {
+		var catalog modelCatalog
+		if err == nil {
+			if home == "" || pool == nil {
+				err = errSkipped
+			} else {
+				_, catalog, err = loadModelCatalog(ctx, pool, home)
+			}
+		}
+		if err != nil {
+			add("provider", "", err)
+			add("provider secret", "", errSkipped)
+		} else {
+			models := 0
+			for _, provider := range catalog.Providers {
+				models += len(provider.Models)
+			}
+			add("provider", fmt.Sprintf("%d providers, %d models, default %s/%s", len(catalog.Providers), models, catalog.Default.Provider, catalog.Default.Model), nil)
+			add("provider secret", "checked with named catalog", nil)
+		}
+	} else {
+		// Legacy endpoint, model and plaintext-secret rules are shared with serve.
+		client, name, err := providerCheck()
+		info := ""
+		if err == nil {
+			info = "model " + client.Model
+		}
+		add("provider", info, err)
 
-	// The stored provider secret must match this endpoint and decrypt.
-	switch {
-	case err != nil || (name != "" && (pool == nil || key == nil)):
-		add("provider secret", "", errSkipped)
-	case name == "":
-		add("provider secret", "not set", nil)
-	default:
-		_, err := secrets.Resolve(ctx, pool, key, name, client.Endpoint, plaintextSecretAllowed())
-		add("provider secret", name+" bound", err)
+		// The stored provider secret must match this endpoint and decrypt.
+		switch {
+		case err != nil || (name != "" && (pool == nil || key == nil)):
+			add("provider secret", "", errSkipped)
+		case name == "":
+			add("provider secret", "not set", nil)
+		default:
+			_, err := secrets.Resolve(ctx, pool, key, name, client.Endpoint, plaintextSecretAllowed())
+			add("provider secret", name+" bound", err)
+		}
 	}
 
 	// Gateway: socket present and answering GET /sessions.

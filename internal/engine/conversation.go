@@ -1080,10 +1080,11 @@ func (e *Engine) SubmitPartsWithCandidate(ctx context.Context, session, requestI
 }
 
 func (l *Lease) runTurn(ctx context.Context, t *task) error {
-	opener, err := l.e.turnModel(t.input)
+	target, err := l.e.turnModel(t.input)
 	if err != nil {
 		return l.finish(ctx, t, Done(map[string]string{"error": err.Error()}), nil)
 	}
+	opener := target.Opener
 	profile := l.e.turnInputProfile()
 	skill, ok := checkedSkillSnapshot(t.input)
 	if !ok {
@@ -1297,18 +1298,23 @@ func (l *Lease) runTurn(ctx context.Context, t *task) error {
 			return err
 		}
 	}
-	rules, err := sessionToolRules(ctx, l.e.Pool, l.Session)
-	if err != nil {
-		return err
-	}
-	decls, offered := l.e.toolDecls(ctx, l.Session, snapshot.WriteAllowed, rules)
-	declareEditor, err := l.checkEditorDeclaration(ctx, t)
-	if err != nil {
-		return err
+	var decls []any
+	var offered map[string]string
+	var declaredEditor bool
+	if !target.TextOnly {
+		rules, err := sessionToolRules(ctx, l.e.Pool, l.Session)
+		if err != nil {
+			return err
+		}
+		decls, offered = l.e.toolDecls(ctx, l.Session, snapshot.WriteAllowed, rules)
+		declareEditor, err := l.checkEditorDeclaration(ctx, t)
+		if err != nil {
+			return err
+		}
+		// Live authority is rechecked before constructing the outbound request.
+		declaredEditor = declareEditor && l.editorDeclarationCurrent(ctx, t.id)
 	}
 	ordinaryDecls := len(decls)
-	// Live authority is rechecked before constructing the outbound request.
-	declaredEditor := declareEditor && l.editorDeclarationCurrent(ctx, t.id)
 	if declaredEditor {
 		decls = append(decls, toolDeclaration(editorToolName, "Read the editor's orchestration capabilities.",
 			json.RawMessage(`{"type":"object","properties":{},"additionalProperties":false}`)))

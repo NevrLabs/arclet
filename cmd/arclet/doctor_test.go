@@ -96,6 +96,8 @@ func pinDoctorEnv(t *testing.T, home string) {
 	t.Helper()
 	t.Setenv("ARCLET_HOME", home)
 	t.Setenv("ARCLET_DSN", "")
+	t.Setenv("ARCLET_MODELS", "")
+	stepMust(t, os.Unsetenv("ARCLET_MODELS"))
 	t.Setenv("ARCLET_ENDPOINT", "")
 	t.Setenv("ARCLET_MODEL", "")
 	t.Setenv("ARCLET_PROVIDER_SECRET", "")

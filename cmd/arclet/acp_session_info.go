@@ -194,19 +194,29 @@ func readSessionStatus(w http.ResponseWriter, r *http.Request, e *engine.Engine)
 		http.Error(w, "invalid session status request", http.StatusBadRequest)
 		return
 	}
+	ctx := r.Context()
 	used, size := e.ContextUsage(session)
-	tools, err := e.SessionToolCount(r.Context(), session)
+	var effective *engine.ModelChoice
+	if e.ModelRegistry != nil {
+		var err error
+		_, effective, err = e.SessionModel(ctx, session)
+		if err != nil {
+			http.Error(w, "cannot read session status", http.StatusServiceUnavailable)
+			return
+		}
+	}
+	tools, err := e.SessionToolCount(ctx, session, effective)
 	if err != nil {
 		http.Error(w, "cannot read session status", http.StatusServiceUnavailable)
 		return
 	}
-	mode, path, err := e.SessionWorkspaceStatus(r.Context(), session)
+	mode, path, err := e.SessionWorkspaceStatus(ctx, session)
 	if err != nil {
 		http.Error(w, "cannot read session status", http.StatusServiceUnavailable)
 		return
 	}
 	status := sessionStatus{Used: used, Size: size, Tools: tools, WorkspaceMode: mode, WorkspacePath: path}
-	if _, effective, err := e.SessionModel(r.Context(), session); err == nil && effective != nil {
+	if effective != nil {
 		status.Model = effective.ProviderID + ":" + effective.ModelID
 	}
 	w.Header().Set("Content-Type", "application/json")

@@ -1508,11 +1508,12 @@ func (l *Lease) runCompaction(ctx context.Context, t *task) error {
 		if err := tx.QueryRow(ctx, `SELECT input FROM arclet_core.task WHERE id=$1`, in.Root).Scan(&input); err != nil {
 			return err
 		}
-		opener, err = l.e.turnModel(input)
+		target, err := l.e.turnModel(input)
 		if err != nil {
 			reason = err.Error()
 			return nil
 		}
+		opener = target.Opener
 		pairs, prior, reason, err = l.compactionBatch(ctx, tx, in)
 		if err != nil || reason != "" {
 			return err
