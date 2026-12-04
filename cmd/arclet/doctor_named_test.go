@@ -3,6 +3,7 @@ package main
 import (
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -48,6 +49,23 @@ func TestDoctorNamedResponses(t *testing.T) {
 		c := findCheck(t, doctorChecks(t.Context()), "provider")
 		if err := databaseCommand(t.Context(), "serve"); c.err == nil || err == nil || c.err.Error() != err.Error() || !strings.Contains(err.Error(), "mutually exclusive") {
 			t.Fatal("doctor and serve did not agree on the mode conflict")
+		}
+	})
+	t.Run("database-unreachable", func(t *testing.T) {
+		bound := strings.Replace(raw, `"models":`, `"secret_name":"fixture","models":`, 1)
+		path := filepath.Join(home, "bound-models.json")
+		stepMust(t, os.WriteFile(path, []byte(bound), 0600))
+		t.Setenv("ARCLET_MODELS", path)
+		t.Setenv("ARCLET_DSN", "postgres://arclet@/none?sslmode=disable&host="+url.QueryEscape(filepath.Join(home, "missing")))
+		checks := doctorChecks(t.Context())
+		if c := findCheck(t, checks, "database"); c.err == nil || c.err == errSkipped {
+			t.Fatalf("database check did not report the outage: %+v", c)
+		}
+		if c := findCheck(t, checks, "provider"); c.err != errSkipped {
+			t.Errorf("provider check after database failure = %v, want skipped", c.err)
+		}
+		if c := findCheck(t, checks, "provider secret"); c.err != errSkipped {
+			t.Errorf("provider secret check after database failure = %v, want skipped", c.err)
 		}
 	})
 	t.Run("invalid catalog", func(t *testing.T) {

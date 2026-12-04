@@ -35,7 +35,7 @@ func TestResponsesGateway(t *testing.T) {
 	sink := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
 		redirects.Add(1)
 	}))
-	defer sink.Close()
+	t.Cleanup(sink.Close)
 	complete := make(chan struct{})
 	peer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		n := posts.Add(1)
@@ -69,7 +69,7 @@ func TestResponsesGateway(t *testing.T) {
 		}
 		fmt.Fprint(w, `data: {"type":"response.completed","response":{"status":"completed","output":[{"type":"message","role":"assistant","status":"completed","content":[{"type":"output_text","text":"pong"}]}]}}`+"\n\n")
 	}))
-	defer peer.Close()
+	t.Cleanup(peer.Close)
 
 	catalog := filepath.Join(home, "models.json")
 	stepMust(t, os.WriteFile(catalog, fmt.Appendf(nil, `{"default":{"provider":"direct","model":"fixture"},"providers":[{"id":"direct","wire":"openai-responses","base_url":%q,"secret_name":"fixture","models":[{"id":"fixture","label":"Fixture","context_tokens":8192}]}]}`, peer.URL+"/v1"), 0600))
@@ -77,29 +77,35 @@ func TestResponsesGateway(t *testing.T) {
 	stepMust(t, databaseCommand(t.Context(), "init"))
 	stepMust(t, secretsCommand(t.Context(), []string{"set", "fixture", "--origin", peer.URL}, strings.NewReader(token), io.Discard))
 
-	ctx, cancel := context.WithCancel(t.Context())
-	done := make(chan struct{})
-	var serveErr error
-	go func() {
-		defer close(done)
-		serveErr = databaseCommand(ctx, "serve")
-	}()
-	defer func() { cancel(); <-done; stepMust(t, serveErr) }()
-	path, err := socketPath(false)
-	stepMust(t, err)
-	stepWait(t, "Responses gateway socket", func() bool {
-		select {
-		case <-done:
-			t.Fatal("gateway stopped before listening:", serveErr)
-		default:
-		}
-		conn, err := net.Dial("unix", path)
-		if err != nil {
-			return false
-		}
-		conn.Close()
-		return true
-	})
+	start := func() func() {
+		t.Helper()
+		ctx, cancel := context.WithCancel(t.Context())
+		done := make(chan struct{})
+		var serveErr error
+		go func() {
+			defer close(done)
+			serveErr = databaseCommand(ctx, "serve")
+		}()
+		stop := func() { cancel(); <-done; stepMust(t, serveErr) }
+		t.Cleanup(stop)
+		path, err := socketPath(false)
+		stepMust(t, err)
+		stepWait(t, "gateway socket", func() bool {
+			select {
+			case <-done:
+				t.Fatal("gateway stopped before listening:", serveErr)
+			default:
+			}
+			conn, err := net.Dial("unix", path)
+			if err != nil {
+				return false
+			}
+			conn.Close()
+			return true
+		})
+		return stop
+	}
+	stop := start()
 	client, err := gatewayClient()
 	stepMust(t, err)
 	defer client.CloseIdleConnections()
@@ -153,5 +159,27 @@ func TestResponsesGateway(t *testing.T) {
 	})
 	if saved.State != "done" || saved.Error != "openai: HTTP 307" || saved.Text != "" || posts.Load() != 2 || redirects.Load() != 0 {
 		t.Fatalf("redirect did not settle as HTTP 307 without an answer: state=%s posts=%d redirects=%d", saved.State, posts.Load(), redirects.Load())
+	}
+
+	var status sessionStatus
+	call(http.MethodGet, "/session/pilot/status", "", http.StatusOK, &status)
+	if status.Model != "direct:fixture" || status.Tools != 0 {
+		t.Errorf("Responses session status: model=%q tools=%d, want direct:fixture and zero tools", status.Model, status.Tools)
+	}
+
+	stop()
+	client.CloseIdleConnections()
+	stepMust(t, os.Unsetenv("ARCLET_MODELS"))
+	t.Setenv("ARCLET_ENDPOINT", peer.URL+"/v1/chat/completions")
+	t.Setenv("ARCLET_MODEL", "fixture")
+	start()
+	call(http.MethodPost, "/session/legacy/workspace", fmt.Sprintf(`{"cwd":%q}`, home), http.StatusOK, new(workspaceStatus))
+	status = sessionStatus{}
+	call(http.MethodGet, "/session/legacy/status", "", http.StatusOK, &status)
+	if status.Model != "" || status.Tools <= 0 {
+		t.Errorf("legacy session status: model=%q tools=%d, want no named model and a positive tool count", status.Model, status.Tools)
+	}
+	if posts.Load() != 2 {
+		t.Error("status checks sent a provider request")
 	}
 }
