@@ -1,0 +1,260 @@
+package engine
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/NevrLabs/arclet/internal/memory"
+)
+
+// Implementation-review fixes (REQUIRED 1, 2, 3, 5). Each arm pins one guard
+// at the level that now owns it: the approval publication boundary, the
+// delegated-admission edge, the new-row branch and the argument validator.
+
+// TestScheduleFiredTurnMemoryRefused is REQUIRED 1's blocker: the standing
+// memory producer parks through its own path, so the boundary itself must
+// refuse, not each caller.
+func TestScheduleFiredTurnMemoryRefused(t *testing.T) {
+	ctx := t.Context()
+	e := newEngine(t, newDB(t), "sched-memory", fastLimits())
+	home := t.TempDir()
+	must(t, os.Chmod(home, 0700))
+	must(t, e.BindStandingMemory(ctx, home, func() bool { return true }))
+	must(t, e.RegisterScheduleTools())
+	must(t, e.CreateSession(ctx, "s"))
+	const seeded = `[{"id":"42","kind":"memory","text":"old target"}]`
+	_, err := e.Pool.Exec(ctx, `UPDATE arclet_core.standing_memory SET revision=1, entries=$1::jsonb`, seeded)
+	must(t, err)
+	id, err := e.AddSchedule(ctx, "s", "cli", "sched probe", "", "UTC", ptr(time.Now().Add(-time.Minute)))
+	must(t, err)
+	scheduleCall(t, e, memory.ToolName, `{"action":"replace","kind":"memory","match":"target","text":"updated"}`)
+	wantEq(t, "admitted", fireNow(t, e, id), 1)
+	drainTurn(t, e, "s")
+	root := q[int64](t, e, `SELECT task_id FROM arclet_core.submission WHERE request_id LIKE 'sched-%'`)
+	wantEq(t, "sleeping tasks", q[int](t, e, `SELECT count(*) FROM arclet_core.task WHERE state='sleeping'`), 0)
+	wantEq(t, "approval descriptors", q[int](t, e, `SELECT count(*) FROM arclet_core.task WHERE checkpoint ? 'approval'`), 0)
+	wantEq(t, "intents", scheduleIntents(t, e), 0)
+	wantEq(t, "memory unchanged", q[bool](t, e, `SELECT revision=1 AND entries=$1::jsonb FROM arclet_core.standing_memory`, seeded), true)
+	wantEq(t, "refusal", q[bool](t, e, `SELECT result::text LIKE '%approval unavailable in a scheduled turn%' FROM arclet_core.task
+		WHERE parent_id=$1 AND kind='tool'`, root), true)
+	wantEq(t, "root completed", q[string](t, e, `SELECT state FROM arclet_core.task WHERE id=$1`, root), "done")
+}
+
+// TestScheduleApprovalOriginFailsClosed is REQUIRED 1's read-failure arm: the
+// origin lookup runs in the publication transaction and a failure never
+// publishes a wait.
+func TestScheduleApprovalOriginFailsClosed(t *testing.T) {
+	e, root, _ := newWorkspaceWriteTestEngine(t, true, func(context.Context, string, string) error { return nil })
+	must(t, e.RegisterScheduleTools())
+	must(t, e.CreateSession(t.Context(), "s"))
+	_, err := e.SetSessionApprovalMode(t.Context(), "s", "ask")
+	must(t, err)
+	id, err := e.AddSchedule(t.Context(), "s", "cli", "sched probe", "", "UTC", ptr(time.Now().Add(-time.Minute)))
+	must(t, err)
+	e.firedLookup = func(context.Context, contextQuery, int64) (bool, error) {
+		return false, errors.New("origin read failed")
+	}
+	scheduleCall(t, e, "write_file", `{"path":"note.txt","content":"scheduled"}`)
+	wantEq(t, "admitted", fireNow(t, e, id), 1)
+	drainTurn(t, e, "s")
+	if _, err := os.Stat(filepath.Join(root, "note.txt")); !os.IsNotExist(err) {
+		t.Fatalf("an unattended write applied while the origin read failed: %v", err)
+	}
+	wantEq(t, "sleeping tasks", q[int](t, e, `SELECT count(*) FROM arclet_core.task WHERE state='sleeping'`), 0)
+	wantEq(t, "approval descriptors", q[int](t, e, `SELECT count(*) FROM arclet_core.task WHERE checkpoint ? 'approval'`), 0)
+	wantEq(t, "refusal", q[bool](t, e, `SELECT result::text LIKE '%approval unavailable in a scheduled turn%' FROM arclet_core.task
+		WHERE parent_id=(SELECT task_id FROM arclet_core.submission WHERE request_id LIKE 'sched-%') AND kind='tool'`), true)
+}
+
+// TestScheduleApprovalWaitForHumanTurn is the matching control: an ordinary
+// turn still parks, descriptor and all.
+func TestScheduleApprovalWaitForHumanTurn(t *testing.T) {
+	e, _, _ := newWorkspaceWriteTestEngine(t, true, func(context.Context, string, string) error { return nil })
+	must(t, e.RegisterScheduleTools())
+	must(t, e.CreateSession(t.Context(), "s"))
+	_, err := e.SetSessionApprovalMode(t.Context(), "s", "ask")
+	must(t, err)
+	scheduleCall(t, e, "write_file", `{"path":"note.txt","content":"human"}`)
+	_, l := scheduleTurn(t, e, "s", "r", "write it")
+	if _, ok := schedulePending(t, e, "s", "r"); !ok {
+		t.Fatal("a human turn did not park for review")
+	}
+	must(t, l.Release(t.Context()))
+}
+
+// TestScheduleFiredDelegationRefused is REQUIRED 2: a fired root cannot open
+// new admissions, so no unattended chain escapes provenance. session_read stays.
+func TestScheduleFiredDelegationRefused(t *testing.T) {
+	newDelegationEngine := func(t *testing.T) *Engine {
+		e := scheduleToolEngine(t)
+		must(t, e.RegisterSessionTools(func(string) (string, bool) { return "", false }))
+		return e
+	}
+	fire := func(t *testing.T, e *Engine, session, tool, args string) int64 {
+		t.Helper()
+		id, err := e.AddSchedule(t.Context(), session, "cli", "sched probe", "", "UTC", ptr(time.Now().Add(-time.Minute)))
+		must(t, err)
+		scheduleCall(t, e, tool, args)
+		wantEq(t, "admitted", fireNow(t, e, id), 1)
+		drainTurn(t, e, session)
+		return q[int64](t, e, `SELECT task_id FROM arclet_core.submission WHERE request_id LIKE 'sched-%'`)
+	}
+	t.Run("session_start", func(t *testing.T) {
+		e := newDelegationEngine(t)
+		root := fire(t, e, "s", sessionStart, `{"prompt":"child work"}`)
+		wantEq(t, "descendant sessions", q[int](t, e, `SELECT count(*) FROM arclet_core.session WHERE parent_id='s'`), 0)
+		wantEq(t, "refusal", q[bool](t, e, `SELECT result::text LIKE '%schedule unavailable%' FROM arclet_core.task WHERE parent_id=$1 AND kind='tool'`, root), true)
+	})
+	t.Run("session_send", func(t *testing.T) {
+		e := newDelegationEngine(t)
+		must(t, e.CreateSession(t.Context(), "kid"))
+		_, err := e.Pool.Exec(t.Context(), `UPDATE arclet_core.session SET parent_id='s' WHERE id='kid'`)
+		must(t, err)
+		root := fire(t, e, "s", sessionSend, `{"session":"kid","prompt":"more work"}`)
+		wantEq(t, "delegated admissions", q[int](t, e, `SELECT count(*) FROM arclet_core.submission WHERE session_id='kid'`), 0)
+		wantEq(t, "refusal", q[bool](t, e, `SELECT result::text LIKE '%schedule unavailable%' FROM arclet_core.task WHERE parent_id=$1 AND kind='tool'`, root), true)
+	})
+	t.Run("session_read", func(t *testing.T) {
+		e := newDelegationEngine(t)
+		must(t, e.CreateSession(t.Context(), "kid"))
+		_, err := e.Pool.Exec(t.Context(), `UPDATE arclet_core.session SET parent_id='s' WHERE id='kid'`)
+		must(t, err)
+		root := fire(t, e, "s", sessionRead, `{"session":"kid"}`)
+		wantEq(t, "read refused", q[bool](t, e, `SELECT result::text LIKE '%schedule unavailable%' FROM arclet_core.task WHERE parent_id=$1 AND kind='tool'`, root), false)
+	})
+	t.Run("human controls", func(t *testing.T) {
+		e := newDelegationEngine(t)
+		scheduleCall(t, e, sessionStart, `{"prompt":"child work"}`)
+		_, l := scheduleTurn(t, e, "s", "r", "delegate")
+		must(t, l.Release(t.Context()))
+		wantEq(t, "human descendant", q[int](t, e, `SELECT count(*) FROM arclet_core.session WHERE parent_id='s'`), 1)
+		kid := q[string](t, e, `SELECT id FROM arclet_core.session WHERE parent_id='s'`)
+		scheduleCall(t, e, sessionSend, fmt.Sprintf(`{"session":%q,"prompt":"more work"}`, kid))
+		_, l = scheduleTurn(t, e, "s", "r2", "send more")
+		must(t, l.Release(t.Context()))
+		wantEq(t, "human delegation", q[int](t, e, `SELECT count(*) FROM arclet_core.submission WHERE session_id=$1`, kid), 1)
+	})
+}
+
+// TestScheduleCreateRefusedWhenAsk is REQUIRED 2's B3 precedence: an offered
+// create in a fired turn says "schedule unavailable" whatever the offer says.
+func TestScheduleCreateRefusedWhenAsk(t *testing.T) {
+	for _, tc := range []struct{ name, pattern, decision string }{
+		{"default", "", ""},
+		{"wildcard ask", "*", ToolAsk},
+		{"exact approved", ScheduleCreateName, ToolApproved},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := scheduleToolEngine(t)
+			if tc.pattern != "" {
+				scheduleRule(t, e, "s", tc.pattern, tc.decision)
+			}
+			id, err := e.AddSchedule(t.Context(), "s", "cli", "sched probe", "", "UTC", ptr(time.Now().Add(-time.Minute)))
+			must(t, err)
+			scheduleCall(t, e, ScheduleCreateName, fmt.Sprintf(`{"at":%q,"prompt":"next"}`, atAhead(time.Hour)))
+			wantEq(t, "admitted", fireNow(t, e, id), 1)
+			drainTurn(t, e, "s")
+			root := q[int64](t, e, `SELECT task_id FROM arclet_core.submission WHERE request_id LIKE 'sched-%'`)
+			wantEq(t, "rows", scheduleRows(t, e), 1)
+			wantEq(t, "sleeping tasks", q[int](t, e, `SELECT count(*) FROM arclet_core.task WHERE state='sleeping'`), 0)
+			wantEq(t, "refusal", q[bool](t, e, `SELECT result::text LIKE '%schedule unavailable%' FROM arclet_core.task WHERE parent_id=$1 AND kind='tool'`, root), true)
+		})
+	}
+}
+
+// TestScheduleCreateReplayAfterFloorCloses is REQUIRED 3: an authorized
+// readback of an existing row is not a fresh time-relative admission.
+func TestScheduleCreateReplayAfterFloorCloses(t *testing.T) {
+	install := func(e *Engine) { must(t, e.RegisterScheduleTools()) }
+	t.Run("approved replay returns the row", func(t *testing.T) {
+		ctx, dsn := t.Context(), newDB(t)
+		a := newEngine(t, dsn, "before", fastLimits())
+		install(a)
+		must(t, a.CreateSession(ctx, "s"))
+		scheduleRule(t, a, "s", ScheduleCreateName, ToolApproved)
+		scheduleCall(t, a, ScheduleCreateName, fmt.Sprintf(`{"at":%q,"prompt":"buy milk"}`, atAhead(61*time.Second)))
+		root, err := a.SubmitTurn(ctx, "s", "r", "remind me", "")
+		must(t, err)
+		l, err := a.Acquire(ctx, "s")
+		must(t, err)
+		p, err := l.pick(ctx)
+		if err != nil || p == nil || p.id != root {
+			t.Fatalf("root turn not picked: %v %+v", err, p)
+		}
+		must(t, l.runAdmission(ctx, p))
+		p, err = l.pick(ctx)
+		if p == nil || p.kind != "tool" {
+			t.Fatal("no tool child to dispatch")
+		}
+		_, err = l.runTool(ctx, p) // intent and row committed; result lost
+		must(t, err)
+		wantEq(t, "rows before replay", scheduleRows(t, a), 1)
+		name := q[string](t, a, `SELECT name FROM arclet_core.schedule`)
+		for i := range 9 {
+			_, err := a.AddSchedule(ctx, "s", fmt.Sprintf("c%d", i), "seeded", "0 8 * * *", "UTC", nil)
+			must(t, err)
+		}
+		wantEq(t, "rows at the cap", scheduleRows(t, a), 10)
+		time.Sleep(2 * time.Second) // the 60s floor closes
+		expire(t, a, "s")
+		a = newEngine(t, dsn, "after", fastLimits())
+		install(a)
+		l, err = a.Acquire(ctx, "s")
+		must(t, err)
+		must(t, l.Drive(ctx))
+		must(t, l.Release(ctx))
+		wantEq(t, "rows after replay", scheduleRows(t, a), 10)
+		if got := rawResult(t, a, root); !strings.Contains(got, name) {
+			t.Fatalf("replay = %s, want the original row %q", got, name)
+		}
+	})
+	t.Run("allow_once lost result stays interrupted", func(t *testing.T) {
+		ctx, dsn := t.Context(), newDB(t)
+		a := newEngine(t, dsn, "before", fastLimits())
+		install(a)
+		must(t, a.CreateSession(ctx, "s"))
+		scheduleCall(t, a, ScheduleCreateName, fmt.Sprintf(`{"at":%q,"prompt":"buy milk"}`, atAhead(time.Hour)))
+		_, l := scheduleTurn(t, a, "s", "r", "remind me")
+		d := scheduleDecide(t, a, "s", "r", "allow_once")
+		p, err := l.pick(ctx)
+		if err != nil || p == nil || p.kind != "tool" || p.id != d.Task {
+			t.Fatalf("approved child not picked: %v %+v", err, p)
+		}
+		_, err = l.runTool(ctx, p) // the row commits; the result is lost
+		must(t, err)
+		wantEq(t, "rows before replay", scheduleRows(t, a), 1)
+		expire(t, a, "s")
+		a = newEngine(t, dsn, "after", fastLimits())
+		install(a)
+		l, err = a.Acquire(ctx, "s")
+		must(t, err)
+		must(t, l.Drive(ctx))
+		must(t, l.Release(ctx))
+		wantEq(t, "rows after replay", scheduleRows(t, a), 1)
+		wantEq(t, "interrupted", q[bool](t, a, `SELECT result = $1::jsonb FROM arclet_core.task WHERE id=$2`, interruptedResult, d.Task), true)
+	})
+}
+
+// TestScheduleSlashPromptRefused is REQUIRED 5: a model cannot schedule a
+// session command; the operator CLI keeps accepting one.
+func TestScheduleSlashPromptRefused(t *testing.T) {
+	e := scheduleToolEngine(t)
+	scheduleCall(t, e, ScheduleCreateName, fmt.Sprintf(`{"at":%q,"prompt":"/remember buy milk"}`, atAhead(time.Hour)))
+	id, l := scheduleTurn(t, e, "s", "r", "remind me")
+	if _, ok := schedulePending(t, e, "s", "r"); ok {
+		t.Fatal("a command prompt parked for review")
+	}
+	must(t, l.Release(t.Context()))
+	if got := scheduleResult(t, e, id); !strings.Contains(got, "invalid schedule arguments") {
+		t.Fatalf("result = %s, want invalid schedule arguments", got)
+	}
+	wantEq(t, "rows", scheduleRows(t, e), 0)
+	_, err := e.AddSchedule(t.Context(), "s", "cli-slash", "/remember buy milk", "0 8 * * *", "UTC", nil)
+	must(t, err)
+	wantEq(t, "CLI row", scheduleRows(t, e), 1)}

@@ -252,6 +252,15 @@ func scheduleOpKey(key string) (string, int64, bool) {
 	return session, n, true
 }
 
+// fired reports whether the root turn that admitted taskID was submitted by
+// FireDueSchedules. Engines may override the read (test seam).
+func (e *Engine) fired(ctx context.Context, q contextQuery, taskID int64) (bool, error) {
+	if e.firedLookup != nil {
+		return e.firedLookup(ctx, q, taskID)
+	}
+	return firedRoot(ctx, q, taskID)
+}
+
 // firedRoot reports whether the root turn that admitted this tool child was
 // submitted by FireDueSchedules: its request ID starts with "sched-" (B3, B6).
 func firedRoot(ctx context.Context, q contextQuery, task int64) (bool, error) {
@@ -284,7 +293,7 @@ func (e *Engine) addToolSchedule(ctx context.Context, in scheduleInsert) (int64,
 		if err := lockSessionAdmission(ctx, tx, in.Session); err != nil {
 			return err
 		}
-		fired, err := firedRoot(ctx, tx, in.ToolTask)
+		fired, err := e.fired(ctx, tx, in.ToolTask)
 		if err != nil {
 			return err
 		}

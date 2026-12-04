@@ -739,7 +739,7 @@ func (l *Lease) runTool(ctx context.Context, t *task) (Outcome, error) {
 			ask = decision == ToolAsk || strings.HasPrefix(in.Authority, askOffer)
 			if ask && t.phase == 0 {
 				// A fired turn has no client to answer a review (B6).
-				if scheduled, err = firedRoot(ctx, tx, t.id); err != nil {
+				if scheduled, err = l.e.fired(ctx, tx, t.id); err != nil {
 					return err
 				}
 			}
@@ -891,7 +891,7 @@ func (l *Lease) parkedFired(ctx context.Context, t *task) bool {
 	if t.parent == nil {
 		return false
 	}
-	fired, err := firedRoot(ctx, l.e.Pool, t.id)
+	fired, err := l.e.fired(ctx, l.e.Pool, t.id)
 	return err == nil && fired
 }
 

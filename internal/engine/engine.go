@@ -107,6 +107,9 @@ type WorkspaceBinding struct {
 	Mount string
 }
 
+// firedLookupFunc reads whether a task's root turn is scheduler-fired.
+type firedLookupFunc func(context.Context, contextQuery, int64) (bool, error)
+
 type Engine struct {
 	Pool          *pgxpool.Pool
 	Runtime       string
@@ -156,6 +159,7 @@ type Engine struct {
 	beforeSubmitCommit func()            // pause inside Submit after the new rows are written
 	afterSignalLock    func()            // pause inside Signal after the task row lock
 	afterPickLock      func()            // pause inside pick after the task row lock
+	firedLookup        firedLookupFunc   // override the fired-origin read
 	beforeCheckpoint   func()            // pause before a stream checkpoint commit
 	streamTick         func()            // top of each stream-loop iteration, before its clock sample
 	afterCommitPublish func()            // a checkpoint result was handed to the stream loop
