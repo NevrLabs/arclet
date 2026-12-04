@@ -69,8 +69,32 @@ func planHTTPFixture(t *testing.T, maxConns int) (*engine.Engine, *http.Client) 
 	return e, client
 }
 
-// seedPlanTurn stores one committed root turn plus optional tool children.
+// seedPlanChild stores one direct tool child of the seeded turn.
+func seedPlanChild(t *testing.T, pool *pgxpool.Pool, session string, root int64, tool, state, result, args string) {
+	t.Helper()
+	ctx := t.Context()
+	var id int64
+	stepMust(t, pool.QueryRow(ctx, `INSERT INTO arclet_core.task(session_id,parent_id,kind,state,input,result)
+		VALUES($1,$2,'tool',$3,jsonb_build_object('tool',$4::text,'args',$5::jsonb),$6::jsonb)
+		RETURNING id`, session, root, state, tool, args, result).Scan(&id))
+	_, err := pool.Exec(ctx, `INSERT INTO arclet_core.attempt(task_id,attempt_no,runtime_id,lease_generation,state)
+		VALUES($1,1,'seed',0,'done')`, id)
+	stepMust(t, err)
+}
+
+// seedPlanTurn stores one committed root turn plus optional accepted children.
 func seedPlanTurn(t *testing.T, pool *pgxpool.Pool, session, request string, children ...[2]string) {
+	t.Helper()
+	seedPlanRoot(t, pool, session, request, func(root int64) {
+		for _, child := range children {
+			seedPlanChild(t, pool, session, root, child[0], "done", `{"ok":true}`, child[1])
+		}
+	})
+}
+
+// seedPlanRoot stores the session and its committed root turn, then lets the
+// caller seed children.
+func seedPlanRoot(t *testing.T, pool *pgxpool.Pool, session, request string, children func(root int64)) int64 {
 	t.Helper()
 	ctx := t.Context()
 	_, err := pool.Exec(ctx, `INSERT INTO arclet_core.session(id) VALUES($1)`, session)
@@ -82,12 +106,8 @@ func seedPlanTurn(t *testing.T, pool *pgxpool.Pool, session, request string, chi
 	_, err = pool.Exec(ctx, `INSERT INTO arclet_core.submission(session_id,request_id,payload_hash,task_id)
 		VALUES($1,$2,sha256('seed'),$3)`, session, request, root)
 	stepMust(t, err)
-	for _, child := range children {
-		_, err = pool.Exec(ctx, `INSERT INTO arclet_core.task(session_id,parent_id,kind,state,input,result)
-			VALUES($1,$2,'tool','done',jsonb_build_object('tool',$3::text,'args',$4::jsonb),'{"ok":true}'::jsonb)`,
-			session, root, child[0], child[1])
-		stepMust(t, err)
-	}
+	children(root)
+	return root
 }
 
 func planOf(t *testing.T, client *http.Client, session string) []engine.PlanEntry {
@@ -151,6 +171,38 @@ func TestACPPlanDropsInvalidData(t *testing.T) {
 	stepMust(t, exchange(t.Context(), client, http.MethodGet, "http://arclet/session/s/bad/live", nil, &live))
 	if live.State != "done" || live.Text != seedPlanText || len(live.Plan) != 0 {
 		t.Fatalf("invalid plan damaged the live turn: %+v", live)
+	}
+}
+
+// A cancelled, interrupted or unsettled child never becomes the plan, and one
+// session's plan never leaks into another session or root.
+func TestACPPlanIgnoresUnsettledChildren(t *testing.T) {
+	e, client := planHTTPFixture(t, 0)
+	seedPlanRoot(t, e.Pool, "a", "root-a", func(root int64) {
+		seedPlanChild(t, e.Pool, "a", root, "update_plan", "done", `{"ok":true}`, seedPlanArgs)
+		// Newer, but never settled: it must not replace the accepted plan.
+		seedPlanChild(t, e.Pool, "a", root, "update_plan", "waiting", `{}`, seedPlanBad)
+		seedPlanChild(t, e.Pool, "a", root, "update_plan", "done", `{"cancelled":true}`, seedPlanBad)
+		seedPlanChild(t, e.Pool, "a", root, "update_plan", "faulted", `{"error":"expired"}`, seedPlanBad)
+	})
+	seedPlanRoot(t, e.Pool, "b", "root-b", func(root int64) {
+		seedPlanChild(t, e.Pool, "b", root, "update_plan", "done", `{"cancelled":true}`, seedPlanArgs)
+		seedPlanChild(t, e.Pool, "b", root, "update_plan", "faulted", `{"note":"may have partially run","interrupted":true}`, seedPlanArgs)
+	})
+	if got := planOf(t, client, "a"); len(got) != 2 || got[0].Content != "Read the brief" {
+		t.Fatalf("session a plan = %+v", got)
+	}
+	if got := planOf(t, client, "b"); len(got) != 0 {
+		t.Fatalf("session b plan = %+v", got)
+	}
+	var live liveTurn
+	stepMust(t, exchange(t.Context(), client, http.MethodGet, "http://arclet/session/a/root-a/live", nil, &live))
+	if len(live.Plan) != 2 || live.Plan[0].Content != "Read the brief" {
+		t.Fatalf("live plan for root-a = %+v", live.Plan)
+	}
+	stepMust(t, exchange(t.Context(), client, http.MethodGet, "http://arclet/session/b/root-b/live", nil, &live))
+	if len(live.Plan) != 0 {
+		t.Fatalf("live plan for root-b = %+v", live.Plan)
 	}
 }
 

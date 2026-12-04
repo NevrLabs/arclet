@@ -24,7 +24,7 @@ func UpdatePlan() engine.Tool {
 	return engine.Tool{
 		Version:     1,
 		Replay:      "safe", // re-running only re-stores the same plan
-		Description: "Replace the session plan with the full task list. Send every entry on each call; mark the current entry in_progress and finished ones completed.",
+		Description: "Replace the session plan with the full task list; send every entry on each call. The whole argument JSON must stay under 16 KiB, and content is limited to 500 bytes, not characters.",
 		Schema:      json.RawMessage(updatePlanSchema),
 		Scope:       "arclet:update_plan/v1",
 		TurnOnly:    true,

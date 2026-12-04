@@ -96,7 +96,7 @@ func newWorkspaceACP(t *testing.T) *workspaceACPFixture {
 				if !offered {
 					t.Error("run_tests was not offered in legacy configuration")
 				}
-			case "plan", "plan replace", "plan bad":
+			case "plan", "plan replace", "plan bad", "plan large":
 				name = "update_plan"
 				switch prompt {
 				case "plan":
@@ -106,6 +106,8 @@ func newWorkspaceACP(t *testing.T) *workspaceACPFixture {
 					args = `{"entries":[{"content":"Ship it","status":"pending","priority":"low"}]}`
 				case "plan bad":
 					args = `{"entries":[{"content":"Bad","status":"done"}],"extra":true}`
+				case "plan large":
+					args = largePlanArgs(29)
 				}
 				offered := false
 				for _, d := range req.Tools {

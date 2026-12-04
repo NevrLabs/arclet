@@ -96,7 +96,7 @@ func TestWorkspaceUndo(t *testing.T) {
 			switch scenario {
 			case "restore_and_card":
 				must(t, pgx.BeginTxFunc(ctx, e.Pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
-					cards, err := e.ReadToolCards(ctx, tx, session, "r1", rootTask, true)
+					cards, _, err := e.ReadToolCards(ctx, tx, session, "r1", rootTask, true)
 					must(t, err)
 					wantEq(t, "tool card count", len(cards), 1)
 					card := cards[0]

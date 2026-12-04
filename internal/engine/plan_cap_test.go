@@ -31,8 +31,9 @@ func TestPlanToolFitsUnderDeclarationCap(t *testing.T) {
 			fixtures++
 		}
 	}
-	// 31 ordinary fixtures + the editor reservation is the pre-G13 exact cap.
-	addFixtures(31)
+	// 30 ordinary fixtures + the editor reservation + one MCP declaration is
+	// the pre-G13 exact cap: without the plan tool, 32.
+	addFixtures(30)
 	e.Tools[PlanToolName] = fixturePlanTool(&runs)
 	mcp := map[string]Tool{"mcp_fixture": schemaTool("safe", func(context.Context, json.RawMessage, string) (any, error) {
 		runs++
@@ -54,17 +55,16 @@ func TestPlanToolFitsUnderDeclarationCap(t *testing.T) {
 	}
 	// The source still dispatches at the cap.
 	e.Model = &toolModel{step: oneRound(callJSON("c", "mcp_fixture", "{}"))}
-	id, err := e.SubmitTurn(ctx, "s", "r", "probe", "")
+	_, err = e.SubmitTurn(ctx, "s", "r", "probe", "")
 	must(t, err)
 	l, err := e.Acquire(ctx, "s")
 	must(t, err)
 	must(t, l.Drive(ctx))
 	must(t, l.Release(ctx))
 	wantEq(t, "mcp calls", runs, 1)
-	_ = id
 
 	// One free slot: the plan is offered exactly once.
-	delete(e.Tools, "fixture_30")
+	delete(e.Tools, "fixture_29")
 	decls, offered = e.toolDecls(ctx, "s", false, rules)
 	wantEq(t, "declarations with one free slot", len(decls), 32)
 	wantEq(t, "plan offers", countName(decls, PlanToolName), 1)

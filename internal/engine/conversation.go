@@ -209,7 +209,11 @@ func (e *Engine) toolDecls(ctx context.Context, session string, memoryAllowed bo
 	mcp := e.mcpSnapshot()
 	names := slices.AppendSeq(slices.Collect(maps.Keys(e.Tools)), maps.Keys(mcp))
 	slices.Sort(names)
+	plan := e.planOffered()
 	for _, name := range names {
+		if name == PlanToolName && !plan {
+			continue // no free slot: never displace an existing declaration
+		}
 		t, fromMCP := mcp[name]
 		if !fromMCP {
 			t, _ = e.builtinTool(name)

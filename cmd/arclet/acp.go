@@ -79,6 +79,7 @@ type acpSession struct {
 	editorOffered     bool // usable only after loading clears on the open response write
 	editorToken       string
 	stopEditor        context.CancelFunc
+	plan              string // last plan displayed on this ACP session
 }
 
 type acpStopResult struct {
@@ -901,13 +902,14 @@ func (a *acpPilot) loadSession(ctx context.Context, params json.RawMessage) (any
 			return nil, acp.NewInternalError("Session history replay interrupted; reopen on a fresh connection")
 		}
 	}
-	// ACP plans are session state, not transcript: replay the latest one once.
-	// Like the context meter, a missing plan is advisory and never fails load.
+	// ACP plans are session state, not transcript: replay the latest one once,
+	// after history and title. Like the context meter, a missing or invalid
+	// plan is advisory and never fails load.
 	var plan struct {
 		Entries []engine.PlanEntry `json:"entries"`
 	}
-	if err := exchange(work, a.client, http.MethodGet, "http://arclet/session/"+string(req.SessionID)+"/plan", nil, &plan); err == nil && len(plan.Entries) != 0 {
-		if err := a.sessionUpdate(work, req.SessionID, acp.UpdatePlan(acpPlanEntries(plan.Entries)...)); err != nil {
+	if err := exchange(work, a.client, http.MethodGet, "http://arclet/session/"+string(req.SessionID)+"/state/plan", nil, &plan); err == nil {
+		if err := a.announcePlan(work, req.SessionID, plan.Entries); err != nil {
 			return nil, acp.NewInternalError("Session history replay interrupted; reopen on a fresh connection")
 		}
 	}
@@ -1409,6 +1411,32 @@ func acpPlanEntries(entries []engine.PlanEntry) []acp.PlanEntry {
 	return out
 }
 
+// announcePlan emits a plan once per distinct content on this ACP session,
+// across turns, load and approval recovery. Invalid data is dropped.
+// ponytail: a plan is state, not an event log. The latest committed plan per
+// poll is emitted, so an intermediate plan that lives shorter than one poll
+// may be skipped.
+func (a *acpPilot) announcePlan(ctx context.Context, session acp.SessionId, entries []engine.PlanEntry) error {
+	if !engine.ValidPlan(entries) {
+		return nil
+	}
+	body, err := json.Marshal(entries)
+	if err != nil {
+		return err
+	}
+	a.mu.Lock()
+	state := a.sessions[session]
+	seen := state != nil && state.plan == string(body)
+	if state != nil && !seen {
+		state.plan = string(body)
+	}
+	a.mu.Unlock()
+	if seen {
+		return nil
+	}
+	return a.sessionUpdate(ctx, session, acp.UpdatePlan(acpPlanEntries(entries)...))
+}
+
 func (a *acpPilot) stream(ctx context.Context, session acp.SessionId, base, request string, editor context.Context, token string, admitted bool) (turn, error) {
 	ref := acpTurnRef{Session: session, Request: request}
 	var approval *acpApprovalWatch
@@ -1425,7 +1453,6 @@ func (a *acpPilot) streamTurn(ctx context.Context, ref acpTurnRef, base string, 
 	session, request := ref.Session, ref.Request
 	update := func(u acp.SessionUpdate) error { return a.sessionUpdate(ctx, session, u) }
 	cards := make(acpToolCards)
-	var plan string
 	if recovered, ok := replayedToolCards.LoadAndDelete(acpCardHandoff{a, ref}); ok {
 		cards = recovered.(acpToolCards)
 	}
@@ -1483,19 +1510,10 @@ func (a *acpPilot) streamTurn(ctx context.Context, ref acpTurnRef, base string, 
 		if err := cards.emit(live, update); err != nil {
 			return turn{}, err
 		}
-		// ACP replaces the whole plan. Announce a plan this turn published once;
-		// a poll that observes nothing new stays silent.
-		if len(live.Plan) != 0 {
-			body, err := json.Marshal(live.Plan)
-			if err != nil {
-				return turn{}, err
-			}
-			if string(body) != plan {
-				plan = string(body)
-				if err := update(acp.UpdatePlan(acpPlanEntries(live.Plan)...)); err != nil {
-					return turn{}, err
-				}
-			}
+		// ACP replaces the whole plan; only a change is projected, before the
+		// turn's final reply.
+		if err := a.announcePlan(ctx, session, live.Plan); err != nil {
+			return turn{}, err
 		}
 		delta, reset := cursor.update(live)
 		if reset && live.State != "cancelled" {

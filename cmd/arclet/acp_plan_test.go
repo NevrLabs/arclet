@@ -2,6 +2,8 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
+	"net/http"
 	"reflect"
 	"strings"
 	"testing"
@@ -146,5 +148,116 @@ func TestACPPlanRefusesInvalidEntries(t *testing.T) {
 	}
 	if n := successfulPlanCalls(f, session); n != 1 {
 		t.Fatalf("plan after refusal stored %d accepted calls; want 1", n)
+	}
+}
+
+// largePlanArgs builds a plan just under the shared 16 KiB argument ceiling.
+func largePlanArgs(entries int) string {
+	item := `{"content":"` + strings.Repeat("a", 500) + `","status":"pending"}`
+	items := make([]string, entries)
+	for i := range items {
+		items[i] = item
+	}
+	args := `{"entries":[` + strings.Join(items, ",") + `]}`
+	if len(args) < 15<<10 || len(args) >= 16<<10 {
+		panic("large plan fixture is not near the wire ceiling")
+	}
+	return args
+}
+
+// A plan is state: identical content is never re-emitted on this connection,
+// a change is, and only every distinct plan reaches the client.
+func TestACPPlanEmitsEachDistinctPlanOnce(t *testing.T) {
+	f := newWorkspaceACP(t)
+	client, _ := f.start()
+	p := connectACPPeer(t, f.ctx, client)
+	session := f.open(p, 2, f.defaultRoot).Result.SessionID
+
+	first := []planEntryFrame{
+		{Content: "Read the brief", Status: "completed", Priority: "medium"},
+		{Content: "Implement the projection", Status: "in_progress", Priority: "high"},
+	}
+	if got := planUpdates(t, planPrompt(f, p, 3, session, "plan")[1:]); len(got) != 1 || !reflect.DeepEqual(got[0], first) {
+		t.Fatalf("first turn plan = %v", got)
+	}
+	same := planPrompt(f, p, 4, session, "plan")
+	if got := planUpdates(t, same[1:]); len(got) != 0 {
+		t.Fatalf("identical plan was re-emitted: %v", got)
+	}
+	if !strings.Contains(string(same[0]), `"stopReason":"end_turn"`) {
+		t.Fatalf("deduplicated turn did not finish: %s", same[0])
+	}
+	third := []planEntryFrame{{Content: "Ship it", Status: "pending", Priority: "low"}}
+	if got := planUpdates(t, planPrompt(f, p, 5, session, "plan replace")[1:]); len(got) != 1 || !reflect.DeepEqual(got[0], third) {
+		t.Fatalf("changed plan = %v", got)
+	}
+
+	// A fresh connection replays history, title, then the latest plan once.
+	q := connectACPPeer(t, f.ctx, client)
+	q.write(map[string]any{"jsonrpc": "2.0", "id": 3, "method": "session/load",
+		"params": map[string]string{"sessionId": session, "cwd": f.defaultRoot}})
+	loaded := q.until(3)
+	if !strings.Contains(string(loaded[0]), `"arclet.dev/loadedSession"`) {
+		t.Fatalf("load failed: %s", loaded[0])
+	}
+	if got := planUpdates(t, loaded[1:]); len(got) != 1 || !reflect.DeepEqual(got[0], third) {
+		t.Fatalf("load plan = %v", got)
+	}
+	text, planAt := -1, -1
+	for i, u := range sessionUpdates(t, loaded[1:]) {
+		switch u.Params.Update.Kind {
+		case "agent_message_chunk":
+			text = i
+		case "plan":
+			planAt = i
+		}
+	}
+	if text < 0 || planAt <= text {
+		t.Fatalf("load order: text at %d, plan at %d", text, planAt)
+	}
+	// The loaded session does not replay the same plan again on its next turn.
+	if got := planUpdates(t, planPrompt(f, q, 4, session, "plan")[1:]); len(got) != 0 {
+		t.Fatalf("identical plan replayed after load: %v", got)
+	}
+}
+
+// A failed auxiliary plan read never fails load or the committed reply.
+func TestACPPlanLoadSurvivesPlanFailure(t *testing.T) {
+	f := newWorkspaceACP(t)
+	client, _ := f.start()
+	p := connectACPPeer(t, f.ctx, client)
+	session := f.open(p, 2, f.defaultRoot).Result.SessionID
+	planPrompt(f, p, 3, session, "plan")
+
+	broken := &http.Client{Transport: tuiRoundTripper(func(r *http.Request) (*http.Response, error) {
+		if strings.HasSuffix(r.URL.Path, "/state/plan") {
+			return nil, errors.New("plan route unavailable")
+		}
+		return client.Transport.RoundTrip(r)
+	})}
+	q := connectACPPeer(t, f.ctx, broken)
+	q.write(map[string]any{"jsonrpc": "2.0", "id": 3, "method": "session/load",
+		"params": map[string]string{"sessionId": session, "cwd": f.defaultRoot}})
+	loaded := q.until(3)
+	if !strings.Contains(string(loaded[0]), `"arclet.dev/loadedSession"`) {
+		t.Fatalf("load failed on an advisory plan read: %s", loaded[0])
+	}
+	if got := planUpdates(t, loaded[1:]); len(got) != 0 {
+		t.Fatalf("a failed plan read emitted a plan: %v", got)
+	}
+	if updates := sessionUpdates(t, loaded[1:]); len(updates) == 0 {
+		t.Fatal("load replayed no history")
+	}
+}
+
+// A plan near the 16 KiB argument ceiling still reaches the model's tool call.
+func TestACPPlanWireCeiling(t *testing.T) {
+	f := newWorkspaceACP(t)
+	client, _ := f.start()
+	p := connectACPPeer(t, f.ctx, client)
+	session := f.open(p, 2, f.defaultRoot).Result.SessionID
+	got := planUpdates(t, planPrompt(f, p, 3, session, "plan large")[1:])
+	if len(got) != 1 || len(got[0]) != 29 || len(got[0][0].Content) != 500 {
+		t.Fatalf("near-ceiling plan = %d updates, %d entries", len(got), len(got[0]))
 	}
 }

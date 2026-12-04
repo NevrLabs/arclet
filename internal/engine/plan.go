@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -35,7 +37,7 @@ func PlanEntries(raw json.RawMessage) ([]PlanEntry, bool) {
 		return nil, false
 	}
 	var items []json.RawMessage
-	if json.Unmarshal(fields["entries"], &items) != nil || len(items) < 1 || len(items) > PlanEntriesMax {
+	if json.Unmarshal(fields["entries"], &items) != nil {
 		return nil, false
 	}
 	entries := make([]PlanEntry, len(items))
@@ -52,20 +54,38 @@ func PlanEntries(raw json.RawMessage) ([]PlanEntry, bool) {
 			}
 		}
 		entry := PlanEntry{Priority: "medium"}
-		if !InputString(fields["content"], &entry.Content) || entry.Content == "" || len(entry.Content) > PlanContentBytes {
+		if !InputString(fields["content"], &entry.Content) {
 			return nil, false
 		}
-		if !InputString(fields["status"], &entry.Status) || !onePlanStatus(entry.Status) {
+		if !InputString(fields["status"], &entry.Status) {
 			return nil, false
 		}
 		if priority, present := fields["priority"]; present {
-			if !InputString(priority, &entry.Priority) || !onePlanPriority(entry.Priority) {
+			if !InputString(priority, &entry.Priority) {
 				return nil, false
 			}
 		}
 		entries[i] = entry
 	}
+	if !ValidPlan(entries) {
+		return nil, false
+	}
 	return entries, true
+}
+
+// ValidPlan applies the same rules to already-decoded entries, so a route that
+// forwards plan data never emits a status, priority or size ACP cannot render.
+func ValidPlan(entries []PlanEntry) bool {
+	if len(entries) < 1 || len(entries) > PlanEntriesMax {
+		return false
+	}
+	for _, entry := range entries {
+		if entry.Content == "" || len(entry.Content) > PlanContentBytes || !utf8.ValidString(entry.Content) ||
+			strings.ContainsRune(entry.Content, 0) || !onePlanStatus(entry.Status) || !onePlanPriority(entry.Priority) {
+			return false
+		}
+	}
+	return true
 }
 
 func onePlanStatus(status string) bool {
@@ -76,15 +96,24 @@ func onePlanPriority(priority string) bool {
 	return priority == "high" || priority == "medium" || priority == "low"
 }
 
-// Plan reads the plan from the durable tool ledger: the arguments of the
-// newest completed update_plan call. A non-zero root limits it to the calls of
-// that turn, so a turn only announces the plan it published.
-func (e *Engine) Plan(ctx context.Context, session string, root int64) ([]PlanEntry, error) {
+// planAccepted reads the tool's own success envelope.
+func planAccepted(result json.RawMessage) bool {
+	fields, ok := InputFields(result)
+	if !ok || len(fields) != 1 {
+		return false
+	}
+	var accepted bool
+	return json.Unmarshal(fields["ok"], &accepted) == nil && accepted
+}
+
+// SessionPlan reads the latest accepted plan in the session. Turn snapshots
+// derive their plan from the tool children they already read.
+func (e *Engine) SessionPlan(ctx context.Context, session string) ([]PlanEntry, error) {
 	var raw []byte
 	err := e.Pool.QueryRow(ctx, `SELECT input->'args' FROM arclet_core.task
-		WHERE session_id=$1 AND ($2=0 OR parent_id=$2) AND parent_id IS NOT NULL
-		AND kind='tool' AND state='done' AND input->>'tool'=$3 AND result->>'ok'='true'
-		ORDER BY id DESC LIMIT 1`, session, root, PlanToolName).Scan(&raw)
+		WHERE session_id=$1 AND parent_id IS NOT NULL AND kind='tool' AND state='done'
+		AND input->>'tool'=$2 AND result->>'ok'='true'
+		ORDER BY id DESC LIMIT 1`, session, PlanToolName).Scan(&raw)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}

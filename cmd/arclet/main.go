@@ -1093,7 +1093,7 @@ func serveGateway(ctx context.Context, e *engine.Engine, catalog modelCatalog, b
 	mux.HandleFunc("GET /session/{session}/history/page", func(w http.ResponseWriter, r *http.Request) {
 		readHistoryPage(w, r, e)
 	})
-	mux.HandleFunc("GET /session/{session}/plan", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("GET /session/{session}/state/plan", func(w http.ResponseWriter, r *http.Request) {
 		readSessionPlan(w, r, e)
 	})
 	mux.HandleFunc("GET /session/{session}/{request}/live", func(w http.ResponseWriter, r *http.Request) {
@@ -1703,7 +1703,7 @@ func readSessionPlan(w http.ResponseWriter, r *http.Request, e *engine.Engine) {
 		http.Error(w, "invalid session plan request", http.StatusBadRequest)
 		return
 	}
-	entries, err := e.Plan(r.Context(), session, 0)
+	entries, err := e.SessionPlan(r.Context(), session)
 	if err != nil {
 		http.Error(w, "cannot read session plan", http.StatusServiceUnavailable)
 		return
@@ -1884,10 +1884,7 @@ func readLive(w http.ResponseWriter, r *http.Request, e *engine.Engine, editors 
 		turnReadError(w, r, err)
 		return
 	}
-	live.Tools, err = e.ReadToolCards(ctx, tx, session, request, root, os.Getenv("ARCLET_ACP_DIFFS") != "0")
-	if err == nil {
-		live.Plan, err = e.Plan(ctx, session, root)
-	}
+	live.Tools, live.Plan, err = e.ReadToolCards(ctx, tx, session, request, root, os.Getenv("ARCLET_ACP_DIFFS") != "0")
 	if err == nil {
 		err = tx.Commit(ctx)
 	}

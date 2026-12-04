@@ -355,7 +355,7 @@ func TestSessionWorkspaceApprovalRefusesDrift(t *testing.T) {
 		t.Error("approval granted after root drift")
 	}
 	must(t, pgx.BeginFunc(ctx, e.Pool, func(tx pgx.Tx) error {
-		cards, err := e.ReadToolCards(ctx, tx, "a", "r", id, true)
+		cards, _, err := e.ReadToolCards(ctx, tx, "a", "r", id, true)
 		must(t, err)
 		wantEq(t, "display-only edit card count", len(cards), 1)
 		for _, card := range cards {
