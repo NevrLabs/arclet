@@ -107,6 +107,9 @@ type WorkspaceBinding struct {
 	Mount string
 }
 
+// firedLookupFunc reads whether a task's root turn is scheduler-fired.
+type firedLookupFunc func(context.Context, contextQuery, int64) (bool, error)
+
 type Engine struct {
 	Pool          *pgxpool.Pool
 	Runtime       string
@@ -156,6 +159,7 @@ type Engine struct {
 	beforeSubmitCommit func()            // pause inside Submit after the new rows are written
 	afterSignalLock    func()            // pause inside Signal after the task row lock
 	afterPickLock      func()            // pause inside pick after the task row lock
+	firedLookup        firedLookupFunc   // override the fired-origin read
 	beforeCheckpoint   func()            // pause before a stream checkpoint commit
 	streamTick         func()            // top of each stream-loop iteration, before its clock sample
 	afterCommitPublish func()            // a checkpoint result was handed to the stream loop
@@ -1417,6 +1421,15 @@ func (l *Lease) finishAttempt(ctx context.Context, t *task, out Outcome, extra f
 		case outSleep:
 			wait := t.phase + 1
 			if out.signal == approvalSignal {
+				// The one place an approval wait is published, so the one place
+				// a fired turn is refused: it has no client to answer (B6).
+				refusal, refused, err := l.publicationRefusal(ctx, tx, t, in)
+				if err != nil {
+					return err
+				}
+				if refused {
+					return finishDone(ctx, tx, t.id, t.parent, refusal.result)
+				}
 				if err := l.publishApproval(ctx, tx, t, &out); err != nil {
 					return err
 				}
@@ -1464,6 +1477,40 @@ func (l *Lease) finishEditorAttempt(ctx context.Context, tx pgx.Tx, t *task) err
 		return ErrFenced
 	}
 	return nil
+}
+
+// publicationRefusal settles a call that would publish an approval wait. The
+// origin read runs in a savepoint of this transaction: a statement error rolls
+// back only the savepoint, so the refusal and the parent wake still commit
+// (F1). A known fired turn gets B6, and schedule_create B3's literal. Arguments
+// that went stale while the call waited for its first review never park (F3).
+func (l *Lease) publicationRefusal(ctx context.Context, tx pgx.Tx, t *task, in toolInput) (Outcome, bool, error) {
+	sp, err := tx.Begin(ctx)
+	if err != nil {
+		return Outcome{}, false, err
+	}
+	fired, err := l.e.fired(ctx, sp, t.id)
+	if err != nil {
+		// A savepoint that cannot roll back is infrastructure, not a refusal.
+		if rerr := sp.Rollback(ctx); rerr != nil {
+			return Outcome{}, false, rerr
+		}
+		return Done(map[string]string{"error": approvalUnavailableFault}), true, nil
+	}
+	if err := sp.Commit(ctx); err != nil {
+		return Outcome{}, false, err
+	}
+	if fired {
+		code := approvalUnavailable
+		if in.Tool == ScheduleCreateName {
+			code = "schedule unavailable"
+		}
+		return Done(map[string]string{"error": code}), true, nil
+	}
+	if tool, known, mcp := l.e.registeredTool(in.Tool); known && tool.ValidateFresh != nil && !tool.ValidateFresh(in.Args) {
+		return Done(json.RawMessage(tool.invalidArgsReply(mcp, in.Args))), true, nil
+	}
+	return Outcome{}, false, nil
 }
 
 func taskRunning(ctx context.Context, tx pgx.Tx, id int64) (bool, error) {

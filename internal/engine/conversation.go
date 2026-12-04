@@ -1255,8 +1255,9 @@ func (l *Lease) runTurn(ctx context.Context, t *task) error {
 			closeRoot()
 			if authority := st.Offered[name]; matchesToolOffer(authority, l.e.toolAuthority(name, tool, mcp)) {
 				// Validate the original argument string before Spawn stores it as JSONB.
-				if tool.ValidateArgs != nil && !tool.ValidateArgs(json.RawMessage(c.Function.Arguments)) {
-					addReply(tool.invalidArgsReply(mcp))
+				if tool.ValidateArgs != nil && !tool.ValidateArgs(json.RawMessage(c.Function.Arguments)) ||
+					tool.ValidateFresh != nil && !tool.ValidateFresh(json.RawMessage(c.Function.Arguments)) {
+					addReply(tool.invalidArgsReply(mcp, json.RawMessage(c.Function.Arguments)))
 					continue
 				}
 				if !mcp && workspace.IsWrite(name) && c.WriteRefusal != "" {

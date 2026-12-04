@@ -508,12 +508,20 @@ type Tool struct {
 	Description      string
 	Schema           json.RawMessage
 	ValidateArgs     func(json.RawMessage) bool // before JSONB storage and again before execution
+	ValidateFresh    func(json.RawMessage) bool // cheap pre-review check; skipped on replay
 	InvalidArgsReply string                     // optional JSON refusal; defaults by registry origin
+	InvalidArgsWhy   ArgsRefusal                // optional per-call refinement of that refusal
+	AlwaysAsk        bool                       // managed local tool that needs review in every mode
 	TurnOnly         bool                       // cannot run as a standalone task
 	ReplyLimit       int                        // encoded turn reply bytes; zero uses the reservation
 	MCPNoReplay      bool                       // HTTP has no durable operation key at the peer
 	Scope            string                     // stable identity of the authority behind this registration
 }
+
+// ArgsRefusal narrows InvalidArgsReply for one call: the JSON refusal the
+// model sees when ValidateArgs rejected it for a reason it can act on, or ""
+// to keep the tool's default.
+type ArgsRefusal func(json.RawMessage) string
 
 func (t Tool) replay() string {
 	if t.Replay == "safe" {
@@ -626,12 +634,19 @@ type toolInput struct {
 const interruptedResult = `{"note": "may have partially run", "interrupted": true}` // jsonb output
 const mcpInvalidArguments = `{"error":"mcp_invalid_arguments"}`
 
-func (t Tool) invalidArgsReply(mcp bool) string {
-	if t.InvalidArgsReply != "" {
-		return t.InvalidArgsReply
-	}
+func (t Tool) invalidArgsReply(mcp bool, args json.RawMessage) string {
+	// A peer's invalid call never echoes its arguments, whatever refiner a
+	// local registration carries.
 	if mcp {
 		return mcpInvalidArguments
+	}
+	if t.InvalidArgsWhy != nil {
+		if reply := t.InvalidArgsWhy(args); reply != "" {
+			return reply
+		}
+	}
+	if t.InvalidArgsReply != "" {
+		return t.InvalidArgsReply
 	}
 	return `{"error":"invalid arguments"}`
 }
@@ -792,7 +807,7 @@ func (l *Lease) runTool(ctx context.Context, t *task) (Outcome, error) {
 		}
 		return Done(map[string]string{"error": "unknown tool " + in.Tool}), nil
 	} else if !validArgs {
-		return Done(json.RawMessage(tool.invalidArgsReply(mcp))), nil
+		return Done(json.RawMessage(tool.invalidArgsReply(mcp, in.Args))), nil
 	} else if refusal != "" {
 		return Done(map[string]string{"error": refusal}), nil
 	} else if ask && t.phase == 0 {

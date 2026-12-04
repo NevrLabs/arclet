@@ -195,6 +195,11 @@ func (e *Engine) RegisterSessionTools(skill func(string) (string, bool)) error {
 			if name == sessionRead {
 				return e.readChild(ctx, caller, args)
 			}
+			// A fired turn never opens a new admission: one unattended
+			// approval would otherwise buy an unbounded chain (B3 lineage).
+			if fired, err := e.fired(ctx, e.Pool, n); err != nil || fired {
+				return nil, ErrScheduleUnavailable
+			}
 			return e.submitChild(ctx, caller, callDigest(key)[:32], name, args, skill)
 		}
 		e.Tools[name] = tool

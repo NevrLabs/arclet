@@ -832,6 +832,10 @@ func serveGateway(ctx context.Context, e *engine.Engine, catalog modelCatalog, b
 	if recallSet && recall != "0" && recall != "1" {
 		return errors.New("ARCLET_SESSION_SEARCH must be 0 or 1")
 	}
+	schedule, scheduleSet := os.LookupEnv("ARCLET_SCHEDULE_TOOLS")
+	if scheduleSet && schedule != "0" && schedule != "1" {
+		return errors.New("ARCLET_SCHEDULE_TOOLS must be 0 or 1")
+	}
 	if err := e.BindStandingMemory(ctx, filepath.Dir(path), func() bool { return os.Getenv("ARCLET_MEMORY_WRITE") == "1" }); err != nil {
 		return err
 	}
@@ -856,6 +860,11 @@ func serveGateway(ctx context.Context, e *engine.Engine, catalog modelCatalog, b
 		return errors.New("update_plan tool name collision")
 	}
 	e.Tools[tools.UpdatePlanName] = tools.UpdatePlan()
+	if schedule == "1" {
+		if err := e.RegisterScheduleTools(); err != nil {
+			return err
+		}
+	}
 	if recall == "1" {
 		if _, exists := e.Tools[tools.SessionSearchName]; exists {
 			return errors.New("session_search tool name collision")
