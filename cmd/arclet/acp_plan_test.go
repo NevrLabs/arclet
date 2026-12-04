@@ -136,9 +136,15 @@ func TestACPPlanRefusesInvalidEntries(t *testing.T) {
 	}
 
 	// The session still accepts a valid plan afterwards.
-	ok := []planEntryFrame{{Content: "Recovered", Status: "pending", Priority: "medium"}}
+	recovered := []planEntryFrame{
+		{Content: "Read the brief", Status: "completed", Priority: "medium"},
+		{Content: "Implement the projection", Status: "in_progress", Priority: "high"},
+	}
 	frames = planPrompt(f, p, 4, session, "plan")
-	if got := planUpdates(t, frames[1:]); len(got) != 1 || !reflect.DeepEqual(got[0], ok) {
-		t.Fatalf("plan after refusal = %v; want %v", got, ok)
+	if got := planUpdates(t, frames[1:]); len(got) != 1 || !reflect.DeepEqual(got[0], recovered) {
+		t.Fatalf("plan after refusal = %v; want %v", got, recovered)
+	}
+	if n := successfulPlanCalls(f, session); n != 1 {
+		t.Fatalf("plan after refusal stored %d accepted calls; want 1", n)
 	}
 }

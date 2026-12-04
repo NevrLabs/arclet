@@ -1797,10 +1797,10 @@ func waitLivePoll(ctx context.Context) error {
 
 type liveTurn struct {
 	turn
-	Step    int               `json:"step"`
-	Attempt int               `json:"attempt"`
-	Retried bool              `json:"retried,omitempty"`
-	Tools   []engine.ToolCard `json:"tools,omitempty"`
+	Step    int                `json:"step"`
+	Attempt int                `json:"attempt"`
+	Retried bool               `json:"retried,omitempty"`
+	Tools   []engine.ToolCard  `json:"tools,omitempty"`
 	Plan    []engine.PlanEntry `json:"plan,omitempty"`
 }
 
