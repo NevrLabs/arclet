@@ -391,7 +391,7 @@ func (e *Engine) runScheduleTool(ctx context.Context, name string, raw json.RawM
 		derived := "t-" + callDigest(opKey)[:32]
 		id, next, err := e.addToolSchedule(ctx, session, task, derived, args)
 		if err != nil {
-			if errors.Is(err, ErrScheduleLimit) || errors.Is(err, ErrScheduleUnavailable) {
+			if errors.Is(err, ErrScheduleLimit) || errors.Is(err, ErrScheduleUnavailable) || errors.Is(err, errScheduleArgs) {
 				return nil, err
 			}
 			return nil, ErrScheduleUnavailable
