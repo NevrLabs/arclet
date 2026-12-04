@@ -1840,6 +1840,24 @@ type acpPermission struct {
 	done        chan string
 }
 
+// approvalCard builds one session/request_permission frame for a full review:
+// the title is the header and the content block carries the review text.
+func approvalCard(session acp.SessionId, options []acp.PermissionOption, id acp.ToolCallId, review approvalText, complete, attest bool) (json.RawMessage, bool) {
+	card := func(options []acp.PermissionOption, title string) json.RawMessage {
+		params, _ := json.Marshal(map[string]any{"sessionId": session, "options": options, "toolCall": map[string]any{
+			"toolCallId": id, "title": title, "content": []any{map[string]any{
+				"type": "content", "content": map[string]string{"type": "text", "text": review.text},
+			}},
+		}})
+		return params
+	}
+	// The review goes in the title only once something vouches for it.
+	if complete && attest {
+		return card(options, review.title), true
+	}
+	return card(options[1:], review.title), false
+}
+
 func (a *acpPilot) offerApproval(ctx context.Context, ref acpTurnRef, conn *http.ClientConn, v approvalView) *acpPermission {
 	ctx, cancel := context.WithDeadline(ctx, v.Deadline)
 	p := &acpPermission{ctx: ctx, cancel: cancel, ref: ref, conn: conn, allow: "allow:" + newID(), deny: "reject:" + newID(), done: make(chan string, 1)}
@@ -1852,16 +1870,16 @@ func (a *acpPilot) offerApproval(ctx context.Context, ref acpTurnRef, conn *http
 		// The SDK restarts its numeric IDs on each pipe. Use a separate wire
 		// ID so even a stale request ID paired with a fresh option is refused.
 		p.id = `"arclet-permission:` + newID() + `"`
-		// Operator attests this launched peer renders the entire text block before selection.
-		if !complete || os.Getenv("ARCLET_ACP_WRITE_REVIEW") != "1" {
-			p.allow, options = "", options[1:]
+		// Operator attests this launched peer renders the entire review before selection.
+		params, offered := approvalCard(ref.Session, options, call.ToolCallId, review, complete, os.Getenv("ARCLET_ACP_WRITE_REVIEW") == "1")
+		if params == nil {
+			cancel()
+			return nil
 		}
-		// This door uses the ACP plain-text content block, never editor FS or diff actions.
-		p.params, _ = json.Marshal(map[string]any{"sessionId": ref.Session, "options": options, "toolCall": map[string]any{
-			"toolCallId": call.ToolCallId, "title": review.title, "content": []any{map[string]any{
-				"type": "content", "content": map[string]string{"type": "text", "text": review.text},
-			}},
-		}})
+		p.params = params
+		if !offered {
+			p.allow = ""
+		}
 	} else {
 		var inert map[string]string
 		_ = json.Unmarshal(v.Review, &inert)
