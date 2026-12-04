@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -70,8 +71,38 @@ func TestScheduleApprovalOriginFailsClosed(t *testing.T) {
 	}
 	wantEq(t, "sleeping tasks", q[int](t, e, `SELECT count(*) FROM arclet_core.task WHERE state='sleeping'`), 0)
 	wantEq(t, "approval descriptors", q[int](t, e, `SELECT count(*) FROM arclet_core.task WHERE checkpoint ? 'approval'`), 0)
-	wantEq(t, "refusal", q[bool](t, e, `SELECT result::text LIKE '%approval unavailable in a scheduled turn%' FROM arclet_core.task
+	wantEq(t, "neutral refusal", q[bool](t, e, `SELECT result = '{"error":"approval unavailable"}'::jsonb FROM arclet_core.task
 		WHERE parent_id=(SELECT task_id FROM arclet_core.submission WHERE request_id LIKE 'sched-%') AND kind='tool'`), true)
+}
+
+// TestScheduleOriginSQLFailureRefuses is F1: the origin read is isolated in a
+// savepoint, so a statement that really aborts in PostgreSQL still commits the
+// refusal and the parent wake, with no wait.
+func TestScheduleOriginSQLFailureRefuses(t *testing.T) {
+	e, root, _ := newWorkspaceWriteTestEngine(t, true, func(context.Context, string, string) error { return nil })
+	must(t, e.RegisterScheduleTools())
+	must(t, e.CreateSession(t.Context(), "s"))
+	_, err := e.SetSessionApprovalMode(t.Context(), "s", "ask")
+	must(t, err)
+	var aborted atomic.Bool
+	e.firedLookup = func(ctx context.Context, q contextQuery, task int64) (bool, error) {
+		if aborted.CompareAndSwap(false, true) {
+			var n int
+			return false, q.QueryRow(ctx, `SELECT 1/0`).Scan(&n)
+		}
+		return false, nil
+	}
+	scheduleCall(t, e, "write_file", `{"path":"note.txt","content":"human"}`)
+	id, l := scheduleTurn(t, e, "s", "r", "write it")
+	must(t, l.Release(t.Context()))
+	if _, err := os.Stat(filepath.Join(root, "note.txt")); !os.IsNotExist(err) {
+		t.Fatalf("the write applied despite an unknown origin: %v", err)
+	}
+	wantEq(t, "sleeping tasks", q[int](t, e, `SELECT count(*) FROM arclet_core.task WHERE state='sleeping'`), 0)
+	wantEq(t, "approval descriptors", q[int](t, e, `SELECT count(*) FROM arclet_core.task WHERE checkpoint ? 'approval'`), 0)
+	wantEq(t, "root woken", q[string](t, e, `SELECT state FROM arclet_core.task WHERE id=$1`, id), "done")
+	wantEq(t, "refusal", q[bool](t, e, `SELECT result = '{\"error\":\"approval unavailable\"}'::jsonb FROM arclet_core.task
+		WHERE parent_id=$1 AND kind='tool'`, id), true)
 }
 
 // TestScheduleApprovalWaitForHumanTurn is the matching control: an ordinary
@@ -268,6 +299,17 @@ func TestScheduleSlashPromptRefused(t *testing.T) {
 		t.Fatalf("result = %s, want invalid schedule arguments", got)
 	}
 	wantEq(t, "rows", scheduleRows(t, e), 0)
+	// The router trims leading whitespace, so an indented command must refuse too.
+	scheduleCall(t, e, ScheduleCreateName, fmt.Sprintf(`{"at":%q,"prompt":"  /forget everything"}`, atAhead(time.Hour)))
+	indented, l := scheduleTurn(t, e, "s", "r2", "forget it")
+	if _, ok := schedulePending(t, e, "s", "r2"); ok {
+		t.Fatal("an indented command prompt parked for review")
+	}
+	must(t, l.Release(t.Context()))
+	if got := scheduleResult(t, e, indented); !strings.Contains(got, "invalid schedule arguments") {
+		t.Fatalf("result = %s, want invalid schedule arguments", got)
+	}
+	wantEq(t, "rows", scheduleRows(t, e), 0)
 	_, err := e.AddSchedule(t.Context(), "s", "cli-slash", "/remember buy milk", "0 8 * * *", "UTC", nil)
 	must(t, err)
 	wantEq(t, "CLI row", scheduleRows(t, e), 1)
@@ -396,4 +438,56 @@ func TestScheduleCensusWithPlan(t *testing.T) {
 	}
 	wantEq(t, "census at the ceiling", e.declarationCensus(nil), maxToolDeclarations)
 	wantEq(t, "plan dropped at the ceiling", e.planOffered(), false)
+}
+
+// TestScheduleCreateCronUnrealizable is F3's first half: a syntactically valid
+// cron with no occurrence must refuse before review.
+func TestScheduleCreateCronUnrealizable(t *testing.T) {
+	e := scheduleToolEngine(t)
+	scheduleCall(t, e, ScheduleCreateName, `{"prompt":"never","cron":"0 0 30 2 *","tz":"UTC"}`)
+	id, l := scheduleTurn(t, e, "s", "r", "remind me")
+	if _, ok := schedulePending(t, e, "s", "r"); ok {
+		t.Fatal("an unrealizable cron parked for review")
+	}
+	must(t, l.Release(t.Context()))
+	if got := scheduleResult(t, e, id); !strings.Contains(got, "invalid schedule arguments") {
+		t.Fatalf("result = %s, want invalid schedule arguments", got)
+	}
+	wantEq(t, "rows", scheduleRows(t, e), 0)
+}
+
+// TestScheduleCreateStaleBeforeReview is F3's second half: the freshness
+// predicate runs again on the stored arguments before a first review is
+// published.
+func TestScheduleCreateStaleBeforeReview(t *testing.T) {
+	ctx, dsn := t.Context(), newDB(t)
+	a := newEngine(t, dsn, "before", fastLimits())
+	must(t, a.RegisterScheduleTools())
+	must(t, a.CreateSession(ctx, "s"))
+	args := fmt.Sprintf(`{"at":%q,"prompt":"buy milk"}`, atAhead(61*time.Second))
+	scheduleCall(t, a, ScheduleCreateName, args)
+	root, err := a.SubmitTurn(ctx, "s", "r", "remind me", "")
+	must(t, err)
+	l, err := a.Acquire(ctx, "s")
+	must(t, err)
+	p := dispatchTool(t, l) // the child and its stored arguments, no review yet
+	if p == nil {
+		t.Fatal("no tool child")
+	}
+	expire(t, a, "s")
+	time.Sleep(2 * time.Second) // the one-shot window closes while it waits
+	a = newEngine(t, dsn, "after", fastLimits())
+	must(t, a.RegisterScheduleTools())
+	scheduleCall(t, a, ScheduleCreateName, args)
+	l, err = a.Acquire(ctx, "s")
+	must(t, err)
+	must(t, l.Drive(ctx))
+	must(t, l.Release(ctx))
+	if _, ok := schedulePending(t, a, "s", "r"); ok {
+		t.Fatal("a stale call published a review")
+	}
+	wantEq(t, "rows", scheduleRows(t, a), 0)
+	if got := scheduleResult(t, a, root); !strings.Contains(got, "invalid schedule arguments") {
+		t.Fatalf("result = %s, want invalid schedule arguments", got)
+	}
 }
