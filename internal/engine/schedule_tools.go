@@ -145,8 +145,7 @@ func decodeScheduleCreate(raw json.RawMessage) (scheduleArgs, bool) {
 		if tz == "" {
 			return a, false
 		}
-		loc, err := time.LoadLocation(tz)
-		if err != nil || !singleMinute(cron) {
+		if _, err := time.LoadLocation(tz); err != nil || !singleMinute(cron) {
 			return a, false
 		}
 		if _, err := parseCron(cron); err != nil {
