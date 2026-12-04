@@ -479,7 +479,9 @@ type ToolCardDiff struct {
 
 // ReadToolCards projects the direct children of the exact submission. The
 // caller reads the live root in the same read-only repeatable-read transaction.
-func (e *Engine) ReadToolCards(ctx context.Context, tx pgx.Tx, session, request string, root int64, diffs bool) ([]ToolCard, error) {
+// The plan, when the turn published one, comes from the same bounded child
+// rows: no second checkout and no second snapshot.
+func (e *Engine) ReadToolCards(ctx context.Context, tx pgx.Tx, session, request string, root int64, diffs bool) ([]ToolCard, []PlanEntry, error) {
 	const limit = MaxToolSteps * maxStepCalls
 	rows, err := tx.Query(ctx, `SELECT c.id, c.state, coalesce(a.state,''), c.input, c.result
 		FROM arclet_core.submission s JOIN arclet_core.task c ON c.parent_id=s.task_id AND c.session_id=s.session_id
@@ -487,7 +489,7 @@ func (e *Engine) ReadToolCards(ctx context.Context, tx pgx.Tx, session, request 
 		WHERE s.session_id=$1 AND s.request_id=$2 AND s.task_id=$3 AND c.kind='tool'
 		ORDER BY c.id LIMIT $4`, session, request, root, limit+1)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	type child struct {
 		id             int64
@@ -501,16 +503,24 @@ func (e *Engine) ReadToolCards(ctx context.Context, tx pgx.Tx, session, request 
 		return c, err
 	})
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if len(children) > limit {
-		return nil, errors.New("tool card child limit exceeded")
+		return nil, nil, errors.New("tool card child limit exceeded")
 	}
 	var cards []ToolCard
+	var plan []PlanEntry
 	for _, c := range children {
 		var in toolInput
 		if json.Unmarshal(c.input, &in) != nil {
 			continue
+		}
+		// Only a settled, accepted plan call is state; a refused, cancelled,
+		// interrupted or expired child never becomes the plan.
+		if in.Tool == PlanToolName && c.state == "done" && c.attempt == "done" && planAccepted(c.result) {
+			if entries, ok := PlanEntries(in.Args); ok {
+				plan = entries // children are ordered by id: the newest accepted call wins
+			}
 		}
 		card := ToolCard{ID: fmt.Sprintf("arclet:%d:%d", root, c.id), Locations: []ToolCardLocation{}, Status: "pending"}
 		switch in.Tool {
@@ -542,7 +552,7 @@ func (e *Engine) ReadToolCards(ctx context.Context, tx pgx.Tx, session, request 
 				if card.Status == "completed" && result == "written" {
 					card.Diff, loc.Line, err = e.toolCardEdit(ctx, tx, session, c.id, in, tool, binding, args, diffs)
 					if err != nil {
-						return nil, err
+						return nil, nil, err
 					}
 				}
 				card.Locations = append(card.Locations, loc)
@@ -550,7 +560,7 @@ func (e *Engine) ReadToolCards(ctx context.Context, tx pgx.Tx, session, request 
 		}
 		cards = append(cards, card)
 	}
-	return cards, nil
+	return cards, plan, nil
 }
 
 func toolCardResult(tool string, raw json.RawMessage) (status string, success bool) {

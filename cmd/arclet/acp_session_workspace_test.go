@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -25,6 +26,8 @@ type workspaceACPFixture struct {
 	ctx               context.Context
 	defaultRoot, a, b string
 	allowed           string
+	mu                sync.Mutex
+	replies           []string
 }
 
 func newWorkspaceACP(t *testing.T) *workspaceACPFixture {
@@ -93,9 +96,32 @@ func newWorkspaceACP(t *testing.T) *workspaceACPFixture {
 				if !offered {
 					t.Error("run_tests was not offered in legacy configuration")
 				}
+			case "plan", "plan replace", "plan bad", "plan large":
+				name = "update_plan"
+				switch prompt {
+				case "plan":
+					args = `{"entries":[{"content":"Read the brief","status":"completed"},` +
+						`{"content":"Implement the projection","status":"in_progress","priority":"high"}]}`
+				case "plan replace":
+					args = `{"entries":[{"content":"Ship it","status":"pending","priority":"low"}]}`
+				case "plan bad":
+					args = `{"entries":[{"content":"Bad","status":"done"}],"extra":true}`
+				case "plan large":
+					args = largePlanArgs(29)
+				}
+				offered := false
+				for _, d := range req.Tools {
+					offered = offered || d.Function.Name == name
+				}
+				if !offered {
+					t.Error("update_plan was not offered")
+				}
 			}
 			fmt.Fprintf(w, "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"fixture\",\"type\":\"function\",\"function\":{\"name\":%q,\"arguments\":%q}}]}}]}\n\ndata: {\"choices\":[{\"delta\":{},\"finish_reason\":\"tool_calls\"}]}\n\n", name, args)
 		} else {
+			f.mu.Lock()
+			f.replies = append(f.replies, string(last.Content))
+			f.mu.Unlock()
 			fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"fixture complete\"}}]}\n\n")
 		}
 		fmt.Fprint(w, "data: [DONE]\n\n")
@@ -195,6 +221,13 @@ func (f *workspaceACPFixture) result(session, tool string) string {
 	var result string
 	stepMust(f.T, f.db.QueryRow(f.ctx, `SELECT result::text FROM arclet_core.task WHERE session_id=$1 AND kind='tool' AND input->>'tool'=$2 ORDER BY id DESC LIMIT 1`, session, tool).Scan(&result))
 	return result
+}
+
+// toolReplies is what the model was told after a tool call, in request order.
+func (f *workspaceACPFixture) toolReplies() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]string(nil), f.replies...)
 }
 
 func (f *workspaceACPFixture) pin(session string) string {

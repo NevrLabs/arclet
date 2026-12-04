@@ -538,6 +538,33 @@ func reservedToolName(name string) bool {
 	return name == editorToolName || name == compactKind || name == memory.ToolName
 }
 
+// maxToolDeclarations is the wire ceiling the Chat adapter also enforces.
+const maxToolDeclarations = 32
+
+// declarationCensus counts the declarations that compete for the wire cap: the
+// editor slot, conditional memory, offerable built-ins and MCP tools. The plan
+// tool is excluded because it only takes a slot that is already free.
+func (e *Engine) declarationCensus(mcp map[string]Tool) int {
+	ordinary := 1 // reserve the live editor slot
+	if e.memoryWriteEnabled() {
+		ordinary++
+	}
+	for name, t := range e.Tools {
+		if name == PlanToolName {
+			continue
+		}
+		if !reservedToolName(name) && t.Schema != nil && (t.Run != nil || e.scopedTool(name)) {
+			ordinary++
+		}
+	}
+	return ordinary + len(mcp)
+}
+
+// planOffered reports whether the plan tool fits under the same census.
+func (e *Engine) planOffered() bool {
+	return e.declarationCensus(e.mcpSnapshot()) < maxToolDeclarations
+}
+
 // CheckMCPTools lets reconciliation reject an entire source without publishing a partial set.
 func (e *Engine) CheckMCPTools(next map[string]Tool) error {
 	decls := make([]any, 0, len(next))
@@ -547,18 +574,8 @@ func (e *Engine) CheckMCPTools(next map[string]Tool) error {
 		}
 		decls = append(decls, toolDeclaration(name, tool.Description, tool.Schema))
 	}
-	// Count built-ins that can be offered, even if temporarily disabled.
-	ordinary := 1 // reserve the live editor slot
-	if e.memoryWriteEnabled() {
-		ordinary++
-	}
-	for name, t := range e.Tools {
-		if !reservedToolName(name) && t.Schema != nil && (t.Run != nil || e.scopedTool(name)) {
-			ordinary++
-		}
-	}
 	// ponytail: unmeasured ceilings of 32 tools total and 32 KiB of MCP declarations.
-	if ordinary+len(decls) > 32 || len(mustJSON(decls)) > 32<<10 {
+	if e.declarationCensus(next) > maxToolDeclarations || len(mustJSON(decls)) > 32<<10 {
 		return errors.New("mcp declaration limit exceeded")
 	}
 	return nil

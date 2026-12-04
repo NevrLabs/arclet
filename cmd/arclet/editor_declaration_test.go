@@ -132,7 +132,7 @@ func TestEditorDeclarationHTTP(t *testing.T) {
 	t.Cleanup(func() {
 		cancel()
 		stepMust(t, <-done)
-		if len(e.Tools) != 4 || e.Tools["ordinary"].Run == nil || e.Tools[declarationName].Run != nil {
+		if len(e.Tools) != 5 || e.Tools["ordinary"].Run == nil || e.Tools[declarationName].Run != nil {
 			t.Error("declaration changed the runnable registry")
 		}
 	})
@@ -257,6 +257,8 @@ func TestEditorDeclarationHTTP(t *testing.T) {
 					}
 				case "session_start", "session_send", "session_read":
 					sessionTools[tool.Function.Name]++
+				case "update_plan":
+					// The built-in plan tool is always offered; not this subject.
 				case declarationName:
 					editor++
 					if tool.Function.Description == "" || !reflect.DeepEqual(tool.Function.Parameters, map[string]any{

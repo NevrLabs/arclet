@@ -64,6 +64,9 @@ func TestACPEditorCustody(t *testing.T) {
 				case strings.HasSuffix(path, "/history/page"):
 					events = append(events, "history")
 					return reply(200, `{"turns":[]}`)
+				case r.Method == http.MethodGet && strings.HasSuffix(path, "/plan"):
+					// No plan in this fake: replay nothing.
+					return reply(200, `{"entries":[]}`)
 				case strings.HasSuffix(path, "/editor/revoke"):
 					// Connection cleanup can run after this fixture has checked its prompt events.
 					return reply(http.StatusNoContent, "")
