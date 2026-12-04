@@ -12,6 +12,8 @@ import (
 	"net/http/cookiejar"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"os/exec"
 	"regexp"
 	"strings"
 	"sync"
@@ -19,6 +21,18 @@ import (
 	"testing"
 	"time"
 )
+
+func TestWebComposerScript(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil && os.Getenv("GITHUB_ACTIONS") != "true" {
+		t.Skip("requires Node.js to exercise the embedded composer without a browser")
+	}
+	stepMust(t, err)
+	out, err := exec.CommandContext(t.Context(), node, "web_submit_test.mjs").CombinedOutput()
+	if err != nil {
+		t.Fatalf("composer script: %v\n%s", err, out)
+	}
+}
 
 func TestWebChatComposer(t *testing.T) {
 	t.Setenv("ARCLET_HOME", doctorHome(t))
@@ -221,6 +235,13 @@ func TestWebChatComposer(t *testing.T) {
 		t.Fatal("existing chat composer lacks its model picker")
 	}
 	landing, minted, _ := composer("/", "[0-9a-f]{32}")
+	foreign := strings.Repeat("a", 32)
+	if minted == foreign {
+		foreign = strings.Repeat("b", 32)
+	}
+	if res := do(http.MethodPost, "/chat/"+foreign+"/offer", origin, url.Values{"csrf": {csrf}}); res.err != nil || res.status != http.StatusNotFound {
+		t.Errorf("foreign chat offer: HTTP %d, want 404", res.status)
+	}
 	if strings.Contains(landing.body, `/model"`) || !strings.Contains(landing.body, "Default model") || landing.header.Get("Referrer-Policy") != "no-referrer" {
 		t.Fatal("new chat offered a model write before its first turn")
 	}

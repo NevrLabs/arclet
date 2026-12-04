@@ -24,7 +24,7 @@ func TestWebExactTurnRecovery(t *testing.T) {
 		switch path {
 		case "GET /session/chat-a/target":
 			body = `{"request":"target","prompt":"Original prompt","state":"done","text":"Committed <b>literal</b> reply"}`
-		case "GET /session/chat-b/target":
+		case "GET /session/chat-b", "GET /session/chat-b/target":
 			status, body = http.StatusNotFound, "fixture gateway detail"
 		case "GET /session/chat-a/different":
 			body = `{"request":"target","state":"done","text":"Unrelated reply"}`
@@ -92,6 +92,10 @@ func TestWebExactTurnRecovery(t *testing.T) {
 		if !strings.Contains(page, text) {
 			t.Errorf("recovery page missing %q", text)
 		}
+	}
+	page = check(http.MethodGet, "/chat/chat-b", true, http.StatusNotFound, "GET /sessions?after=", "GET /session/chat-b")
+	if !strings.Contains(page, "Chat not found") {
+		t.Error("unknown chat did not report not found")
 	}
 	page = check(http.MethodGet, "/chat/chat-b/turn/target", true, http.StatusNotFound, "GET /session/chat-b/target")
 	if !strings.Contains(page, "Do not resend") {
