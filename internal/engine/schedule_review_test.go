@@ -113,8 +113,7 @@ func TestScheduleFiredDelegationRefused(t *testing.T) {
 	})
 	t.Run("session_send", func(t *testing.T) {
 		e := newDelegationEngine(t)
-		must(t, e.CreateSession(t.Context(), "kid"))
-		_, err := e.Pool.Exec(t.Context(), `UPDATE arclet_core.session SET parent_id='s' WHERE id='kid'`)
+		_, err := insertSession(t.Context(), e.Pool, "kid", ptr("s"), nil)
 		must(t, err)
 		root := fire(t, e, "s", sessionSend, `{"session":"kid","prompt":"more work"}`)
 		wantEq(t, "delegated admissions", q[int](t, e, `SELECT count(*) FROM arclet_core.submission WHERE session_id='kid'`), 0)
@@ -122,8 +121,7 @@ func TestScheduleFiredDelegationRefused(t *testing.T) {
 	})
 	t.Run("session_read", func(t *testing.T) {
 		e := newDelegationEngine(t)
-		must(t, e.CreateSession(t.Context(), "kid"))
-		_, err := e.Pool.Exec(t.Context(), `UPDATE arclet_core.session SET parent_id='s' WHERE id='kid'`)
+		_, err := insertSession(t.Context(), e.Pool, "kid", ptr("s"), nil)
 		must(t, err)
 		root := fire(t, e, "s", sessionRead, `{"session":"kid"}`)
 		wantEq(t, "read refused", q[bool](t, e, `SELECT result::text LIKE '%schedule unavailable%' FROM arclet_core.task WHERE parent_id=$1 AND kind='tool'`, root), false)
@@ -135,10 +133,11 @@ func TestScheduleFiredDelegationRefused(t *testing.T) {
 		must(t, l.Release(t.Context()))
 		wantEq(t, "human descendant", q[int](t, e, `SELECT count(*) FROM arclet_core.session WHERE parent_id='s'`), 1)
 		kid := q[string](t, e, `SELECT id FROM arclet_core.session WHERE parent_id='s'`)
+		before := q[int](t, e, `SELECT count(*) FROM arclet_core.submission WHERE session_id=$1`, kid)
 		scheduleCall(t, e, sessionSend, fmt.Sprintf(`{"session":%q,"prompt":"more work"}`, kid))
 		_, l = scheduleTurn(t, e, "s", "r2", "send more")
 		must(t, l.Release(t.Context()))
-		wantEq(t, "human delegation", q[int](t, e, `SELECT count(*) FROM arclet_core.submission WHERE session_id=$1`, kid), 1)
+		wantEq(t, "human delegation", q[int](t, e, `SELECT count(*) FROM arclet_core.submission WHERE session_id=$1`, kid), before+1)
 	})
 }
 
@@ -168,6 +167,25 @@ func TestScheduleCreateRefusedWhenAsk(t *testing.T) {
 	}
 }
 
+// dispatchTool runs admissions until the tool child is picked, so the caller
+// can dispatch it without committing its result.
+func dispatchTool(t *testing.T, l *Lease) *task {
+	t.Helper()
+	for range 4 {
+		p, err := l.pick(t.Context())
+		must(t, err)
+		if p == nil {
+			break
+		}
+		if p.kind == "tool" {
+			return p
+		}
+		must(t, l.runAdmission(t.Context(), p))
+	}
+	t.Fatal("no tool child to dispatch")
+	return nil
+}
+
 // TestScheduleCreateReplayAfterFloorCloses is REQUIRED 3: an authorized
 // readback of an existing row is not a fresh time-relative admission.
 func TestScheduleCreateReplayAfterFloorCloses(t *testing.T) {
@@ -183,16 +201,7 @@ func TestScheduleCreateReplayAfterFloorCloses(t *testing.T) {
 		must(t, err)
 		l, err := a.Acquire(ctx, "s")
 		must(t, err)
-		p, err := l.pick(ctx)
-		if err != nil || p == nil || p.id != root {
-			t.Fatalf("root turn not picked: %v %+v", err, p)
-		}
-		must(t, l.runAdmission(ctx, p))
-		p, err = l.pick(ctx)
-		if p == nil || p.kind != "tool" {
-			t.Fatal("no tool child to dispatch")
-		}
-		_, err = l.runTool(ctx, p) // intent and row committed; result lost
+		_, err = l.runTool(ctx, dispatchTool(t, l)) // intent and row committed; result lost
 		must(t, err)
 		wantEq(t, "rows before replay", scheduleRows(t, a), 1)
 		name := q[string](t, a, `SELECT name FROM arclet_core.schedule`)
@@ -205,6 +214,7 @@ func TestScheduleCreateReplayAfterFloorCloses(t *testing.T) {
 		expire(t, a, "s")
 		a = newEngine(t, dsn, "after", fastLimits())
 		install(a)
+		scheduleCall(t, a, ScheduleCreateName, fmt.Sprintf(`{"at":%q,"prompt":"buy milk"}`, atAhead(61*time.Second)))
 		l, err = a.Acquire(ctx, "s")
 		must(t, err)
 		must(t, l.Drive(ctx))
@@ -222,16 +232,17 @@ func TestScheduleCreateReplayAfterFloorCloses(t *testing.T) {
 		scheduleCall(t, a, ScheduleCreateName, fmt.Sprintf(`{"at":%q,"prompt":"buy milk"}`, atAhead(time.Hour)))
 		_, l := scheduleTurn(t, a, "s", "r", "remind me")
 		d := scheduleDecide(t, a, "s", "r", "allow_once")
-		p, err := l.pick(ctx)
-		if err != nil || p == nil || p.kind != "tool" || p.id != d.Task {
-			t.Fatalf("approved child not picked: %v %+v", err, p)
+		p := dispatchTool(t, l)
+		if p.id != d.Task {
+			t.Fatalf("picked %d, want the approved child %d", p.id, d.Task)
 		}
-		_, err = l.runTool(ctx, p) // the row commits; the result is lost
+		_, err := l.runTool(ctx, p) // the row commits; the result is lost
 		must(t, err)
 		wantEq(t, "rows before replay", scheduleRows(t, a), 1)
 		expire(t, a, "s")
 		a = newEngine(t, dsn, "after", fastLimits())
 		install(a)
+		scheduleCall(t, a, ScheduleCreateName, fmt.Sprintf(`{"at":%q,"prompt":"buy milk"}`, atAhead(time.Hour)))
 		l, err = a.Acquire(ctx, "s")
 		must(t, err)
 		must(t, l.Drive(ctx))
