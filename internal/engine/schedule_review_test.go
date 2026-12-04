@@ -257,4 +257,5 @@ func TestScheduleSlashPromptRefused(t *testing.T) {
 	wantEq(t, "rows", scheduleRows(t, e), 0)
 	_, err := e.AddSchedule(t.Context(), "s", "cli-slash", "/remember buy milk", "0 8 * * *", "UTC", nil)
 	must(t, err)
-	wantEq(t, "CLI row", scheduleRows(t, e), 1)}
+	wantEq(t, "CLI row", scheduleRows(t, e), 1)
+}
