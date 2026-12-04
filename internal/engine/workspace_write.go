@@ -207,9 +207,6 @@ func (l *Lease) prepareWorkspaceWrite(ctx context.Context, t *task, in toolInput
 			return Outcome{}, err
 		}
 	}
-	if l.parkedFired(ctx, t) {
-		return writeError(approvalUnavailable, false), nil
-	}
 	return workspaceWriteReview(plan, before, post), nil
 }
 

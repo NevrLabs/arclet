@@ -59,6 +59,7 @@ func (e *Engine) RegisterScheduleTools() error {
 			InvalidArgsReply: `{"error":"invalid schedule arguments"}`,
 			InvalidArgsWhy:   schedulePreviewRefusal,
 			ValidateArgs:     func(raw json.RawMessage) bool { _, ok := decodeScheduleCreate(raw); return ok },
+			ValidateFresh:    scheduleFreshWindow,
 		},
 		ScheduleListName: {
 			Description:      "List this session's schedules that are still enabled or recurring, with the next fire time.",
@@ -132,7 +133,9 @@ func decodeScheduleCreate(raw json.RawMessage) (scheduleArgs, bool) {
 			return a, false
 		}
 	}
-	if !validScheduleToolPrompt(a.Prompt) || !scheduleArgsReviewable(raw) {
+	// A model must not schedule a session command (/remember, /forget,
+	// /memory): the fired turn would route it to the command path.
+	if !validScheduleToolPrompt(a.Prompt) || strings.HasPrefix(a.Prompt, "/") || !scheduleArgsReviewable(raw) {
 		return a, false
 	}
 	switch {
@@ -146,11 +149,7 @@ func decodeScheduleCreate(raw json.RawMessage) (scheduleArgs, bool) {
 		if err != nil || !singleMinute(cron) {
 			return a, false
 		}
-		spec, err := parseCron(cron)
-		if err != nil {
-			return a, false
-		}
-		if _, ok := nextAfter(spec, loc, time.Now()); !ok {
+		if _, err := parseCron(cron); err != nil {
 			return a, false
 		}
 		a.Expr, a.TZ = cron, tz
@@ -160,11 +159,6 @@ func decodeScheduleCreate(raw json.RawMessage) (scheduleArgs, bool) {
 		}
 		when, err := time.Parse(time.RFC3339, at)
 		if err != nil {
-			return a, false
-		}
-		// Monotone in time: the same check runs again at execution, so a late
-		// approval cannot create a stale one-shot.
-		if ahead := time.Until(when); ahead <= scheduleMinAhead || ahead > scheduleMaxAhead {
 			return a, false
 		}
 		a.At, a.TZ = &when, "UTC"
@@ -241,6 +235,47 @@ func schedulePreviewRefusal(raw json.RawMessage) string {
 	return `{"error":"schedule prompt too long to review"}`
 }
 
+// scheduleFreshWindow is the cheap pre-review time check: a fresh one-shot
+// must land in its window before a human is asked to approve it. A replay of an
+// existing row skips it (B4).
+func scheduleFreshWindow(raw json.RawMessage) bool {
+	a, ok := decodeScheduleCreate(raw)
+	if !ok || a.At == nil {
+		return ok
+	}
+	return inScheduleWindow(*a.At)
+}
+
+func inScheduleWindow(at time.Time) bool {
+	ahead := time.Until(at)
+	return ahead > scheduleMinAhead && ahead <= scheduleMaxAhead
+}
+
+// scheduleFresh is the authoritative fresh-create admission: the one-shot's
+// window, or a cron's first occurrence inside the five-year scan. It runs only
+// on the new-row branch, under the session admission lock (B4).
+func scheduleFresh(a scheduleArgs) (time.Time, error) {
+	if a.At != nil {
+		if !inScheduleWindow(*a.At) {
+			return time.Time{}, errScheduleArgs
+		}
+		return a.At.UTC(), nil
+	}
+	loc, err := time.LoadLocation(a.TZ)
+	if err != nil {
+		return time.Time{}, errScheduleArgs
+	}
+	spec, err := parseCron(a.Expr)
+	if err != nil {
+		return time.Time{}, errScheduleArgs
+	}
+	first, ok := nextAfter(spec, loc, time.Now())
+	if !ok {
+		return time.Time{}, errScheduleArgs
+	}
+	return first, nil
+}
+
 // scheduleOpKey splits the engine's operation key ("session:task") back into
 // the caller identity, exactly as the session tools do.
 func scheduleOpKey(key string) (string, int64, bool) {
@@ -271,57 +306,51 @@ func firedRoot(ctx context.Context, q contextQuery, task int64) (bool, error) {
 	return fired, err
 }
 
-type scheduleInsert struct {
-	Session  string
-	Name     string
-	Prompt   string
-	Expr     string
-	TZ       string
-	Next     time.Time
-	ToolTask int64
-}
-
 // addToolSchedule inserts one schedule for an admitted session in a single
-// transaction under the session admission lock: insert-or-get by the derived
-// name, then the cap only when a row was created (B4). A replay returns the
-// stored row, so a session at the cap can still answer with its own id. A
-// fired turn is refused here, in the same transaction (B3).
-func (e *Engine) addToolSchedule(ctx context.Context, in scheduleInsert) (int64, time.Time, error) {
+// transaction under the session admission lock. A replay of a committed create
+// returns its row whatever the clock now says; the time-relative checks are
+// fresh-create checks and run only on the new-row branch (B4). A fired turn is
+// refused here before any row (B3).
+func (e *Engine) addToolSchedule(ctx context.Context, session string, toolTask int64, name string, a scheduleArgs) (int64, time.Time, error) {
 	var id int64
-	var next time.Time
+	var run time.Time
 	err := pgx.BeginFunc(ctx, e.Pool, func(tx pgx.Tx) error {
-		if err := lockSessionAdmission(ctx, tx, in.Session); err != nil {
+		if err := lockSessionAdmission(ctx, tx, session); err != nil {
 			return err
 		}
-		fired, err := e.fired(ctx, tx, in.ToolTask)
+		fired, err := e.fired(ctx, tx, toolTask)
 		if err != nil {
 			return err
 		}
 		if fired {
 			return ErrScheduleUnavailable
 		}
-		err = tx.QueryRow(ctx, `INSERT INTO arclet_core.schedule(session_id, name, prompt, cron, tz, next_run_at)
-			VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT (session_id, name) DO NOTHING RETURNING id`,
-			in.Session, in.Name, in.Prompt, in.Expr, in.TZ, in.Next).Scan(&id)
-		created := err == nil
-		if errors.Is(err, pgx.ErrNoRows) {
-			err = tx.QueryRow(ctx, `SELECT id FROM arclet_core.schedule WHERE session_id=$1 AND name=$2`, in.Session, in.Name).Scan(&id)
+		err = tx.QueryRow(ctx, `SELECT id, next_run_at FROM arclet_core.schedule WHERE session_id=$1 AND name=$2`,
+			session, name).Scan(&id, &run)
+		if err == nil {
+			return nil
 		}
-		if err != nil {
+		if !errors.Is(err, pgx.ErrNoRows) {
 			return err
 		}
-		if created {
-			var enabled int
-			if err := tx.QueryRow(ctx, `SELECT count(*) FROM arclet_core.schedule WHERE session_id=$1 AND enabled`, in.Session).Scan(&enabled); err != nil {
-				return err
-			}
-			if enabled > scheduleCap {
-				return ErrScheduleLimit
-			}
+		if run, err = scheduleFresh(a); err != nil {
+			return err
 		}
-		return tx.QueryRow(ctx, `SELECT next_run_at FROM arclet_core.schedule WHERE id=$1`, id).Scan(&next)
+		if err := tx.QueryRow(ctx, `INSERT INTO arclet_core.schedule(session_id, name, prompt, cron, tz, next_run_at)
+			VALUES ($1,$2,$3,$4,$5,$6) RETURNING id`,
+			session, name, a.Prompt, a.Expr, a.TZ, run).Scan(&id); err != nil {
+			return err
+		}
+		var enabled int
+		if err := tx.QueryRow(ctx, `SELECT count(*) FROM arclet_core.schedule WHERE session_id=$1 AND enabled`, session).Scan(&enabled); err != nil {
+			return err
+		}
+		if enabled > scheduleCap {
+			return ErrScheduleLimit
+		}
+		return nil
 	})
-	return id, next, err
+	return id, run, err
 }
 
 type scheduleView struct {
@@ -360,13 +389,8 @@ func (e *Engine) runScheduleTool(ctx context.Context, name string, raw json.RawM
 		if !ok {
 			return nil, errScheduleArgs
 		}
-		next, err := scheduleFirstRun(args)
-		if err != nil {
-			return nil, errScheduleArgs
-		}
 		derived := "t-" + callDigest(opKey)[:32]
-		id, next, err := e.addToolSchedule(ctx, scheduleInsert{Session: session, Name: derived, Prompt: args.Prompt,
-			Expr: args.Expr, TZ: args.TZ, Next: next, ToolTask: task})
+		id, next, err := e.addToolSchedule(ctx, session, task, derived, args)
 		if err != nil {
 			if errors.Is(err, ErrScheduleLimit) || errors.Is(err, ErrScheduleUnavailable) {
 				return nil, err
@@ -403,21 +427,3 @@ func (e *Engine) runScheduleTool(ctx context.Context, name string, raw json.RawM
 	}
 }
 
-func scheduleFirstRun(a scheduleArgs) (time.Time, error) {
-	if a.At != nil {
-		return *a.At, nil
-	}
-	loc, err := time.LoadLocation(a.TZ)
-	if err != nil {
-		return time.Time{}, err
-	}
-	spec, err := parseCron(a.Expr)
-	if err != nil {
-		return time.Time{}, err
-	}
-	next, ok := nextAfter(spec, loc, time.Now())
-	if !ok {
-		return time.Time{}, ErrInvalidSchedule
-	}
-	return next, nil
-}

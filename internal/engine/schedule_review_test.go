@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -269,4 +270,129 @@ func TestScheduleSlashPromptRefused(t *testing.T) {
 	_, err := e.AddSchedule(t.Context(), "s", "cli-slash", "/remember buy milk", "0 8 * * *", "UTC", nil)
 	must(t, err)
 	wantEq(t, "CLI row", scheduleRows(t, e), 1)
+}
+
+// TestSchedulePreviewBoundary is REQUIRED 4's escaped-vs-compact oracle: the
+// card bound is the escaped projection, one byte over refuses, and the compact
+// arguments alone stay far smaller.
+func TestSchedulePreviewBoundary(t *testing.T) {
+	e := scheduleToolEngine(t)
+	at := atAhead(time.Hour)
+	// Each prompt backslash costs two compact bytes and four escaped bytes.
+	fit := func(base int) int { return (toolArgsPreviewLimit - base) / 4 }
+	project := func(args string) bool {
+		var compact bytes.Buffer
+		must(t, json.Compact(&compact, []byte(args)))
+		if compact.Len() >= toolArgsPreviewLimit {
+			t.Fatalf("fixture is not compact-under: %d bytes", compact.Len())
+		}
+		_, complete := escapeReview(compact.String(), toolArgsPreviewLimit)
+		return complete
+	}
+	create := func(n int) string {
+		b, err := json.Marshal(map[string]string{"at": at, "prompt": strings.Repeat(`\`, n)})
+		must(t, err)
+		return string(b)
+	}
+	var base bytes.Buffer
+	must(t, json.Compact(&base, []byte(create(0))))
+	n := fit(base.Len())
+	if !project(create(n)) || project(create(n+1)) {
+		t.Fatalf("boundary is not at %d backslashes", n)
+	}
+	scheduleCall(t, e, ScheduleCreateName, create(n))
+	_, l := scheduleTurn(t, e, "s", "r", "fits")
+	if _, ok := schedulePending(t, e, "s", "r"); !ok {
+		t.Fatal("the exact-fit prompt did not reach review")
+	}
+	must(t, l.Release(t.Context()))
+	scheduleCall(t, e, ScheduleCreateName, create(n+1))
+	id, l := scheduleTurn(t, e, "s", "r2", "overflow")
+	if _, ok := schedulePending(t, e, "s", "r2"); ok {
+		t.Fatal("the over-budget prompt parked for review")
+	}
+	must(t, l.Release(t.Context()))
+	if got := scheduleResult(t, e, id); !strings.Contains(got, "schedule prompt too long to review") {
+		t.Fatalf("result = %s, want the review bound refusal", got)
+	}
+	// cancel carries the same bound on its own compact base.
+	row, err := e.AddSchedule(t.Context(), "s", "cli", "existing", "0 8 * * *", "UTC", nil)
+	must(t, err)
+	cancel := func(n int) string {
+		b, err := json.Marshal(map[string]any{"id": row, "prompt": strings.Repeat(`\`, n)})
+		must(t, err)
+		return string(b)
+	}
+	var cbase bytes.Buffer
+	must(t, json.Compact(&cbase, []byte(cancel(0))))
+	m := fit(cbase.Len())
+	if !project(cancel(m)) || project(cancel(m+1)) {
+		t.Fatalf("cancel boundary is not at %d backslashes", m)
+	}
+	scheduleCall(t, e, ScheduleCancelName, cancel(m+1))
+	root, l := scheduleTurn(t, e, "s", "r3", "cancel")
+	if _, ok := schedulePending(t, e, "s", "r3"); ok {
+		t.Fatal("an over-budget cancel parked for review")
+	}
+	must(t, l.Release(t.Context()))
+	if got := scheduleResult(t, e, root); !strings.Contains(got, "schedule prompt too long to review") {
+		t.Fatalf("result = %s, want the review bound refusal", got)
+	}
+}
+
+// TestScheduleWildcardPrecedence is REQUIRED 4's ask/deny ordering: a wildcard
+// allow never approves, but a wildcard ask still decides, an exact allow wins
+// over a wildcard ask, and an exact deny removes the declaration.
+func TestScheduleWildcardPrecedence(t *testing.T) {
+	t.Run("wildcard ask beats wildcard allow", func(t *testing.T) {
+		e := scheduleToolEngine(t)
+		scheduleRule(t, e, "s", "*", ToolApproved)
+		scheduleRule(t, e, "s", "s*", ToolAsk)
+		scheduleCall(t, e, ScheduleCreateName, fmt.Sprintf(`{"at":%q,"prompt":"buy milk"}`, atAhead(time.Hour)))
+		_, l := scheduleTurn(t, e, "s", "r", "remind me")
+		if _, ok := schedulePending(t, e, "s", "r"); !ok {
+			t.Fatal("wildcard ask did not require review")
+		}
+		must(t, l.Release(t.Context()))
+	})
+	t.Run("exact allow beats wildcard ask", func(t *testing.T) {
+		e := scheduleToolEngine(t)
+		scheduleRule(t, e, "s", "*", ToolAsk)
+		scheduleRule(t, e, "s", ScheduleCreateName, ToolApproved)
+		scheduleCall(t, e, ScheduleCreateName, fmt.Sprintf(`{"at":%q,"prompt":"buy milk"}`, atAhead(time.Hour)))
+		_, l := scheduleTurn(t, e, "s", "r", "remind me")
+		if _, ok := schedulePending(t, e, "s", "r"); ok {
+			t.Fatal("an exact allow still parked")
+		}
+		must(t, l.Release(t.Context()))
+		wantEq(t, "rows", scheduleRows(t, e), 1)
+	})
+	t.Run("exact deny wins", func(t *testing.T) {
+		e := scheduleToolEngine(t)
+		scheduleRule(t, e, "s", "*", ToolApproved)
+		scheduleRule(t, e, "s", ScheduleCreateName, ToolDenied)
+		scheduleCall(t, e, ScheduleCreateName, fmt.Sprintf(`{"at":%q,"prompt":"buy milk"}`, atAhead(time.Hour)))
+		id, l := scheduleTurn(t, e, "s", "r", "remind me")
+		must(t, l.Release(t.Context()))
+		if got := scheduleResult(t, e, id); !strings.Contains(got, "tool not offered") {
+			t.Fatalf("result = %s, want tool not offered", got)
+		}
+		wantEq(t, "rows", scheduleRows(t, e), 0)
+	})
+}
+
+// TestScheduleCensusWithPlan is REQUIRED 4's capacity arm: with the flag on the
+// three tools take ordinary slots and update_plan keeps the last free one.
+func TestScheduleCensusWithPlan(t *testing.T) {
+	e := newEngine(t, newDB(t), "census", fastLimits())
+	e.Tools[PlanToolName] = schemaTool("safe", func(context.Context, json.RawMessage, string) (any, error) { return nil, nil })
+	base := e.declarationCensus(nil)
+	must(t, e.RegisterScheduleTools())
+	wantEq(t, "schedule slots", e.declarationCensus(nil), base+3)
+	wantEq(t, "plan offered with a free slot", e.planOffered(), true)
+	for i := 0; e.declarationCensus(nil) < maxToolDeclarations; i++ {
+		e.Tools[fmt.Sprintf("filler%d", i)] = schemaTool("safe", func(context.Context, json.RawMessage, string) (any, error) { return nil, nil })
+	}
+	wantEq(t, "census at the ceiling", e.declarationCensus(nil), maxToolDeclarations)
+	wantEq(t, "plan dropped at the ceiling", e.planOffered(), false)
 }

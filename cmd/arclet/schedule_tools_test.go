@@ -34,7 +34,7 @@ type scheduleDeclRequest struct {
 
 // scheduleGateway starts the real startup path with a scripted model and
 // returns the first request's declarations.
-func scheduleGateway(t *testing.T, flag string, set bool) []string {
+func scheduleGateway(t *testing.T, flag string, set bool) ([]string, json.RawMessage) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	t.Cleanup(cancel)
@@ -46,14 +46,22 @@ func scheduleGateway(t *testing.T, flag string, set bool) []string {
 	pool, err := engine.Connect(ctx, doctorTestDB(t, true), engine.DefaultLimits)
 	stepMust(t, err)
 	t.Cleanup(pool.Close)
-	requests := make(chan scheduleDeclRequest, 4)
+	requests := make(chan scheduleDecls, 4)
 	e := &engine.Engine{Pool: pool, Runtime: newID(), Lim: engine.DefaultLimits, Tools: map[string]engine.Tool{},
 		Model: modelOpener(func(_ context.Context, input json.RawMessage) (io.ReadCloser, error) {
 			var req scheduleDeclRequest
 			if err := json.Unmarshal(input, &req); err != nil {
 				return nil, err
 			}
-			requests <- req
+			var raw struct{ Tools json.RawMessage }
+			if err := json.Unmarshal(input, &raw); err != nil {
+				return nil, err
+			}
+			var names []string
+			for _, d := range req.Tools {
+				names = append(names, d.Function.Name)
+			}
+			requests <- scheduleDecls{names: names, raw: raw.Tools}
 			return io.NopCloser(strings.NewReader("ok")), nil
 		})}
 	t.Setenv("ARCLET_HOME", doctorHome(t))
@@ -84,20 +92,22 @@ func scheduleGateway(t *testing.T, flag string, set bool) []string {
 	stepMust(t, exchange(ctx, client, http.MethodPost, "http://arclet/session/sched-flag", &turn{Request: "r", Prompt: "hello"}, &ack))
 	select {
 	case req := <-requests:
-		var names []string
-		for _, d := range req.Tools {
-			names = append(names, d.Function.Name)
-		}
-		return names
+		return req.names, req.raw
 	case <-ctx.Done():
 		t.Fatal("no model request")
-		return nil
+		return nil, nil
 	}
 }
 
+// scheduleDecls is one request's declared tool names and raw declaration array.
+type scheduleDecls struct {
+	names []string
+	raw   json.RawMessage
+}
+
 func TestScheduleToolsBehindFlag(t *testing.T) {
-	off := scheduleGateway(t, "", false)
-	on := scheduleGateway(t, "1", true)
+	off, _ := scheduleGateway(t, "", false)
+	on, _ := scheduleGateway(t, "1", true)
 	for _, name := range off {
 		if strings.HasPrefix(name, "schedule_") {
 			t.Fatalf("schedule tool %q declared with the flag unset", name)
@@ -110,6 +120,23 @@ func TestScheduleToolsBehindFlag(t *testing.T) {
 	}
 	if len(on) != len(off)+3 {
 		t.Fatalf("declarations = %d with the flag, %d without; want exactly three more: %v", len(on), len(off), on)
+	}
+}
+
+// TestScheduleDeclarationsUnchangedWhenOff is REQUIRED 4: unset and "0" are
+// byte-identical, and both equal a main-equivalent engine (no registration).
+func TestScheduleDeclarationsUnchangedWhenOff(t *testing.T) {
+	_, unset := scheduleGateway(t, "", false)
+	_, zero := scheduleGateway(t, "0", true)
+	if len(unset) == 0 || !bytes.Equal(unset, zero) {
+		t.Fatalf("declarations differ with the flag off:\nunset %s\nzero  %s", unset, zero)
+	}
+	if bytes.Contains(unset, []byte("schedule_")) {
+		t.Fatalf("a schedule declaration leaked with the flag off: %s", unset)
+	}
+	_, on := scheduleGateway(t, "1", true)
+	if !bytes.Contains(on, []byte("schedule_create")) || len(on) <= len(unset) {
+		t.Fatalf("the flag added no declaration: %s", on)
 	}
 }
 

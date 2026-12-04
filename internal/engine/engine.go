@@ -1421,6 +1421,15 @@ func (l *Lease) finishAttempt(ctx context.Context, t *task, out Outcome, extra f
 		case outSleep:
 			wait := t.phase + 1
 			if out.signal == approvalSignal {
+				// The one place an approval wait is published, so the one place
+				// a fired turn is refused: it has no client to answer (B6).
+				refusal, refused, err := l.scheduledRefusal(ctx, tx, t, in)
+				if err != nil {
+					return err
+				}
+				if refused {
+					return finishDone(ctx, tx, t.id, t.parent, refusal.result)
+				}
 				if err := l.publishApproval(ctx, tx, t, &out); err != nil {
 					return err
 				}
@@ -1468,6 +1477,25 @@ func (l *Lease) finishEditorAttempt(ctx context.Context, tx pgx.Tx, t *task) err
 		return ErrFenced
 	}
 	return nil
+}
+
+// scheduledRefusal settles a call that would publish an approval wait on a
+// turn admitted by FireDueSchedules. The origin read runs in this transaction,
+// so a failed read can never publish a wait. schedule_create keeps B3's
+// literal, which wins over B6 for every offer.
+func (l *Lease) scheduledRefusal(ctx context.Context, tx pgx.Tx, t *task, in toolInput) (Outcome, bool, error) {
+	fired, err := l.e.fired(ctx, tx, t.id)
+	if err != nil {
+		return Done(map[string]string{"error": approvalUnavailable}), true, nil
+	}
+	if !fired {
+		return Outcome{}, false, nil
+	}
+	code := approvalUnavailable
+	if in.Tool == ScheduleCreateName {
+		code = "schedule unavailable"
+	}
+	return Done(map[string]string{"error": code}), true, nil
 }
 
 func taskRunning(ctx context.Context, tx pgx.Tx, id int64) (bool, error) {
