@@ -398,7 +398,7 @@ func TestModelRequestRedaction(t *testing.T) {
 				// The raw turn, declarations included, must fit the estimate; the
 				// redacted POST is longer by the placeholder growth, so it alone
 				// overflows at the adapter.
-				got := send(t, "turn-growth", "first", strings.Repeat(projectionValue+" ", 320))
+				got := send(t, "turn-growth", "first", strings.Repeat(projectionValue+" ", 240))
 				var reason, details string
 				stepMust(t, pool.QueryRow(ctx, `SELECT coalesce((SELECT reason FROM arclet_core.context_event
 					WHERE session_id='turn-growth' AND disposition='context_budget_exceeded'), ''),
