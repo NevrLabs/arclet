@@ -16,6 +16,9 @@ NoNewPrivileges=true
 PrivateTmp=true
 ProtectSystem=strict
 ReadWritePaths=%h/.arclet
+# In a drop-in, add every configured ARCLET_WORKSPACE_ROOTS directory, e.g.:
+# ReadWritePaths=%h/work/project-a /srv/work/project-b
+# Only for a private PostgreSQL socket, also add its directory (see install.md).
 
 [Install]
 WantedBy=default.target

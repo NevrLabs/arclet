@@ -127,19 +127,22 @@ and wait for active backups to finish. A verified pair is not a tested restore.
 
 ## Scheduling
 
-These user-level examples run daily at 04:15 local time as the same user as
-Arclet, independently of the gateway or model. Make PostgreSQL available and
-check that the configured `PATH` finds both PostgreSQL clients. The examples
-assume `~/.local/bin/arclet` and a private `~/.arclet` parent directory.
+These user-level examples run daily as the same user as Arclet, independently
+of the gateway or model. Make PostgreSQL available and check that the configured
+`PATH` finds both PostgreSQL clients. The examples assume `~/.local/bin/arclet`.
 
 ### Linux (systemd user timer)
 
 1. Create `~/.config/arclet/backup.env` with mode `0600`, containing
    `ARCLET_DSN` as a `NAME=value` line (no `export`). Do not put it in the unit.
+   Create the private output parent with
+   `mkdir -p -m 0700 "$HOME/.local/share/arclet"`; Arclet creates the `backups`
+   directory there if needed and retains 14 verified backups.
 2. Copy [arclet-backup.service](../deploy/systemd/arclet-backup.service) and
    [arclet-backup.timer](../deploy/systemd/arclet-backup.timer) to
-   `~/.config/systemd/user/`. Adjust the service's `PATH` if the clients are
-   installed elsewhere. Run `systemctl --user daemon-reload` and then
+   `~/.config/systemd/user/`. Adjust `ExecStart` for a different install prefix
+   and `PATH` if the PostgreSQL clients are installed elsewhere. Run
+   `systemctl --user daemon-reload` and then
    `systemctl --user enable --now arclet-backup.timer`. Enable only the timer.
 3. Check `systemctl --user list-timers arclet-backup.timer` and
    `journalctl --user -u arclet-backup.service`. Disable future runs with

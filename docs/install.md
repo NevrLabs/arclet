@@ -128,17 +128,110 @@ the gateway; catalog options are model choices, not promises of tool support.
    (or [arclet.service](../deploy/systemd/arclet.service) from the checkout) to
    `~/.config/systemd/user/arclet.service`. If you did not use `~/.local`, set
    `ExecStart` to the installed binary's absolute path followed by `serve`,
-   quoting the path if it contains spaces. Run `systemctl --user daemon-reload` and
-   `systemctl --user enable --now arclet.service`.
-3. Check `systemctl --user status arclet.service` and
-   `journalctl --user -u arclet.service`. To stop, use
-   `systemctl --user stop arclet.service`; to disable future starts, use
-   `systemctl --user disable --now arclet.service`.
+   quoting the path if it contains spaces.
+3. To allow workspace writes, set `ARCLET_WORKSPACE_ROOTS` to a colon-separated
+   list of existing absolute directories in `gateway.env`. Add each root to
+   `~/.config/systemd/user/arclet.service.d/10-workspaces.conf`, for example:
 
-The service starts with the user manager. For start at boot and continued
-operation after logout, have your system administrator enable lingering for
-that account (`loginctl enable-linger USER`). Make PostgreSQL and the model
-available separately.
+   ```ini
+   [Service]
+   ReadWritePaths=%h/work/project-a /srv/work/project-b
+   ```
+
+   For this example, `gateway.env` would contain
+   `ARCLET_WORKSPACE_ROOTS=/home/alice/work/project-a:/srv/work/project-b` for
+   user `alice`. List any legacy `ARCLET_WORKSPACE` root too. If `ARCLET_HOME`
+   differs from `~/.arclet`, use an empty `ReadWritePaths=` first to reset the
+   list, then list the actual Arclet home and all other required paths. Use
+   real paths and quote individual paths with spaces. Where systemd enforces
+   `ProtectSystem=strict` for user services, workspace writes fail on roots
+   omitted from `ReadWritePaths`, even when Arclet policy allows them. Offline
+   `arclet workspace undo` runs outside this unit; stop the gateway and use
+   the same workspace settings.
+4. Make PostgreSQL and the model available separately. Run
+   `systemctl --user daemon-reload` and `systemctl --user enable --now arclet.service`.
+   Check `systemctl --user status arclet.service` and
+   `journalctl --user -u arclet.service`. To stop, use `systemctl --user stop arclet`;
+   to disable future starts, use `systemctl --user disable --now arclet.service`.
+
+For start at boot and continued operation after logout, have your system
+administrator run `loginctl enable-linger USER` for the service account.
+
+### Optional daily database backup
+
+Copy `arclet-backup.service` and `arclet-backup.timer` from the same
+`share/arclet/deploy/systemd/` directory. Follow the [backup setup](backup.md#linux-systemd-user-timer)
+for the separate `backup.env`, client `PATH`, and output directory. After
+`systemctl --user daemon-reload`, enable only the timer with
+`systemctl --user enable --now arclet-backup.timer`. It runs at 03:30 local
+with up to 15 minutes of randomized delay and catches up after downtime.
+The job retains 14 verified backups under `~/.local/share/arclet/backups`.
+
+### Upgrade
+
+If you use the backup timer, stop it and wait for any active backup to finish.
+Run `systemctl --user stop arclet`, verify and install the new bundle at the
+same prefix, and refresh the copied units if changed, preserving your local
+settings and drop-ins. Keep PostgreSQL running, take a backup before migrating,
+and run the new binary's migration with the gateway's settings, for example:
+
+```sh
+systemd-run --user --wait --pipe --collect \
+  --property="EnvironmentFile=$HOME/.config/arclet/gateway.env" \
+  "$HOME/.local/bin/arclet" migrate
+```
+
+Use your actual binary path. Only after migration succeeds, run
+`systemctl --user daemon-reload` and `systemctl --user start arclet`. Check the
+status and journal, then start the backup timer again if it was running.
+
+### Example: private PostgreSQL user service
+
+Arclet does not ship or start a PostgreSQL unit by default. To manage a
+private PostgreSQL 18 instance under the same account, first create a mode
+`0700` socket directory at `~/.local/share/arclet/pgsock` and initialize a fresh
+cluster at `~/.local/share/arclet/pg`. Use matching PostgreSQL 18 binaries and
+local peer authentication (`initdb --auth-local=peer --auth-host=scram-sha-256`
+with `-D` pointing at that cluster). Example `arclet-pg.service` in the user
+unit directory (adjust binary paths if needed):
+
+```ini
+[Unit]
+Description=Private PostgreSQL for Arclet
+
+[Service]
+Type=forking
+PIDFile=%h/.local/share/arclet/pg/postmaster.pid
+ExecStart=/usr/lib/postgresql/18/bin/pg_ctl -D %h/.local/share/arclet/pg -l %h/.local/share/arclet/pg.log -w -o "-k '%h/.local/share/arclet/pgsock' -c listen_addresses='' -p 54330" start
+ExecStop=/usr/lib/postgresql/18/bin/pg_ctl -D %h/.local/share/arclet/pg -m fast -w stop
+Restart=on-failure
+RestartSec=5s
+UMask=0077
+```
+
+Reload the user manager, start `arclet-pg.service`, and create the `arclet`
+database using that socket directory and port 54330 before running `arclet init`.
+For both `gateway.env` and `backup.env` (if used), the DSN for user `alice` is:
+
+```text
+ARCLET_DSN=postgres://alice@/arclet?host=/home/alice/.local/share/arclet/pgsock&port=54330&sslmode=disable
+```
+
+Use your actual user and absolute socket path. To start and order the private
+server with the gateway, add this `arclet.service.d/20-private-pg.conf` drop-in:
+
+```ini
+[Unit]
+Requires=arclet-pg.service
+After=arclet-pg.service
+
+[Service]
+ReadWritePaths=%h/.local/share/arclet/pgsock
+```
+
+If using the backup timer, add just the `[Unit]` section as a drop-in for
+`arclet-backup.service` too. Do not add these dependencies or the socket path
+for an independently managed PostgreSQL server.
 
 ## macOS (launchd)
 
