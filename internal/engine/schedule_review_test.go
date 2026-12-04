@@ -229,7 +229,10 @@ func TestScheduleCreateReplayAfterFloorCloses(t *testing.T) {
 		install(a)
 		must(t, a.CreateSession(ctx, "s"))
 		scheduleRule(t, a, "s", ScheduleCreateName, ToolApproved)
-		scheduleCall(t, a, ScheduleCreateName, fmt.Sprintf(`{"at":%q,"prompt":"buy milk"}`, atAhead(61*time.Second)))
+		// ponytail: 3 s of margin for a slow runner before the fresh pre-spawn
+		// check; the sleep below must exceed it so the 60 s floor still closes.
+		args := fmt.Sprintf(`{"at":%q,"prompt":"buy milk"}`, atAhead(63*time.Second))
+		scheduleCall(t, a, ScheduleCreateName, args)
 		root, err := a.SubmitTurn(ctx, "s", "r", "remind me", "")
 		must(t, err)
 		l, err := a.Acquire(ctx, "s")
@@ -245,11 +248,11 @@ func TestScheduleCreateReplayAfterFloorCloses(t *testing.T) {
 		wantEq(t, "rows at the cap", scheduleRows(t, a), 10)
 		rowID := q[int64](t, a, `SELECT id FROM arclet_core.schedule WHERE name=$1`, name)
 		firstRun := q[string](t, a, `SELECT next_run_at::text FROM arclet_core.schedule WHERE id=$1`, rowID)
-		time.Sleep(2 * time.Second) // the 60s floor closes
+		time.Sleep(4 * time.Second) // the 60s floor closes
 		expire(t, a, "s")
 		a = newEngine(t, dsn, "after", fastLimits())
 		install(a)
-		scheduleCall(t, a, ScheduleCreateName, fmt.Sprintf(`{"at":%q,"prompt":"buy milk"}`, atAhead(61*time.Second)))
+		scheduleCall(t, a, ScheduleCreateName, args)
 		l, err = a.Acquire(ctx, "s")
 		must(t, err)
 		must(t, l.Drive(ctx))
