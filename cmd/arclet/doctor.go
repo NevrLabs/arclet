@@ -157,17 +157,23 @@ func doctorChecks(ctx context.Context) []check {
 	}
 
 	if named, err := namedModelMode(); named {
-		if err == nil && home == "" {
-			err = errSkipped
-		}
+		var catalog modelCatalog
 		if err == nil {
-			_, _, err = loadModelCatalog(ctx, pool, home)
+			if home == "" || pool == nil {
+				err = errSkipped
+			} else {
+				_, catalog, err = loadModelCatalog(ctx, pool, home)
+			}
 		}
 		if err != nil {
 			add("provider", "", err)
 			add("provider secret", "", errSkipped)
 		} else {
-			add("provider", "named catalog", nil)
+			models := 0
+			for _, provider := range catalog.Providers {
+				models += len(provider.Models)
+			}
+			add("provider", fmt.Sprintf("%d providers, %d models, default %s/%s", len(catalog.Providers), models, catalog.Default.Provider, catalog.Default.Model), nil)
 			add("provider secret", "checked with named catalog", nil)
 		}
 	} else {

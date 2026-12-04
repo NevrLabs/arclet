@@ -34,7 +34,7 @@ func TestDoctorNamedResponses(t *testing.T) {
 	stepMust(t, os.WriteFile(catalog, []byte(raw), 0600))
 	t.Setenv("ARCLET_MODELS", catalog)
 	checks := doctorChecks(t.Context())
-	if c := findCheck(t, checks, "provider"); c.err != nil || c.info != "named catalog" {
+	if c := findCheck(t, checks, "provider"); c.err != nil || c.info != "1 providers, 1 models, default direct/fixture" {
 		t.Fatalf("valid named provider: %+v", c)
 	}
 	if c := findCheck(t, checks, "provider secret"); c.err != nil || c.info != "checked with named catalog" {

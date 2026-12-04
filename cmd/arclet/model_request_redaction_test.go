@@ -183,23 +183,7 @@ func TestModelRequestRedaction(t *testing.T) {
 					}
 				}
 			}
-			if responses {
-				got := send(t, "responses", "first", "responses-neutral "+projectionValue)
-				body := drain()
-				if got.Text != "fixture answer" || len(body) != 1 {
-					t.Fatalf("setup: no completed Responses request (result %q, posts %d)", got.Error, len(body))
-				}
-				mask(t, body[0], `"input":`, "responses-neutral [REDACTED:secret]")
-
-				_, err := pool.Exec(ctx, `UPDATE arclet_core.secrets SET sealed=set_byte(sealed,0,get_byte(sealed,0)#1) WHERE name='standby'`)
-				stepMust(t, err)
-				got = send(t, "responses", "second", "refusal fixture")
-				if body := drain(); got.Error != projectionRefusal || len(body) != 0 {
-					t.Errorf("missing Responses refusal: result %q, POSTs %d", got.Error, len(body))
-				}
-				return
-			}
-			t.Run("fresh-resumed-native", func(t *testing.T) {
+			freshResumedNative := func(t *testing.T) {
 				got := send(t, "file", "first", "read fixture")
 				body := drain()
 				if got.Text != "fixture answer" || len(body) != 2 || !strings.Contains(body[1], "file-neutral") {
@@ -235,7 +219,10 @@ func TestModelRequestRedaction(t *testing.T) {
 				} else {
 					mask(t, body[0], "history-neutral [REDACTED:secret]", "next fixture")
 				}
-			})
+			}
+			if !responses {
+				t.Run("fresh-resumed-native", freshResumedNative)
+			}
 			seed := func(session string, oldest string, n, padding int) {
 				stepMust(t, e.CreateSession(ctx, session))
 				_, err := pool.Exec(ctx, `INSERT INTO arclet_core.hermes_session(session_id,source_id,title,started_at,end_reason) VALUES ($1,$1,'fixture',0,'done')`, session)
@@ -275,6 +262,24 @@ func TestModelRequestRedaction(t *testing.T) {
 					t.Fatal("expected one verifiable compaction receipt")
 				}
 			})
+			if responses {
+				t.Run("fresh-and-refused", func(t *testing.T) {
+					got := send(t, "responses", "first", "responses-neutral "+projectionValue)
+					body := drain()
+					if got.Text != "fixture answer" || len(body) != 1 {
+						t.Fatalf("setup: no completed Responses request (result %q, posts %d)", got.Error, len(body))
+					}
+					mask(t, body[0], `"input":`, "responses-neutral [REDACTED:secret]")
+
+					_, err := pool.Exec(ctx, `UPDATE arclet_core.secrets SET sealed=set_byte(sealed,0,get_byte(sealed,0)#1) WHERE name='standby'`)
+					stepMust(t, err)
+					got = send(t, "responses", "second", "refusal fixture")
+					if body := drain(); got.Error != projectionRefusal || len(body) != 0 {
+						t.Errorf("missing Responses refusal: result %q, POSTs %d", got.Error, len(body))
+					}
+				})
+				return
+			}
 			t.Run("parts", func(t *testing.T) {
 				var raw bytes.Buffer
 				stepMust(t, png.Encode(&raw, image.NewRGBA(image.Rect(0, 0, 1, 1))))

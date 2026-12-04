@@ -30,10 +30,15 @@ func (e *Engine) ContextUsage(session string) (used, size int) {
 	return u.used, u.size
 }
 
-// SessionToolCount counts the tools the session's next ordinary turn offers.
-// The conditional memory and editor declarations depend on per-turn authority,
-// so they are not counted.
-func (e *Engine) SessionToolCount(ctx context.Context, session string) (int, error) {
+// SessionToolCount counts ordinary tool offers for the effective model choice
+// read by the caller. Conditional memory and editor declarations are excluded.
+func (e *Engine) SessionToolCount(ctx context.Context, session string, effective *ModelChoice) (int, error) {
+	if effective != nil {
+		target, err := e.ModelRegistry.Lookup(*effective)
+		if err != nil || target.TextOnly {
+			return 0, err
+		}
+	}
 	rules, err := sessionToolRules(ctx, e.Pool, session)
 	if err != nil {
 		return 0, err
