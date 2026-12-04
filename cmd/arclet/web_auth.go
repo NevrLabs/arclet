@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"crypto/subtle"
+	"errors"
 	"io"
 	"net/http"
 	"sync"
@@ -26,22 +27,19 @@ type webSession struct {
 // webAuth owns one front door's login state. Restart invalidates every session.
 type webAuth struct {
 	host, origin string
-	secure       bool
 	now          func() time.Time
 
 	mu       sync.Mutex
 	code     string
 	codeEnds time.Time
 	sessions map[string]webSession
+	newChats map[string]webDraftChat
 	offers   map[string]webOffer
 }
 
-func newWebAuth(host string, secure bool, now func() time.Time) *webAuth {
-	scheme := "http://"
-	if secure {
-		scheme = "https://"
-	}
-	return &webAuth{host: host, origin: scheme + host, secure: secure, now: now, sessions: make(map[string]webSession)}
+func newWebAuth(host string, now func() time.Time) *webAuth {
+	// ponytail: plaintext loopback only; add HTTPS Origin and Secure cookies with a TLS listener.
+	return &webAuth{host: host, origin: "http://" + host, now: now, sessions: make(map[string]webSession)}
 }
 
 func (a *webAuth) issueCode() string {
@@ -56,6 +54,7 @@ func (a *webAuth) revokeAll() {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	clear(a.sessions)
+	clear(a.newChats)
 	clear(a.offers)
 	a.code = ""
 	a.codeEnds = time.Time{}
@@ -112,7 +111,12 @@ func (a *webAuth) handler(app http.Handler) http.Handler {
 			}
 			r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
 			if err := r.ParseForm(); err != nil {
-				http.Error(w, "Invalid form", http.StatusBadRequest)
+				var tooLarge *http.MaxBytesError
+				if errors.As(err, &tooLarge) {
+					http.Error(w, "Message is too large", http.StatusRequestEntityTooLarge)
+				} else {
+					http.Error(w, "Invalid form", http.StatusBadRequest)
+				}
 				return
 			}
 		}
@@ -129,7 +133,7 @@ func (a *webAuth) handler(app http.Handler) http.Handler {
 			case http.MethodPost:
 				if len(r.PostForm["code"]) == 1 && r.URL.RawQuery == "" {
 					if id, ok := a.redeemCode(r.PostForm.Get("code")); ok {
-						http.SetCookie(w, &http.Cookie{Name: webCookieName, Value: id, Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode, Secure: a.secure, Expires: a.now().Add(webLifetime)})
+						http.SetCookie(w, &http.Cookie{Name: webCookieName, Value: id, Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode, Expires: a.now().Add(webLifetime)})
 						http.Redirect(w, r, "/", http.StatusSeeOther)
 						return
 					}

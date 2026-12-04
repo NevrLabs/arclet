@@ -127,7 +127,8 @@ func TestWebCLIReadOnlyListener(t *testing.T) {
 		if res.StatusCode != status {
 			t.Fatalf("%s %s: HTTP %d, want %d", method, path, res.StatusCode, status)
 		}
-		if !strings.Contains(res.Header.Get("Content-Security-Policy"), "default-src 'none'") || res.Header.Get("Cache-Control") != "no-store" {
+		if !strings.Contains(res.Header.Get("Content-Security-Policy"), "default-src 'none'") || res.Header.Get("Cache-Control") != "no-store" ||
+			res.Header.Get("Cross-Origin-Opener-Policy") != "same-origin" || res.Header.Get("Permissions-Policy") != "camera=(), microphone=(), geolocation=()" {
 			t.Fatal("missing response policy")
 		}
 		if code != "" && (strings.Contains(res.Header.Get("Location"), code) || strings.Contains(string(body), code)) {

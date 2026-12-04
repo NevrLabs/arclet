@@ -141,7 +141,7 @@ func serveWeb(ctx context.Context, out io.Writer) error {
 	}
 	defer browser.Close()
 	host := net.JoinHostPort("arclet-"+newID()+".localhost", strconv.Itoa(browser.Addr().(*net.TCPAddr).Port))
-	auth := newWebAuth(host, false, time.Now)
+	auth := newWebAuth(host, time.Now)
 	_, rest, ok := strings.Cut(webPageSource, "<style>")
 	style, _, closed := strings.Cut(rest, "</style>")
 	if !ok || !closed {
@@ -152,6 +152,8 @@ func serveWeb(ctx context.Context, out io.Writer) error {
 	pages := auth.handler(newWebSubmit(auth, gateway))
 	webHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Security-Policy", policy)
+		w.Header().Set("Cross-Origin-Opener-Policy", "same-origin")
+		w.Header().Set("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
 		pages.ServeHTTP(w, r)
 	})
 	controlHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

@@ -15,7 +15,7 @@ func TestWebAuthBoundary(t *testing.T) {
 	const host = "127.0.0.1:48219"
 	const origin = "http://" + host
 	now := time.Now()
-	auth := newWebAuth(host, false, func() time.Time { return now })
+	auth := newWebAuth(host, func() time.Time { return now })
 	app := http.NewServeMux()
 	app.HandleFunc("GET /", func(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprint(w, webCSRF(r))
@@ -65,6 +65,12 @@ func TestWebAuthBoundary(t *testing.T) {
 	status(request("POST", "/login", host, "https://other.invalid", form, nil), 403, "foreign login origin")
 	status(request("POST", "/login", host, "null", form, nil), 403, "opaque login origin")
 	status(request("POST", "/login", host, "", form, nil), 403, "missing login origin")
+	duplicate := httptest.NewRequest(http.MethodPost, origin+"/login", strings.NewReader(form.Encode()))
+	duplicate.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	duplicate.Header["Origin"] = []string{origin, origin}
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, duplicate)
+	status(w, 403, "duplicate login origin")
 
 	// The two exchanges compete for the same code. Exactly one may log in.
 	var replies [2]*httptest.ResponseRecorder
@@ -107,10 +113,10 @@ func TestWebAuthBoundary(t *testing.T) {
 	status(request("GET", "/", host, "", nil, cookie), 401, "idle session")
 }
 
-func TestWebAuthSecureCookieAndAbsoluteExpiry(t *testing.T) {
-	const origin = "https://arclet.example.test"
+func TestWebAuthAbsoluteExpiry(t *testing.T) {
+	const origin = "http://arclet.example.test"
 	now := time.Now().UTC().Truncate(time.Second)
-	auth := newWebAuth("arclet.example.test", true, func() time.Time { return now })
+	auth := newWebAuth("arclet.example.test", func() time.Time { return now })
 	handler := auth.handler(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 	}))
@@ -120,8 +126,8 @@ func TestWebAuthSecureCookieAndAbsoluteExpiry(t *testing.T) {
 	w := httptest.NewRecorder()
 	handler.ServeHTTP(w, login)
 	cookies := w.Result().Cookies()
-	if w.Code != http.StatusSeeOther || len(cookies) != 1 || !cookies[0].Secure || !cookies[0].Expires.Equal(now.Add(7*24*time.Hour)) {
-		t.Fatal("HTTPS login did not issue a secure, absolute-expiry cookie")
+	if w.Code != http.StatusSeeOther || len(cookies) != 1 || cookies[0].Secure || !cookies[0].Expires.Equal(now.Add(7*24*time.Hour)) {
+		t.Fatal("loopback login did not issue an absolute-expiry cookie")
 	}
 	for hour := 1; hour <= 7*24; hour++ {
 		now = now.Add(time.Hour)

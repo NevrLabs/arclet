@@ -19,7 +19,7 @@ func webGatewayBrowser(t *testing.T, gateway *http.Client) func(string, string, 
 	t.Helper()
 	const host = "arclet-fixture.localhost"
 	const origin = "http://" + host
-	auth := newWebAuth(host, false, time.Now)
+	auth := newWebAuth(host, time.Now)
 	handler := auth.handler(newWebSubmit(auth, gateway))
 	var cookie *http.Cookie
 	send := func(method, path string, form url.Values) *httptest.ResponseRecorder {
@@ -72,6 +72,9 @@ func TestWebGatewayApprovalModes(t *testing.T) {
 	client, _ := f.start()
 	p := connectACPPeer(t, f.ctx, client)
 	browser := webGatewayBrowser(t, client)
+	if page := browser(http.MethodGet, "/chat/unknown-fixture", nil); page.Code != http.StatusNotFound {
+		t.Fatalf("unknown chat against real gateway returned HTTP %d", page.Code)
+	}
 	for _, tc := range []struct{ name, mode, root, prompt, want string }{
 		{"ask", engine.ApprovalAsk, f.a, "edit", "project-A"},
 		{"marker", engine.ApprovalAcceptEdits, f.b, "edit masked value", "project-B"},
@@ -80,6 +83,9 @@ func TestWebGatewayApprovalModes(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			session := f.open(p, 2, tc.root).Result.SessionID
 			base := "http://arclet/session/" + session
+			if page := browser(http.MethodGet, "/chat/"+session, nil); page.Code != http.StatusOK || !strings.Contains(page.Body.String(), "No turns in this chat yet.") {
+				t.Fatalf("existing chat without history did not render: HTTP %d", page.Code)
+			}
 			var mode approvalMode
 			stepMust(t, exchangeEditor(f.ctx, client, http.MethodPut, base+"/approval-mode", approvalMode{tc.mode}, &mode, "", http.StatusOK))
 			if mode.Mode != tc.mode {

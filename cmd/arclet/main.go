@@ -1607,6 +1607,10 @@ func readHistoryPage(w http.ResponseWriter, r *http.Request, e *engine.Engine) {
 		http.NotFound(w, r)
 		return
 	}
+	if r.Method == http.MethodHead {
+		w.WriteHeader(http.StatusOK)
+		return
+	}
 	page := historyPage{Turns: make([]turn, 0, historyPageSize)}
 	read := e.Pool.Query
 	var tx pgx.Tx

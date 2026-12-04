@@ -10,7 +10,7 @@ import (
 
 func TestWebSettingsDispatchWithSend(t *testing.T) {
 	const host = "arclet-test.localhost:48219"
-	auth := newWebAuth(host, false, time.Now)
+	auth := newWebAuth(host, time.Now)
 	gateway := &http.Client{Transport: webFixtureTransport(func(r *http.Request) (*http.Response, error) {
 		t.Fatalf("noncanonical Settings path reached the gateway: %s", r.URL.Path)
 		return nil, nil

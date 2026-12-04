@@ -272,8 +272,25 @@ func webSettingsPath(p string) bool {
 	return matches(p) || matches(path.Clean(p))
 }
 
+// The paged history route distinguishes missing sessions from empty history.
+func webChatExists(r *http.Request, client *http.Client, session string) error {
+	req, err := http.NewRequestWithContext(r.Context(), http.MethodHead, "http://arclet/session/"+session+"/history/page", nil)
+	if err != nil {
+		return err
+	}
+	res, err := client.Do(req)
+	if err != nil {
+		return err
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		return gatewayStatus(res.StatusCode)
+	}
+	return nil
+}
+
 // newWebPages serves the authenticated UI and the scoped Settings write.
-func newWebPages(gateway *http.Client) http.Handler {
+func newWebPages(auth *webAuth, gateway *http.Client) http.Handler {
 	client := *gateway
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	mux := http.NewServeMux()
@@ -342,10 +359,24 @@ func newWebPages(gateway *http.Client) http.Handler {
 			// Rendering mints no request ID and writes nothing; Send asks for an offer.
 			v.Composer, v.CSRF, v.MaxPromptBytes, v.Script = v.Session, webCSRF(r), engine.MaxPromptBytes, template.JS(webSubmitScript)
 			if v.Session == "" {
-				v.Composer = newID()
+				if cookie, err := r.Cookie(webCookieName); r.Method == http.MethodGet && err == nil {
+					v.Composer = auth.mintChat(cookie.Value)
+					if v.Composer == "" {
+						http.Error(w, "New chat unavailable. Sign in again or retry later.", http.StatusServiceUnavailable)
+						return
+					}
+				}
 			} else {
 				v.Title = v.Session
-				if err := read("/session/"+v.Session, &v.Turns); err != nil {
+				err := read("/session/"+v.Session, &v.Turns)
+				if err == nil && len(v.Turns) == 0 {
+					err = webChatExists(r, &client, v.Session)
+				}
+				if errors.Is(err, gatewayStatus(http.StatusNotFound)) {
+					http.Error(w, "Chat not found", http.StatusNotFound)
+					return
+				}
+				if err != nil {
 					unavailable()
 					return
 				}

@@ -36,7 +36,7 @@ func TestWebPagesReadOnly(t *testing.T) {
 		}
 		return &http.Response{StatusCode: 200, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(body))}, nil
 	})}
-	h := newWebPages(client)
+	h := newWebPages(nil, client)
 	check := func(target string, want int, contains ...string) string {
 		t.Helper()
 		w := httptest.NewRecorder()
@@ -68,6 +68,7 @@ func TestWebPagesReadOnly(t *testing.T) {
 	captureWebPage(t, "settings.html", page)
 	calls = nil
 	check("/chat/bad.id", 400)
+	check("/settings/", 400)
 	check("/models", 404)
 	w := httptest.NewRecorder()
 	h.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/chat/weekend-kyoto", nil))
@@ -95,7 +96,7 @@ func TestWebPagesSettingsWithoutHistory(t *testing.T) {
 				}
 				return &http.Response{StatusCode: status, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(body))}, nil
 			})}
-			h := newWebPages(client)
+			h := newWebPages(nil, client)
 			w := httptest.NewRecorder()
 			h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/settings", nil))
 			if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), ">"+tc.label+"</dd>") {
@@ -132,7 +133,7 @@ func TestWebPagesChatPagination(t *testing.T) {
 		}
 		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(bytes.NewReader(body))}, nil
 	})}
-	h := newWebPages(client)
+	h := newWebPages(nil, client)
 	get := func(path string, status int) string {
 		t.Helper()
 		w := httptest.NewRecorder()

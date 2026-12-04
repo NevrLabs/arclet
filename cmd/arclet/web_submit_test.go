@@ -32,6 +32,7 @@ func TestWebComposerScript(t *testing.T) {
 	if err != nil {
 		t.Fatalf("composer script: %v\n%s", err, out)
 	}
+	t.Logf("composer script:\n%s", out)
 }
 
 func TestWebChatComposer(t *testing.T) {
@@ -62,6 +63,13 @@ func TestWebChatComposer(t *testing.T) {
 		case r.Method == http.MethodGet && (r.URL.Path == "/sessions" || r.URL.Path == "/status"):
 			// The chat list and health are independent of the composer.
 			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		case r.Method == http.MethodHead && strings.HasSuffix(r.URL.Path, "/history/page"):
+			if r.URL.Path == "/session/chat-fixture/history/page" {
+				w.WriteHeader(http.StatusOK)
+			} else {
+				http.NotFound(w, r)
+			}
 			return
 		case r.Method == http.MethodGet && r.URL.Path == "/session/chat-fixture":
 			reply(http.StatusOK, []turn{{Request: "earlier", Prompt: "Earlier prompt", State: "done", Text: "Earlier reply"}})
@@ -129,6 +137,13 @@ func TestWebChatComposer(t *testing.T) {
 		case 4:
 			// A 202 that names another request is not this turn's admission.
 			reply(http.StatusAccepted, turn{Request: strings.Repeat("0", 32), State: "accepted"})
+			return
+		case 5:
+			refusal, _ := modelRefusalForCode("unknown_model")
+			reply(http.StatusUnprocessableEntity, struct {
+				Request string `json:"request"`
+				modelRefusal
+			}{body["request"], refusal})
 			return
 		default:
 			t.Error("unexpected additional gateway submission")
@@ -286,12 +301,19 @@ func TestWebChatComposer(t *testing.T) {
 		{path, "http://different.localhost", prompt, http.StatusForbidden},
 		{path + "?", origin, prompt, http.StatusBadRequest},
 		{path, origin, " \t\n\u2003 ", http.StatusBadRequest},
-		{path, origin, "/memory", http.StatusBadRequest},
+		{path, origin, strings.Repeat("x", 17<<10), http.StatusRequestEntityTooLarge},
+		{path, origin, strings.Repeat("%", 24<<10), http.StatusRequestEntityTooLarge},
 		{path, origin, "a\x00b", http.StatusBadRequest},
 		{path, origin, "\xff", http.StatusBadRequest},
 		{strings.Replace(path, "chat-fixture", "other", 1), origin, prompt, http.StatusConflict},
 	} {
 		check(do(http.MethodPost, tc.path, tc.from, form(tc.text)), tc.status)
+	}
+	for _, command := range []string{"/memory", "/status"} {
+		res := check(do(http.MethodPost, path, origin, form(command)), http.StatusBadRequest)
+		if !strings.Contains(res.body, "Commands are not available in the web UI; use the CLI") {
+			t.Fatalf("%s: missing command refusal", command)
+		}
 	}
 	if posts.Load() != 0 {
 		t.Fatal("a locally refused request called the gateway")
@@ -325,6 +347,13 @@ func TestWebChatComposer(t *testing.T) {
 		t.Fatalf("gateway saw %d submissions, want 4 with the minted chat third", posts.Load())
 	}
 	mu.Unlock()
+
+	path = "/chat/chat-fixture/turn/" + offer("chat-fixture") + "/send"
+	refused := check(do(http.MethodPost, path, origin, form(prompt)), http.StatusUnprocessableEntity)
+	if want, _ := modelRefusalForCode("unknown_model"); strings.TrimSpace(refused.body) != want.Message {
+		t.Fatal("web did not preserve the recognized model refusal")
+	}
+	check(do(http.MethodPost, path, origin, form(prompt)), http.StatusConflict)
 
 	// The picker writes through the adopted Settings validation and returns to the chat.
 	for _, step := range []struct {
@@ -368,7 +397,7 @@ func TestWebChatComposer(t *testing.T) {
 	stepMust(t, run(ctx, []string{"web", "logout", "--all"}, strings.NewReader(""), io.Discard))
 	check(do(http.MethodPost, path, origin, form(prompt)), http.StatusUnauthorized)
 	check(do(http.MethodPost, "/chat/chat-fixture/offer", origin, url.Values{"csrf": {csrf}}), http.StatusUnauthorized)
-	if posts.Load() != 4 {
+	if posts.Load() != 5 {
 		t.Fatal("revoked offer called the gateway")
 	}
 }
@@ -382,6 +411,13 @@ func TestWebOfferLifecycle(t *testing.T) {
 		if r.Method == http.MethodGet {
 			return &http.Response{StatusCode: http.StatusServiceUnavailable, Body: http.NoBody}, nil
 		}
+		if r.Method == http.MethodHead {
+			status := http.StatusNotFound
+			if r.URL.Path == "/session/fixture/history/page" {
+				status = http.StatusOK
+			}
+			return &http.Response{StatusCode: status, Body: http.NoBody}, nil
+		}
 		calls++
 		var in turn
 		if err := json.NewDecoder(r.Body).Decode(&in); err != nil || r.URL.String() != "http://arclet/session/fixture" || in.Prompt != "fixture text" {
@@ -391,7 +427,7 @@ func TestWebOfferLifecycle(t *testing.T) {
 		stepMust(t, err)
 		return &http.Response{StatusCode: http.StatusAccepted, Body: io.NopCloser(bytes.NewReader(body))}, nil
 	})}
-	start := func() *webAuth { return newWebAuth(host, false, func() time.Time { return now }) }
+	start := func() *webAuth { return newWebAuth(host, func() time.Time { return now }) }
 	auth := start()
 	login := func(a *webAuth) string {
 		t.Helper()
@@ -445,6 +481,15 @@ func TestWebOfferLifecycle(t *testing.T) {
 	if len(auth.offers) != 0 || calls != 0 {
 		t.Fatal("rendering a composer allocated an offer or sent a turn")
 	}
+	if len(auth.newChats) != 1 {
+		t.Fatal("only GET / should reserve a draft chat")
+	}
+	for draft := range auth.newChats {
+		path := "/chat/" + draft + "/offer"
+		if res := do(h, auth, http.MethodPost, path, other, url.Values{}); res.Code != http.StatusNotFound {
+			t.Fatalf("another login could offer on a draft: HTTP %d", res.Code)
+		}
+	}
 	older := offer(h, auth, owner, http.StatusOK)
 	now = now.Add(time.Second)
 	live := offer(h, auth, owner, http.StatusOK)
@@ -469,8 +514,8 @@ func TestWebOfferLifecycle(t *testing.T) {
 	}
 	stale := offer(h, auth, owner, http.StatusOK)
 	auth.revokeAll()
-	if len(auth.offers) != 0 {
-		t.Fatal("revocation retained outstanding offers")
+	if len(auth.offers) != 0 || len(auth.newChats) != 0 {
+		t.Fatal("revocation retained outstanding offers or new chats")
 	}
 	renewed := login(auth)
 	send(h, auth, renewed, stale, http.StatusConflict)

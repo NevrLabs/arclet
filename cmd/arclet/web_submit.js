@@ -26,6 +26,7 @@
       status.textContent = 'Enter a message within the size limit.';
       return;
     }
+    const original = location.href;
     busy = true;
     field.disabled = true;
     update();
@@ -57,6 +58,14 @@
       const response = await post(turn + '/send', { csrf: form.dataset.csrf, prompt });
       if (response.status === 202) {
         location.replace(form.dataset.chat);
+        return;
+      }
+      if ([400, 401, 403, 409, 413, 422].includes(response.status)) {
+        // Preserve pre-POST recovery for a reload in flight, but undo it once refused.
+        history.replaceState(null, '', original);
+        recovery.hidden = true;
+        const reason = await response.text().catch(() => '');
+        release(`${reason.trim() || 'Submission refused.'} Nothing was sent.`);
         return;
       }
     } catch {

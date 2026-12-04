@@ -47,8 +47,8 @@ func TestWebExactTurnRecovery(t *testing.T) {
 		}
 		return &http.Response{StatusCode: status, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(body))}, nil
 	})}
-	auth := newWebAuth("arclet.test", false, time.Now)
-	handler := auth.handler(newWebPages(gateway))
+	auth := newWebAuth("arclet.test", time.Now)
+	handler := auth.handler(newWebPages(auth, gateway))
 	session, ok := auth.redeemCode(auth.issueCode())
 	if !ok {
 		t.Fatal("could not establish fixture session")

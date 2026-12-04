@@ -123,8 +123,8 @@ func TestWebSettingsModel(t *testing.T) {
 			return nil, errors.New("unexpected fixture route")
 		}
 	})}
-	auth := newWebAuth(host, false, time.Now)
-	handler := auth.handler(newWebPages(client))
+	auth := newWebAuth(host, time.Now)
+	handler := auth.handler(newWebPages(auth, client))
 	var cookie *http.Cookie
 	request := func(method, target string, form url.Values) *httptest.ResponseRecorder {
 		t.Helper()
