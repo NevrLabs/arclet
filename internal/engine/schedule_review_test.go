@@ -243,6 +243,8 @@ func TestScheduleCreateReplayAfterFloorCloses(t *testing.T) {
 			must(t, err)
 		}
 		wantEq(t, "rows at the cap", scheduleRows(t, a), 10)
+		rowID := q[int64](t, a, `SELECT id FROM arclet_core.schedule WHERE name=$1`, name)
+		firstRun := q[string](t, a, `SELECT next_run_at::text FROM arclet_core.schedule WHERE id=$1`, rowID)
 		time.Sleep(2 * time.Second) // the 60s floor closes
 		expire(t, a, "s")
 		a = newEngine(t, dsn, "after", fastLimits())
@@ -253,9 +255,9 @@ func TestScheduleCreateReplayAfterFloorCloses(t *testing.T) {
 		must(t, l.Drive(ctx))
 		must(t, l.Release(ctx))
 		wantEq(t, "rows after replay", scheduleRows(t, a), 10)
-		if got := rawResult(t, a, root); !strings.Contains(got, name) {
-			t.Fatalf("replay = %s, want the original row %q", got, name)
-		}
+		wantEq(t, "replayed row id", q[int64](t, a, `SELECT (result->>'id')::bigint FROM arclet_core.task
+			WHERE parent_id=$1 AND kind='tool'`, root), rowID)
+		wantEq(t, "stored next run", q[bool](t, a, `SELECT next_run_at::text=$1 FROM arclet_core.schedule WHERE id=$2`, firstRun, rowID), true)
 	})
 	t.Run("allow_once lost result stays interrupted", func(t *testing.T) {
 		ctx, dsn := t.Context(), newDB(t)

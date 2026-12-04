@@ -1423,7 +1423,7 @@ func (l *Lease) finishAttempt(ctx context.Context, t *task, out Outcome, extra f
 			if out.signal == approvalSignal {
 				// The one place an approval wait is published, so the one place
 				// a fired turn is refused: it has no client to answer (B6).
-				refusal, refused, err := l.scheduledRefusal(ctx, tx, t, in)
+				refusal, refused, err := l.publicationRefusal(ctx, tx, t, in)
 				if err != nil {
 					return err
 				}
@@ -1479,23 +1479,38 @@ func (l *Lease) finishEditorAttempt(ctx context.Context, tx pgx.Tx, t *task) err
 	return nil
 }
 
-// scheduledRefusal settles a call that would publish an approval wait on a
-// turn admitted by FireDueSchedules. The origin read runs in this transaction,
-// so a failed read can never publish a wait. schedule_create keeps B3's
-// literal, which wins over B6 for every offer.
-func (l *Lease) scheduledRefusal(ctx context.Context, tx pgx.Tx, t *task, in toolInput) (Outcome, bool, error) {
-	fired, err := l.e.fired(ctx, tx, t.id)
+// publicationRefusal settles a call that would publish an approval wait. The
+// origin read runs in a savepoint of this transaction: a statement error rolls
+// back only the savepoint, so the refusal and the parent wake still commit
+// (F1). A known fired turn gets B6, and schedule_create B3's literal. Arguments
+// that went stale while the call waited for its first review never park (F3).
+func (l *Lease) publicationRefusal(ctx context.Context, tx pgx.Tx, t *task, in toolInput) (Outcome, bool, error) {
+	sp, err := tx.Begin(ctx)
 	if err != nil {
-		return Done(map[string]string{"error": approvalUnavailable}), true, nil
+		return Outcome{}, false, err
 	}
-	if !fired {
-		return Outcome{}, false, nil
+	fired, err := l.e.fired(ctx, sp, t.id)
+	if err != nil {
+		// A savepoint that cannot roll back is infrastructure, not a refusal.
+		if rerr := sp.Rollback(ctx); rerr != nil {
+			return Outcome{}, false, rerr
+		}
+		return Done(map[string]string{"error": approvalUnavailableFault}), true, nil
 	}
-	code := approvalUnavailable
-	if in.Tool == ScheduleCreateName {
-		code = "schedule unavailable"
+	if err := sp.Commit(ctx); err != nil {
+		return Outcome{}, false, err
 	}
-	return Done(map[string]string{"error": code}), true, nil
+	if fired {
+		code := approvalUnavailable
+		if in.Tool == ScheduleCreateName {
+			code = "schedule unavailable"
+		}
+		return Done(map[string]string{"error": code}), true, nil
+	}
+	if tool, known, mcp := l.e.registeredTool(in.Tool); known && tool.ValidateFresh != nil && !tool.ValidateFresh(in.Args) {
+		return Done(json.RawMessage(tool.invalidArgsReply(mcp, in.Args))), true, nil
+	}
+	return Outcome{}, false, nil
 }
 
 func taskRunning(ctx context.Context, tx pgx.Tx, id int64) (bool, error) {

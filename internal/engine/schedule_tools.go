@@ -30,6 +30,9 @@ const (
 	// approvalUnavailable is B6: a turn admitted by FireDueSchedules never
 	// parks, because no client is attached to answer it.
 	approvalUnavailable = "approval unavailable in a scheduled turn"
+	// approvalUnavailableFault says the origin could not be read at all, so it
+	// promises nothing about the turn.
+	approvalUnavailableFault = "approval unavailable"
 )
 
 var (
@@ -59,7 +62,7 @@ func (e *Engine) RegisterScheduleTools() error {
 			InvalidArgsReply: `{"error":"invalid schedule arguments"}`,
 			InvalidArgsWhy:   schedulePreviewRefusal,
 			ValidateArgs:     func(raw json.RawMessage) bool { _, ok := decodeScheduleCreate(raw); return ok },
-			ValidateFresh:    scheduleFreshWindow,
+			ValidateFresh:    scheduleFreshArgs,
 		},
 		ScheduleListName: {
 			Description:      "List this session's schedules that are still enabled or recurring, with the next fire time.",
@@ -134,8 +137,9 @@ func decodeScheduleCreate(raw json.RawMessage) (scheduleArgs, bool) {
 		}
 	}
 	// A model must not schedule a session command (/remember, /forget,
-	// /memory): the fired turn would route it to the command path.
-	if !validScheduleToolPrompt(a.Prompt) || strings.HasPrefix(a.Prompt, "/") || !scheduleArgsReviewable(raw) {
+	// /memory): the fired turn would route it to the command path. Use the
+	// router's own classifier, so leading whitespace cannot slip through (F2).
+	if !validScheduleToolPrompt(a.Prompt) || PromptKind(a.Prompt) != TurnKind || !scheduleArgsReviewable(raw) {
 		return a, false
 	}
 	switch {
@@ -234,15 +238,28 @@ func schedulePreviewRefusal(raw json.RawMessage) string {
 	return `{"error":"schedule prompt too long to review"}`
 }
 
-// scheduleFreshWindow is the cheap pre-review time check: a fresh one-shot
-// must land in its window before a human is asked to approve it. A replay of an
-// existing row skips it (B4).
-func scheduleFreshWindow(raw json.RawMessage) bool {
+// scheduleFreshArgs is the pre-review freshness check: a fresh one-shot must
+// land in its window and a cron must have a realizable occurrence before a
+// human is asked to approve it. It runs before spawn and again when a first
+// review is published; a replay of an existing row skips it (B4, F3).
+func scheduleFreshArgs(raw json.RawMessage) bool {
 	a, ok := decodeScheduleCreate(raw)
-	if !ok || a.At == nil {
-		return ok
+	if !ok {
+		return false
 	}
-	return inScheduleWindow(*a.At)
+	if a.At != nil {
+		return inScheduleWindow(*a.At)
+	}
+	loc, err := time.LoadLocation(a.TZ)
+	if err != nil {
+		return false
+	}
+	spec, err := parseCron(a.Expr)
+	if err != nil {
+		return false
+	}
+	_, ok = nextAfter(spec, loc, time.Now())
+	return ok
 }
 
 func inScheduleWindow(at time.Time) bool {
