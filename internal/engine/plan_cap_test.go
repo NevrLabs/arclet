@@ -45,8 +45,10 @@ func TestPlanToolFitsUnderDeclarationCap(t *testing.T) {
 	}
 	rules, err := sessionToolRules(ctx, e.Pool, "s")
 	must(t, err)
+	// The census includes the editor reservation; the editor declaration itself
+	// is only present when a turn declares it, so the wire list is 31 here.
 	decls, offered := e.toolDecls(ctx, "s", false, rules)
-	wantEq(t, "declarations at the cap", len(decls), 32)
+	wantEq(t, "declarations at the cap", len(decls), 31)
 	if _, ok := offered[PlanToolName]; ok {
 		t.Fatal("the plan tool displaced an existing declaration at the cap")
 	}
@@ -66,7 +68,7 @@ func TestPlanToolFitsUnderDeclarationCap(t *testing.T) {
 	// One free slot: the plan is offered exactly once.
 	delete(e.Tools, "fixture_29")
 	decls, offered = e.toolDecls(ctx, "s", false, rules)
-	wantEq(t, "declarations with one free slot", len(decls), 32)
+	wantEq(t, "declarations with one free slot", len(decls), 31)
 	wantEq(t, "plan offers", countName(decls, PlanToolName), 1)
 	if _, ok := offered[PlanToolName]; !ok {
 		t.Fatal("the plan tool was not offered with a free slot")

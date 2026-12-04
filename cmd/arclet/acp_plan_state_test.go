@@ -195,14 +195,14 @@ func TestACPPlanIgnoresUnsettledChildren(t *testing.T) {
 	if got := planOf(t, client, "b"); len(got) != 0 {
 		t.Fatalf("session b plan = %+v", got)
 	}
-	var live liveTurn
-	stepMust(t, exchange(t.Context(), client, http.MethodGet, "http://arclet/session/a/root-a/live", nil, &live))
-	if len(live.Plan) != 2 || live.Plan[0].Content != "Read the brief" {
-		t.Fatalf("live plan for root-a = %+v", live.Plan)
+	var rootPlan, otherPlan liveTurn
+	stepMust(t, exchange(t.Context(), client, http.MethodGet, "http://arclet/session/a/root-a/live", nil, &rootPlan))
+	if len(rootPlan.Plan) != 2 || rootPlan.Plan[0].Content != "Read the brief" {
+		t.Fatalf("live plan for root-a = %+v", rootPlan.Plan)
 	}
-	stepMust(t, exchange(t.Context(), client, http.MethodGet, "http://arclet/session/b/root-b/live", nil, &live))
-	if len(live.Plan) != 0 {
-		t.Fatalf("live plan for root-b = %+v", live.Plan)
+	stepMust(t, exchange(t.Context(), client, http.MethodGet, "http://arclet/session/b/root-b/live", nil, &otherPlan))
+	if len(otherPlan.Plan) != 0 {
+		t.Fatalf("live plan for root-b = %+v", otherPlan.Plan)
 	}
 }
 

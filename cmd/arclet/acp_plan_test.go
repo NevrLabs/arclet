@@ -215,8 +215,8 @@ func TestACPPlanEmitsEachDistinctPlanOnce(t *testing.T) {
 	if text < 0 || planAt <= text {
 		t.Fatalf("load order: text at %d, plan at %d", text, planAt)
 	}
-	// The loaded session does not replay the same plan again on its next turn.
-	if got := planUpdates(t, planPrompt(f, q, 4, session, "plan")[1:]); len(got) != 0 {
+	// The loaded session does not replay the plan it already displayed.
+	if got := planUpdates(t, planPrompt(f, q, 4, session, "plan replace")[1:]); len(got) != 0 {
 		t.Fatalf("identical plan replayed after load: %v", got)
 	}
 }
