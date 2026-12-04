@@ -849,6 +849,10 @@ func serveGateway(ctx context.Context, e *engine.Engine, catalog modelCatalog, b
 	}); err != nil {
 		return err
 	}
+	if _, exists := e.Tools[tools.UpdatePlanName]; exists {
+		return errors.New("update_plan tool name collision")
+	}
+	e.Tools[tools.UpdatePlanName] = tools.UpdatePlan()
 	if recall == "1" {
 		if _, exists := e.Tools[tools.SessionSearchName]; exists {
 			return errors.New("session_search tool name collision")
@@ -1088,6 +1092,9 @@ func serveGateway(ctx context.Context, e *engine.Engine, catalog modelCatalog, b
 	})
 	mux.HandleFunc("GET /session/{session}/history/page", func(w http.ResponseWriter, r *http.Request) {
 		readHistoryPage(w, r, e)
+	})
+	mux.HandleFunc("GET /session/{session}/plan", func(w http.ResponseWriter, r *http.Request) {
+		readSessionPlan(w, r, e)
 	})
 	mux.HandleFunc("GET /session/{session}/{request}/live", func(w http.ResponseWriter, r *http.Request) {
 		readLive(w, r, e, nil)
@@ -1688,6 +1695,28 @@ func readHistoryPage(w http.ResponseWriter, r *http.Request, e *engine.Engine) {
 	_, _ = w.Write(append(body, '\n'))
 }
 
+// readSessionPlan serves the latest accepted plan. It is read-only: the plan
+// itself lives in the durable tool ledger of the session.
+func readSessionPlan(w http.ResponseWriter, r *http.Request, e *engine.Engine) {
+	session := r.PathValue("session")
+	if !validID(session) || r.URL.RawQuery != "" || r.URL.ForceQuery {
+		http.Error(w, "invalid session plan request", http.StatusBadRequest)
+		return
+	}
+	entries, err := e.Plan(r.Context(), session, 0)
+	if err != nil {
+		http.Error(w, "cannot read session plan", http.StatusServiceUnavailable)
+		return
+	}
+	if entries == nil {
+		entries = []engine.PlanEntry{}
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(struct {
+		Entries []engine.PlanEntry `json:"entries"`
+	}{entries})
+}
+
 // ponytail: clients poll at a fixed interval instead of in-process push plus
 // NOTIFY; add a server-sent stream when many clients watch at once.
 const livePoll = 250 * time.Millisecond
@@ -1772,6 +1801,7 @@ type liveTurn struct {
 	Attempt int               `json:"attempt"`
 	Retried bool              `json:"retried,omitempty"`
 	Tools   []engine.ToolCard `json:"tools,omitempty"`
+	Plan    []engine.PlanEntry `json:"plan,omitempty"`
 }
 
 func turnReadError(w http.ResponseWriter, r *http.Request, err error) {
@@ -1855,6 +1885,9 @@ func readLive(w http.ResponseWriter, r *http.Request, e *engine.Engine, editors 
 		return
 	}
 	live.Tools, err = e.ReadToolCards(ctx, tx, session, request, root, os.Getenv("ARCLET_ACP_DIFFS") != "0")
+	if err == nil {
+		live.Plan, err = e.Plan(ctx, session, root)
+	}
 	if err == nil {
 		err = tx.Commit(ctx)
 	}

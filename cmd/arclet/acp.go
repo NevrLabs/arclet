@@ -901,6 +901,18 @@ func (a *acpPilot) loadSession(ctx context.Context, params json.RawMessage) (any
 			return nil, acp.NewInternalError("Session history replay interrupted; reopen on a fresh connection")
 		}
 	}
+	// ACP plans are session state, not transcript: replay the latest one once.
+	var plan struct {
+		Entries []engine.PlanEntry `json:"entries"`
+	}
+	if err := exchange(work, a.client, http.MethodGet, "http://arclet/session/"+string(req.SessionID)+"/plan", nil, &plan); err != nil {
+		return nil, acp.NewInternalError("Cannot read the session plan")
+	}
+	if len(plan.Entries) != 0 {
+		if err := a.sessionUpdate(work, req.SessionID, acp.UpdatePlan(acpPlanEntries(plan.Entries)...)); err != nil {
+			return nil, acp.NewInternalError("Session history replay interrupted; reopen on a fresh connection")
+		}
+	}
 	keep = true
 	result.Meta[acpLoadMetaKey], _ = json.Marshal(req.SessionID)
 	return result, nil
@@ -1386,6 +1398,19 @@ func (a *acpPilot) sessionUpdate(ctx context.Context, session acp.SessionId, upd
 	return a.conn.SendNotification(ctx, acp.ClientMethodSessionUpdate, acp.SessionNotification{SessionId: session, Update: update})
 }
 
+// acpPlanEntries projects the ledger's plan onto the ACP entry shape.
+func acpPlanEntries(entries []engine.PlanEntry) []acp.PlanEntry {
+	out := make([]acp.PlanEntry, len(entries))
+	for i, entry := range entries {
+		out[i] = acp.PlanEntry{
+			Content:  entry.Content,
+			Priority: acp.PlanEntryPriority(entry.Priority),
+			Status:   acp.PlanEntryStatus(entry.Status),
+		}
+	}
+	return out
+}
+
 func (a *acpPilot) stream(ctx context.Context, session acp.SessionId, base, request string, editor context.Context, token string, admitted bool) (turn, error) {
 	ref := acpTurnRef{Session: session, Request: request}
 	var approval *acpApprovalWatch
@@ -1402,6 +1427,7 @@ func (a *acpPilot) streamTurn(ctx context.Context, ref acpTurnRef, base string, 
 	session, request := ref.Session, ref.Request
 	update := func(u acp.SessionUpdate) error { return a.sessionUpdate(ctx, session, u) }
 	cards := make(acpToolCards)
+	var plan string
 	if recovered, ok := replayedToolCards.LoadAndDelete(acpCardHandoff{a, ref}); ok {
 		cards = recovered.(acpToolCards)
 	}
@@ -1458,6 +1484,20 @@ func (a *acpPilot) streamTurn(ctx context.Context, ref acpTurnRef, base string, 
 		}
 		if err := cards.emit(live, update); err != nil {
 			return turn{}, err
+		}
+		// ACP replaces the whole plan. Announce a plan this turn published once;
+		// a poll that observes nothing new stays silent.
+		if len(live.Plan) != 0 {
+			body, err := json.Marshal(live.Plan)
+			if err != nil {
+				return turn{}, err
+			}
+			if string(body) != plan {
+				plan = string(body)
+				if err := update(acp.UpdatePlan(acpPlanEntries(live.Plan)...)); err != nil {
+					return turn{}, err
+				}
+			}
 		}
 		delta, reset := cursor.update(live)
 		if reset && live.State != "cancelled" {
