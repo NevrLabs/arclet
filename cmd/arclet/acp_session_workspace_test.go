@@ -93,6 +93,24 @@ func newWorkspaceACP(t *testing.T) *workspaceACPFixture {
 				if !offered {
 					t.Error("run_tests was not offered in legacy configuration")
 				}
+			case "plan", "plan replace", "plan bad":
+				name = "update_plan"
+				switch prompt {
+				case "plan":
+					args = `{"entries":[{"content":"Read the brief","status":"completed"},` +
+						`{"content":"Implement the projection","status":"in_progress","priority":"high"}]}`
+				case "plan replace":
+					args = `{"entries":[{"content":"Ship it","status":"pending","priority":"low"}]}`
+				case "plan bad":
+					args = `{"entries":[{"content":"Bad","status":"done"}],"extra":true}`
+				}
+				offered := false
+				for _, d := range req.Tools {
+					offered = offered || d.Function.Name == name
+				}
+				if !offered {
+					t.Error("update_plan was not offered")
+				}
 			}
 			fmt.Fprintf(w, "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"fixture\",\"type\":\"function\",\"function\":{\"name\":%q,\"arguments\":%q}}]}}]}\n\ndata: {\"choices\":[{\"delta\":{},\"finish_reason\":\"tool_calls\"}]}\n\n", name, args)
 		} else {
