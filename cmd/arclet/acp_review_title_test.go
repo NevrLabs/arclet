@@ -120,6 +120,28 @@ func TestACPReviewCardRejectOnly(t *testing.T) {
 	}
 }
 
+// TestACPReviewCardMaxReviewFits pins the real bound: the largest review a
+// producer can emit (memory's 12 KiB text, here in its worst JSON-escaping
+// shape too) still fits the frame with Allow offered.
+func TestACPReviewCardMaxReviewFits(t *testing.T) {
+	for _, tc := range []struct{ name, text string }{
+		{"plain", strings.Repeat("x", 12<<10)},
+		{"escaped", strings.Repeat(`\"`, 6<<10)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			review := approvalText{title: "memory: replace user #1 (expires 2026-12-04T12:00:00Z)", text: tc.text}
+			params, offered := approvalCard("session", offerOptions("allow:1"), "approval:7:3", review, true, true)
+			card := decodeReviewCard(t, params)
+			if !offered || card.ToolCall.Title != review.title+"\n\n"+tc.text {
+				t.Fatalf("12 KiB review: offered %v, title %d bytes, want the header and the whole text", offered, len(card.ToolCall.Title))
+			}
+			if len(params)+1 > maxACPFrameBytes {
+				t.Fatalf("frame = %d bytes, over the %d-byte guard", len(params)+1, maxACPFrameBytes)
+			}
+		})
+	}
+}
+
 // TestACPReviewCardOversize refuses Allow rather than truncate a review the
 // peer cannot render in full.
 func TestACPReviewCardOversize(t *testing.T) {
