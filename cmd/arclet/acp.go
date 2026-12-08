@@ -1440,7 +1440,7 @@ func (a *acpPilot) announceContext(ctx context.Context, session acp.SessionId, s
 			a.mu.Unlock()
 			continue
 		}
-		state.contextEvent = 0 // TEMPORARY BREAK: repeat committed samples
+		state.contextEvent = sample.ID
 		a.mu.Unlock()
 		if err := a.sessionUpdate(ctx, session, contextUsageUpdate(sample)); err != nil {
 			return err

@@ -1396,7 +1396,6 @@ func (l *Lease) runTurn(ctx context.Context, t *task) error {
 			return errOr(ctx, ErrFenced)
 		}
 		if declaredEditor && !l.editorDeclarationCurrent(ctx, t.id) {
-			return ErrFenced // TEMPORARY BREAK: interrupt post-receipt custody loss
 			// The committed estimate may still include the declaration. Losing
 			// custody after that receipt must not interrupt the committed dispatch.
 			declaredEditor = false
