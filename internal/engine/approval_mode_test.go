@@ -7,7 +7,11 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5"
 )
 
 func TestWorkspaceApprovalModeAskAndAcceptEdits(t *testing.T) {
@@ -142,6 +146,222 @@ func TestWorkspaceModeExplicitRulesAtWriteFences(t *testing.T) {
 			wantEq(t, "tightening hook", hits, wantHits)
 		})
 	}
+}
+
+type workspaceWriteAttribution struct {
+	mode, source *string
+	columns      bool
+}
+
+func readWorkspaceWriteAttribution(ctx context.Context, e *Engine, taskID int64) (workspaceWriteAttribution, error) {
+	var a workspaceWriteAttribution
+	var columns int
+	if err := e.Pool.QueryRow(ctx, `SELECT count(*) FROM information_schema.columns
+		WHERE table_schema='arclet_core' AND table_name='intent' AND column_name IN ('approval_mode','approval_source')`).Scan(&columns); err != nil {
+		return a, err
+	}
+	if columns == 1 {
+		return a, errors.New("partial workspace approval attribution schema")
+	}
+	a.columns = columns == 2
+	if !a.columns {
+		return a, nil
+	}
+	err := e.Pool.QueryRow(ctx, `SELECT approval_mode, approval_source FROM arclet_core.intent WHERE task_id=$1`, taskID).Scan(&a.mode, &a.source)
+	return a, err
+}
+
+func attributionStrings(a workspaceWriteAttribution) (string, string) {
+	mode, source := "<none>", "<none>"
+	if a.mode != nil {
+		mode = *a.mode
+	}
+	if a.source != nil {
+		source = *a.source
+	}
+	return mode, source
+}
+
+type writeAttributionCase struct {
+	name             string
+	mode, rule       string
+	manual           bool
+	wantMode, source string
+}
+
+func runWriteAttributionCase(t *testing.T, tc writeAttributionCase) {
+	t.Helper()
+	ctx := t.Context()
+	started := make(chan struct{})
+	release := make(chan struct{})
+	var startOnce, releaseOnce sync.Once
+	e, root, _ := newWorkspaceWriteTestEngine(t, true, func(ctx context.Context, event, _ string) error {
+		if event != "before_start" {
+			return nil
+		}
+		startOnce.Do(func() { close(started) })
+		select {
+		case <-release:
+			return nil
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	})
+	unblock := func() { releaseOnce.Do(func() { close(release) }) }
+	defer unblock()
+	target := filepath.Join(root, "note.txt")
+	must(t, os.WriteFile(target, []byte("before"), 0600))
+	must(t, e.CreateSession(ctx, "s"))
+	committed, err := e.SetSessionApprovalMode(ctx, "s", tc.mode)
+	must(t, err)
+	wantEq(t, "session approval mode", committed, tc.mode)
+	if tc.rule != "" {
+		fixtureToolRule(t, e, "edit_file", tc.rule)
+	}
+	l, id := workspaceTurn(t, e, "s", "r", "edit_file", `{"path":"note.txt","old_string":"before","new_string":"after"}`)
+	defer func() { _ = l.Release(ctx) }()
+	if tc.manual {
+		must(t, l.Drive(ctx))
+		raw, err := e.PendingApproval(ctx, "s", "r")
+		must(t, err)
+		if !writeReviewAllows(raw) {
+			t.Fatalf("no complete workspace approval: %s", raw)
+		}
+		var d approvalDescriptor
+		must(t, json.Unmarshal(raw, &d))
+		st, err := e.Signal(ctx, "s", "r", "reviewer", d.Task, d.Wait, d.Name, d.Bind, "allow_once")
+		must(t, err)
+		wantEq(t, "approval receipt", st, Delivered)
+	}
+	driveDone := make(chan error, 1)
+	go func() { driveDone <- l.Drive(ctx) }()
+	select {
+	case <-started:
+	case err := <-driveDone:
+		t.Fatalf("write finished before the pre-effect barrier: %v", err)
+	case <-time.After(10 * time.Second):
+		t.Fatal("write did not reach the pre-effect barrier")
+	}
+	child := workspaceChild(t, e, id)
+	barrier, err := readWorkspaceWriteAttribution(ctx, e, child)
+	must(t, err)
+	data, err := os.ReadFile(target)
+	must(t, err)
+	wantEq(t, "target before effect", string(data), "before")
+	barrierMode, barrierSource := attributionStrings(barrier)
+	exact := barrier.columns && barrier.mode != nil && barrier.source != nil && *barrier.mode == tc.wantMode && *barrier.source == tc.source
+	unblock()
+	if err := <-driveDone; err != nil {
+		t.Fatalf("drive after pre-effect barrier: %v", err)
+	}
+	must(t, l.Release(ctx))
+	data, err = os.ReadFile(target)
+	must(t, err)
+	wantEq(t, "target after effect", string(data), "after")
+	wantJSON(t, e, child, `{"status":"written"}`)
+	if !exact {
+		t.Errorf("completed workspace write had no exact approval attribution before effect: got mode=%s source=%s schema=%t, want mode=%s source=%s",
+			barrierMode, barrierSource, barrier.columns, tc.wantMode, tc.source)
+	}
+	after, err := readWorkspaceWriteAttribution(ctx, e, child)
+	must(t, err)
+	if after.columns {
+		gotMode, gotSource := attributionStrings(after)
+		wantEq(t, "attribution mode after effect", gotMode, tc.wantMode)
+		wantEq(t, "attribution source after effect", gotSource, tc.source)
+	}
+	next := ApprovalAsk
+	if tc.wantMode == ApprovalAsk {
+		next = ApprovalAcceptEdits
+	}
+	committed, err = e.SetSessionApprovalMode(ctx, "s", next)
+	must(t, err)
+	wantEq(t, "later approval mode", committed, next)
+	changed, err := readWorkspaceWriteAttribution(ctx, e, child)
+	must(t, err)
+	if changed.columns {
+		gotMode, gotSource := attributionStrings(changed)
+		wantEq(t, "immutable attribution mode", gotMode, tc.wantMode)
+		wantEq(t, "immutable attribution source", gotSource, tc.source)
+	}
+}
+
+func TestWorkspaceWriteIntentApprovalAttribution(t *testing.T) {
+	for _, tc := range []writeAttributionCase{
+		{"mode accept-edits", ApprovalAcceptEdits, "", false, ApprovalAcceptEdits, "mode_accept_edits"},
+		{"explicit rule allow", ApprovalAsk, ToolApproved, false, ApprovalAsk, "rule_allow"},
+		{"manual allow once", ApprovalAsk, "", true, ApprovalAsk, "allow_once"},
+	} {
+		t.Run(tc.name, func(t *testing.T) { runWriteAttributionCase(t, tc) })
+	}
+
+	t.Run("rolled-back intent leaves no audit claim", func(t *testing.T) {
+		ctx := t.Context()
+		e, root, _ := newWorkspaceWriteTestEngine(t, true, nil)
+		must(t, os.WriteFile(filepath.Join(root, "note.txt"), []byte("before"), 0600))
+		must(t, e.CreateSession(ctx, "s"))
+		_, err := e.Pool.Exec(ctx, `CREATE FUNCTION arclet_core.reject_workspace_intent_test() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+	RAISE EXCEPTION 'reject workspace intent test';
+END;
+$$;
+CREATE TRIGGER reject_workspace_intent_test AFTER INSERT ON arclet_core.intent
+FOR EACH ROW WHEN (NEW.tool='edit_file') EXECUTE FUNCTION arclet_core.reject_workspace_intent_test()`, pgx.QueryExecModeSimpleProtocol)
+		must(t, err)
+		l, _ := workspaceTurn(t, e, "s", "r", "edit_file", `{"path":"note.txt","old_string":"before","new_string":"after"}`)
+		defer func() { _ = l.Release(ctx) }()
+		err = l.Drive(ctx)
+		if err == nil || !strings.Contains(err.Error(), "reject workspace intent test") {
+			t.Fatalf("rollback fixture error = %v", err)
+		}
+		wantEq(t, "rolled-back intents", q[int](t, e, `SELECT count(*) FROM arclet_core.intent`), 0)
+		data, readErr := os.ReadFile(filepath.Join(root, "note.txt"))
+		must(t, readErr)
+		wantEq(t, "rolled-back target", string(data), "before")
+	})
+
+	t.Run("pre-upgrade rows stay null", func(t *testing.T) {
+		ctx := t.Context()
+		pool, err := Connect(ctx, newEmptyDB(t), fastLimits())
+		must(t, err)
+		defer pool.Close()
+		must(t, pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
+			for i := range 19 {
+				data := migrationBytes(i)
+				if _, err := tx.Exec(ctx, string(data), pgx.QueryExecModeSimpleProtocol); err != nil {
+					return err
+				}
+				if i == 0 {
+					if _, err := tx.Exec(ctx, createLedger); err != nil {
+						return err
+					}
+				}
+				if _, err := tx.Exec(ctx, `INSERT INTO arclet_core.schema_version VALUES ($1,$2)`, i+1, callDigest(string(data))); err != nil {
+					return err
+				}
+			}
+			return nil
+		}))
+		_, err = pool.Exec(ctx, `INSERT INTO arclet_core.session(id) VALUES ('legacy-attribution')`)
+		must(t, err)
+		var taskID int64
+		must(t, pool.QueryRow(ctx, `INSERT INTO arclet_core.task(session_id,kind,state) VALUES ('legacy-attribution','tool','done') RETURNING id`).Scan(&taskID))
+		_, err = pool.Exec(ctx, `INSERT INTO arclet_core.intent(task_id,tool,tool_version,replay,args,op_key)
+			VALUES ($1,'write_file',1,'unsafe','{}'::jsonb,'legacy-attribution-op')`, taskID)
+		must(t, err)
+		steps, err := Migrate(ctx, pool, false, nil)
+		must(t, err)
+		legacy, err := readWorkspaceWriteAttribution(ctx, &Engine{Pool: pool}, taskID)
+		must(t, err)
+		if !legacy.columns {
+			t.Fatalf("approval attribution migration missing after steps %q", strings.Join(steps, ","))
+		}
+		wantEq(t, "migration step", strings.Join(steps, ","), "apply 0020_intent_approval_attribution.sql")
+		if legacy.mode != nil || legacy.source != nil {
+			mode, source := attributionStrings(legacy)
+			t.Errorf("pre-upgrade intent attribution = mode %s source %s, want both NULL", mode, source)
+		}
+	})
 }
 
 func TestShellUnreviewableEvenWithAllowRule(t *testing.T) {

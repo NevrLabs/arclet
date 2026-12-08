@@ -92,6 +92,26 @@ func managedToolPolicy(name string) bool {
 	return !reservedToolName(name) && !workspace.IsWrite(name) && name != runTestsName
 }
 
+func matchingToolRule(rules []ToolRule, name string, tool Tool) *ToolRule {
+	best := 0
+	var match *ToolRule
+	for i := range rules {
+		rule := &rules[i]
+		if rule.Pattern == name {
+			return rule
+		}
+		if prefix, wildcard := strings.CutSuffix(rule.Pattern, "*"); wildcard && len(rule.Pattern) > best && strings.HasPrefix(name, prefix) {
+			// B1: a wildcard never approves a persistent, unattended authority;
+			// only an exact-named rule does. Wildcard ask and denied still apply.
+			if tool.AlwaysAsk && rule.Decision == ToolApproved {
+				continue
+			}
+			best, match = len(rule.Pattern), rule
+		}
+	}
+	return match
+}
+
 func toolDecision(p sessionPolicy, name string, tool Tool, mcp bool) string {
 	write := !mcp && workspace.IsWrite(name)
 	if !write && !managedToolPolicy(name) {
@@ -104,19 +124,8 @@ func toolDecision(p sessionPolicy, name string, tool Tool, mcp bool) string {
 	if write && p.mode != ApprovalAcceptEdits || name == shellName || mcp && tool.replay() == "unsafe" {
 		decision = ToolAsk
 	}
-	best := 0
-	for _, rule := range p.rules {
-		if rule.Pattern == name {
-			return rule.Decision
-		}
-		if prefix, wildcard := strings.CutSuffix(rule.Pattern, "*"); wildcard && len(rule.Pattern) > best && strings.HasPrefix(name, prefix) {
-			// B1: a wildcard never approves a persistent, unattended authority;
-			// only an exact-named rule does. Wildcard ask and denied still apply.
-			if tool.AlwaysAsk && rule.Decision == ToolApproved {
-				continue
-			}
-			best, decision = len(rule.Pattern), rule.Decision
-		}
+	if rule := matchingToolRule(p.rules, name, tool); rule != nil {
+		return rule.Decision
 	}
 	return decision
 }
