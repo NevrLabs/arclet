@@ -149,7 +149,9 @@ func TestACPContextMeterCompaction(t *testing.T) {
 					Size    *int64                     `json:"size"`
 					Cost    json.RawMessage            `json:"cost"`
 					Meta    map[string]json.RawMessage `json:"_meta"`
-					Content struct{ Text string       `json:"text"` } `json:"content"`
+					Content struct {
+						Text string `json:"text"`
+					} `json:"content"`
 				} `json:"update"`
 			} `json:"params"`
 		}
