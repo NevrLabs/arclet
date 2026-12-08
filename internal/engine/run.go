@@ -1269,12 +1269,18 @@ func (l *Lease) writeContextEvent(ctx context.Context, tx pgx.Tx, t *task, e con
 		}
 		_, policy, _ = decodeTurn(input)
 	}
-	_, err := tx.Exec(ctx, `INSERT INTO arclet_core.context_event
+	query := `INSERT INTO arclet_core.context_event
 		(session_id, root_task_id, task_id, attempt_no, disposition, reason, revision, predecessor_revision,
 		coverage, before_estimate, after_estimate, policy, details)
 		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,coalesce(nullif($9::jsonb,'null'),'[]'),$10,$11,
-		$12::jsonb,coalesce(nullif($13::jsonb,'null'),'{}'))
-		ON CONFLICT (root_task_id) WHERE disposition='archive_unpaired' DO NOTHING`,
+		$12::jsonb,coalesce(nullif($13::jsonb,'null'),'{}'))`
+	switch e.disposition {
+	case "archive_unpaired":
+		query += ` ON CONFLICT (root_task_id) WHERE disposition='archive_unpaired' DO NOTHING`
+	case "context_estimated":
+		query += ` ON CONFLICT (root_task_id) WHERE disposition='context_estimated' DO NOTHING`
+	}
+	_, err := tx.Exec(ctx, query,
 		l.Session, root, t.id, t.attempt, e.disposition, e.reason, e.revision, e.predecessor,
 		mustJSON(e.coverage), e.before, e.after, mustJSON(policy), mustJSON(e.details))
 	return err
