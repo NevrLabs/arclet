@@ -1396,7 +1396,21 @@ func (l *Lease) runTurn(ctx context.Context, t *task) error {
 			return errOr(ctx, ErrFenced)
 		}
 		if declaredEditor && !l.editorDeclarationCurrent(ctx, t.id) {
-			return ErrFenced
+			// The committed estimate may still include the declaration. Losing
+			// custody after that receipt must not interrupt the committed dispatch.
+			declaredEditor = false
+			decls = decls[:ordinaryDecls]
+			var withoutEditor int
+			request, withoutEditor, err = encodeContext(messages, decls)
+			if err != nil || withoutEditor > policy.Tokens {
+				return l.refuseContext(ctx, t, "context_budget_exceeded", "projection", map[string]any{
+					"estimate": withoutEditor, "limit": policy.Tokens,
+				})
+			}
+			request, err = l.e.projectModelRequest(ctx, request)
+			if err != nil {
+				return l.refuseRedaction(ctx, t)
+			}
 		}
 		// /status keeps the same dispatched projection in-process; the durable
 		// receipt above is the ACP meter across restarts and compactions.

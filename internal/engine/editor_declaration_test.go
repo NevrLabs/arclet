@@ -66,3 +66,48 @@ func TestEditorDeclarationSameLeaseRetry(t *testing.T) {
 		SELECT 1 FROM arclet_core.attempt WHERE task_id=$1 AND attempt_no=2 AND lease_generation=$2 AND state='done'
 	)`, root, lease.Gen), true)
 }
+
+func TestEditorDeclarationLostAfterEstimateContinuesOrdinary(t *testing.T) {
+	ctx := t.Context()
+	e := newEngine(t, newDB(t), "worker", fastLimits())
+	must(t, e.CreateSession(ctx, "s"))
+	root, err := e.SubmitTurn(ctx, "s", "r", "post-receipt custody fixture", "")
+	must(t, err)
+	lease, err := e.Acquire(ctx, "s")
+	must(t, err)
+	defer lease.Release(ctx)
+	picked, err := lease.pick(ctx)
+	must(t, err)
+	if picked == nil || picked.id != root || picked.phase != 0 || picked.attempt != 1 {
+		t.Fatal("expected original running phase-zero attempt")
+	}
+	deadline := time.Now().Add(30 * time.Second)
+	e.EditorReady = func(_ context.Context, session string, id int64) time.Time {
+		if session == "s" && id == root {
+			return deadline
+		}
+		return time.Time{}
+	}
+	checks := 0
+	e.EditorDeclarationCurrent = func(session string, id int64, original time.Time) bool {
+		checks++
+		return session == "s" && id == root && original.Equal(deadline) && checks <= 2 && time.Now().Before(deadline)
+	}
+	e.Tools["echo"] = schemaTool("safe", func(context.Context, json.RawMessage, string) (any, error) {
+		return "ordinary", nil
+	})
+	model := &toolModel{step: func([]wireMsg) (string, string) { return "finished", "" }}
+	e.Model = model
+	must(t, lease.runAdmission(ctx, picked))
+	wantEq(t, "custody checks", checks, 3)
+	wantEq(t, "model requests", model.requests(), 1)
+	for _, tool := range model.reqs[0].Tools {
+		if tool.Function.Name == editorToolName {
+			t.Fatal("post-receipt custody loss still sent the editor declaration")
+		}
+	}
+	wantJSON(t, e, root, `{"text":"finished"}`)
+	wantEq(t, "root crashes", crashes(t, e, root), 0)
+	wantEq(t, "committed dispatch estimates", q[int](t, e, `SELECT count(*)::int FROM arclet_core.context_event
+		WHERE session_id='s' AND root_task_id=$1 AND disposition='context_estimated'`, root), 1)
+}
