@@ -460,7 +460,7 @@ func TestACPContextMeterOrders(t *testing.T) {
 
 	t.Run("fast_completion_both_samples_in_one_poll", func(t *testing.T) {
 		model := newMeterModel()
-		ctx, e, client, p, session, tap := newMeterHarness(t, model, true)
+		ctx, e, _, p, session, tap := newMeterHarness(t, model, true)
 		seedMeterArchive(t, ctx, e, session)
 
 		prompt := "meter compaction fast"
