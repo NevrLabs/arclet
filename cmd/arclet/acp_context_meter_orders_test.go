@@ -41,12 +41,7 @@ func newMeterModel() *meterModel {
 }
 
 func (m *meterModel) Open(ctx context.Context, input json.RawMessage) (io.ReadCloser, error) {
-	var req struct {
-		Messages []struct {
-			Role    string
-			Content string
-		}
-	}
+	var req struct{ Messages []struct{ Role, Content string } }
 	if err := json.Unmarshal(input, &req); err != nil {
 		return nil, err
 	}
