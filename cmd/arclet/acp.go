@@ -920,7 +920,6 @@ func (a *acpPilot) loadSession(ctx context.Context, params json.RawMessage) (any
 }
 
 func (a *acpPilot) replayTurn(ctx context.Context, session acp.SessionId, t turn) error {
-	_ = a.sessionUpdate(ctx, session, contextUsageUpdate(contextSample{ID: 1, Used: 1, Size: 1, Stage: "admitted"})) // TEMPORARY BREAK: replay usage
 	send := func(text string, user bool) error {
 		return acpTextChunks(text, func(chunk string) error {
 			var update acp.SessionUpdate

@@ -1912,7 +1912,7 @@ func readLive(w http.ResponseWriter, r *http.Request, e *engine.Engine, editors 
 	contextRows, err := tx.Query(ctx, `SELECT id, disposition, revision, after_estimate
 		FROM arclet_core.context_event
 		WHERE session_id=$1 AND root_task_id=$2 AND disposition IN ('context_estimated','compacted')
-		ORDER BY id DESC`, session, root) // TEMPORARY BREAK: reverse receipt order
+		ORDER BY id`, session, root)
 	if err == nil {
 		var initial int
 		for err == nil && contextRows.Next() {
