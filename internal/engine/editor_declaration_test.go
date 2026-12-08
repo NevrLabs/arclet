@@ -88,10 +88,11 @@ func TestEditorDeclarationLostAfterEstimateContinuesOrdinary(t *testing.T) {
 		}
 		return time.Time{}
 	}
+	must(t, lease.claimEditor(ctx, picked))
 	checks := 0
 	e.EditorDeclarationCurrent = func(session string, id int64, original time.Time) bool {
 		checks++
-		return session == "s" && id == root && original.Equal(deadline) && checks <= 2 && time.Now().Before(deadline)
+		return session == "s" && id == root && original.Equal(deadline) && checks <= 3 && time.Now().Before(deadline)
 	}
 	e.Tools["echo"] = schemaTool("safe", func(context.Context, json.RawMessage, string) (any, error) {
 		return "ordinary", nil
@@ -99,7 +100,7 @@ func TestEditorDeclarationLostAfterEstimateContinuesOrdinary(t *testing.T) {
 	model := &toolModel{step: func([]wireMsg) (string, string) { return "finished", "" }}
 	e.Model = model
 	must(t, lease.runAdmission(ctx, picked))
-	wantEq(t, "custody checks", checks, 3)
+	wantEq(t, "custody checks", checks, 4)
 	wantEq(t, "model requests", model.requests(), 1)
 	for _, tool := range model.reqs[0].Tools {
 		if tool.Function.Name == editorToolName {
