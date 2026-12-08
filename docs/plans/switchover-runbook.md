@@ -20,8 +20,8 @@ Do not start unless every row is checked or explicitly deferred by the owner. �
 | Hermes/T3 control reversal recorded | The owner writes down the exact client/provider mapping and Hermes job/route disable/re-enable controls before the window. The repo does not ground live Terminus-specific commands; if those controls are unknown for a route, that route is no-go. | Static inventory only; no live config was inspected (`docs/plans/terminus-parity-inventory.md:3`). |
 | One owner per external route | Hermes remains available for rollback, but both agents must never consume the same bot inbox, execute the same routine, or send the same pending reply (`docs/plans/terminus-parity-inventory.md:37`). | Owner verifies route ownership before and after each step. |
 | T3/ACP gaps accepted | ACP text/reopen/stream/Stop have isolated evidence, but packaged Electron and the hosted route remain unverified (`docs/plans/backlog.md:27-29`; `docs/spikes/2026-11-21-t3/README.md:14,20,22`). | If the real desktop client is required, the answer is no-go until rehearsed there. |
-| Stellarc gap accepted | Stellarc gateway qualification is still open (`docs/plans/model-selector-impl-review.md:38-40`; `docs/plans/model-picker-impl-review.md:37-40`). This is the supervisor brief's blocked **G9** item. | No Stellarc-backed route is in the default switch. |
-| Discord gap accepted | Messaging is proven only through the fake transport; a real route is operator-gated (`docs/plans/backlog.md:32`). The real B6 design needs a bot token, webhooks cannot read DMs, and the token remained a blocker (`docs/plans/delivery-checkpoint.md:2161-2164`, `docs/plans/delivery-checkpoint.md:2587-2588`). Real messaging egress also remains gated on the G14 decision (`docs/plans/redaction-design.md:140`, `docs/plans/redaction-design.md:156`). | If Discord is required, the answer is no-go. |
+| Stellarc gap accepted | Stellarc gateway qualification is still open (`docs/plans/model-selector-impl-review.md:38-40`; `docs/plans/model-picker-impl-review.md:37-40`). This is the supervisor brief's blocked item B-G9 (not the redaction gate G9). | No Stellarc-backed route is in the default switch. |
+| Discord gap accepted | Messaging is proven only through the fake transport; a real route is operator-gated (`docs/plans/backlog.md:32`). The real B6 design needs a bot token, webhooks cannot read DMs, and the token remained a blocker (`docs/plans/delivery-checkpoint.md:2161-2164`, `docs/plans/delivery-checkpoint.md:2587-2588`). Real messaging egress also remains gated on the G14 decision (`docs/plans/redaction-design.md:140`). | If Discord is required, the answer is no-go. |
 | Scheduler gaps accepted | One-shot CLI fire/add/list/pause/rm is rehearsed end-to-end; recurring firing is covered by DB tests, but no live recurring fire was awaited and no gateway kill-9 claim test was performed (`docs/spikes/2026-11-20-sched/README.md:43-62`). | Owner must classify T3-owned versus Hermes-owned jobs before moving anything (`docs/plans/terminus-parity-inventory.md:29`). |
 | Sensitive capabilities | Default posture verified: no `ARCLET_ACP_WRITE_REVIEW`, no `ARCLET_SCHEDULE_TOOLS`, no shell/`run_tests` opt-in. | Any change is a separate owner decision, never a default step. |
 | Web UI | Web is optional and never started by ordinary `arclet serve`; it requires explicit `ARCLET_WEB_UI=1 arclet web serve` (`docs/install.md:108-118`). | Web UI is off and not a cutover route. |
@@ -80,7 +80,11 @@ Each step is independent. Stop at the first abort condition; do not “fix forwa
 ### Step 0 — final paper go/no-go and freeze (reversible)
 
 - **Action:** Owner records route order, jobs/threads in scope, deferrals, and the exact old/new owner for each external route. Pause new intake on the route being moved; leave all other routes unchanged.
-- **Verify:** Checklist above complete. Run:
+- **Verify:** Checklist above complete. First confirm the unit and env-file names this runbook assumes; the only repo-grounded eternus receipt used a hand-started gateway with `~/.config/arclet/eternus.env` (`docs/spikes/2026-11-25-c7/eternus-golive.md:10`), while the posture given for v0.21.0 is systemd user units (supervisor-supplied, not re-probed here):
+  ```sh
+  systemctl --user cat arclet.service arclet-backup.service   # confirm EnvironmentFile= paths and any ARCLET_HOME
+  ```
+  Substitute the real `EnvironmentFile=` paths for `gateway.env`/`backup.env` in every block below, and export the same `ARCLET_HOME` for plain-shell `arclet` commands, or they talk to the wrong home. Then run:
   ```sh
   systemd-run --user --wait --pipe --collect \
     --property="EnvironmentFile=$HOME/.config/arclet/gateway.env" \
@@ -88,24 +92,27 @@ Each step is independent. Stop at the first abort condition; do not “fix forwa
   ~/.local/bin/arclet status
   ```
   Expected: doctor exits 0 with no `FAIL` lines; status prints `runtime`, `sessions`, `tasks`, and `schedules` rows.
-- **Abort:** any doctor `FAIL`, missing backup/key copy, unclassified job ownership, required Discord/Stellarc/Electron dependency, or uncertainty about which route is active.
+- **Abort:** unit/env-file names differ from this runbook and are not substituted, any doctor `FAIL`, missing backup/key copy, unclassified job ownership, required Discord/Stellarc/Electron dependency, or uncertainty about which route is active.
 - **Rollback:** unpause/continue Hermes intake. Nothing has changed. Bounded target: 2 minutes, unmeasured.
 
 ### Step 1 — fresh backup and restore drill before any irreversible use (REHEARSED only on scratch)
 
 - **Action:** Create a fresh backup, then drill that exact archive:
   ```sh
+  systemctl --user is-active arclet-backup.service   # must not be "active"; wait for any timer run to finish
   systemd-run --user --wait --pipe --collect \
     --property="EnvironmentFile=$HOME/.config/arclet/backup.env" \
+    --property="Environment=PATH=/usr/lib/postgresql/18/bin:/usr/local/bin:/usr/bin:/bin" \
     "$HOME/.local/bin/arclet" backup --out "$HOME/.local/share/arclet/backups" --keep 14
-  backup_dir=$(ls -1dt "$HOME"/.local/share/arclet/backups/arclet-* | head -1)
+  backup_dir=$(ls -1d "$HOME"/.local/share/arclet/backups/arclet-* | sort | tail -1)
   dump=$(printf '%s\n' "$backup_dir"/*.dump)
   systemd-run --user --wait --pipe --collect \
     --property="EnvironmentFile=$HOME/.config/arclet/backup.env" \
+    --property="Environment=PATH=/usr/lib/postgresql/18/bin:/usr/local/bin:/usr/bin:/bin" \
     "$HOME/.local/bin/arclet" restore-drill --from "$dump"
   ```
 - **Verify:** backup exits 0 and publishes one `.dump` plus adjacent `.json`; restore drill exits 0 and reports the restored schema version and verified archive SHA-256 only after scratch cleanup, as documented (`docs/backup.md:68-100`).
-- **Abort:** no verified pair, missing separate key copy, checksum/schema/key failure, or scratch cleanup failure.
+- **Abort:** `pg_dump`/`pg_restore` not found or not version-matched to the server (the shipped unit pins the PG18 `PATH` because `pgBin()` is a plain `LookPath`: `deploy/systemd/arclet-backup.service:7`, `cmd/arclet/backup.go:187-199`), no verified pair, missing separate key copy, checksum/schema/key failure, or scratch cleanup failure.
 - **Rollback:** none needed; the drill uses a scratch database and does not touch the live database (`docs/backup.md:70-89`). Bounded target: 15 minutes, unmeasured.
 
 ### Step 2 — history continuity import (REHEARSED on synthetic/disposable input; live import NOT rehearsed)
@@ -145,7 +152,7 @@ Each step is independent. Stop at the first abort condition; do not “fix forwa
 ### Step 4 — ACP/T3 thread route (REHEARSED in isolated CLI/browser fixtures; production desktop route NOT rehearsed)
 
 - **Action:** Configure a disposable or owner-approved T3 provider entry for `~/.local/bin/arclet acp`, open a **new** thread, send a prompt, Stop one prompt, reopen the thread, and continue it. Do not rebind existing Hermes threads.
-- **Verify:** in the client, each prompt/reply appears once, Stop produces no committed assistant reply, and continuation uses prior context. On the host, `arclet sessions` shows the session and `arclet history SESSION` shows exactly one entry per admitted prompt. Isolated T3 CLI evidence passed reopen/continue with exactly two admissions (`docs/spikes/2026-11-21-t3/README.md:14`); browser evidence passed reopen, streaming-after-paragraph-boundary, Stop and continuation (`docs/spikes/2026-11-21-t3/README.md:20-22`). ACP fixture evidence covered replay order, unresolved recovery and no duplicate admission (`docs/spikes/2026-11-21-acpload/README.md:21-27`).
+- **Verify:** in the client, each prompt/reply appears once, Stop produces no committed assistant reply, and continuation uses prior context. On the host, `arclet sessions` shows the session and `arclet history SESSION` shows exactly one entry per admitted prompt (the CLI shows only a recent 16-row window, `docs/plans/acp-text-pilot.md:17`; the check holds on a fresh or short session only). Isolated T3 CLI evidence passed reopen/continue with exactly two admissions (`docs/spikes/2026-11-21-t3/README.md:14`); browser evidence passed reopen, streaming-after-paragraph-boundary, Stop and continuation (`docs/spikes/2026-11-21-t3/README.md:20-22`). ACP fixture evidence covered replay order, unresolved recovery and no duplicate admission (`docs/spikes/2026-11-21-acpload/README.md:21-27`).
 - **Editor/review check inside the same isolated thread:** if the client offers editor MCP, one read-only editor relay may be exercised. Do not enable `ARCLET_ACP_WRITE_REVIEW` in the default switch; with it off, a write/memory review must present no usable Allow path. Production write-review behavior remains not rehearsed.
 - **Abort:** duplicate transcript items, a second admission after reconnect, Stop affecting another turn, missing recovery ID, editor authority crossing sessions/connections, an unexpected Allow path, or any need for packaged Electron/hosted behavior not yet proven.
 - **Rollback:** restore the prior T3 provider entry or create a replacement Hermes thread. Do not delete or resend Arclet work. Bounded target: 5 minutes, unmeasured.
@@ -173,7 +180,7 @@ Each step is independent. Stop at the first abort condition; do not “fix forwa
   4. only after the one-shot is understood, consider a recurring job with `-cron` and `-tz`.
 - **Verify:** add prints `added schedule <ID>`; list shows the row and state; status shows `schedules N enabled`. After the computed time has passed, exact history `arclet history schedtest sched-ID-UNIX` exists exactly once. Evidence: exactly-once, DST, catch-up/pause/delete and end-to-end one-shot lifecycle (`docs/spikes/2026-11-20-sched/README.md:27-46`).
 - **Abort:** job ownership uncertain, required external delivery outcome, live recurrence required before rehearsal, a due occurrence with unknown outcome, or any duplicate fire.
-- **Rollback:** pause/remove the Arclet schedule, inspect already fired occurrences, reconcile effects manually, then re-enable the original Hermes/T3 job. Never let both fire the same logical job (`docs/plans/terminus-parity-inventory.md:37`). Bounded target: 5 minutes plus reconciliation, unmeasured.
+- **Rollback:** `arclet schedule rm ID` (never leave it merely paused: a paused row is resumable and fires one coalesced catch-up on resume, `docs/plans/schedules.md:50-55`, `docs/plans/definitions-import-design.md:20`). Then check `arclet status` for `tasks ready|running`; an occurrence already admitted still executes after `rm`, so cancel any un-executed one with `arclet cancel SESSION sched-ID-UNIX` (`cmd/arclet/main.go:71`, `:182-183`). Inspect already fired occurrences, reconcile effects manually, and only then re-enable the original Hermes/T3 job. Never let both fire the same logical job (`docs/plans/terminus-parity-inventory.md:37`). Bounded target: 5 minutes plus reconciliation, unmeasured.
 
 ### Step 7 — Discord/messaging route (NO SWITCH)
 
@@ -193,11 +200,11 @@ Each step is independent. Stop at the first abort condition; do not “fix forwa
 
 Rollback is route reversal, not time travel. Effects already committed by either agent remain committed.
 
-1. **Stop Arclet intake for the route first.** For schedules use `arclet schedule pause ID` or `arclet schedule rm ID`; for T3/terminal routes stop creating/using Arclet sessions. Do not restart or reconfigure services unless the owner explicitly chooses that as a separate action.
+1. **Stop Arclet intake for the route first.** For schedules use `arclet schedule rm ID` (`pause` is only a temporary hold: never `resume` it, and `rm` before any retry), then `arclet status` and `arclet cancel SESSION REQUEST` for any admitted-but-unexecuted occurrence; for T3/terminal routes stop creating/using Arclet sessions. Do not restart or reconfigure services unless the owner explicitly chooses that as a separate action.
 2. **Settle or identify unresolved work.** Use `arclet status`, `arclet history SESSION`, and `arclet history SESSION REQUEST`; a missing request is not proof of rejection, and an accepted turn may finish after disconnect/restart (`README.md:25-27`). Never resubmit an unresolved prompt.
 3. **Restore Hermes ownership.** Re-enable the exact Hermes route/job only after Arclet cannot intake or fire for it. For T3, use a new Hermes thread or the original Hermes thread; do not attempt to transplant Arclet-native thread state.
 4. **Preserve the Arclet-only delta.** Native Arclet turns, standing-memory changes, schedule occurrence history, and imported metadata live in PostgreSQL; conversations and secret-decryption capability require both the database backup and separately held key (`docs/backup.md:3-5`). Take a post-rollback backup before any destructive cleanup. There is no reverse exporter from Arclet native history/memory back into Hermes; manual transcription is the only migration path.
-5. **Imported Hermes data.** The Hermes source snapshot/store remains the old authoritative copy. Arclet imported rows are historical copies and may remain dormant. Imported definitions are inert unless explicitly activated (`docs/plans/definitions-import-design.md:29-32`).
+5. **Imported Hermes data.** The Hermes source snapshot/store remains the old authoritative copy. Arclet imported rows are historical copies and may remain dormant. Imported definitions are inert unless explicitly activated (`docs/plans/definitions-import-design.md:15-16`, `:26`).
 6. **Messaging effects.** Real messaging is not switched. If a future real route exists, a confirmed send cannot be recalled; uncertain sends must be reconciled before any manual resend (`docs/plans/messaging-design.md:79-87`).
 7. **Database restore as last resort.** A real restore is explicit: create an empty database, `pg_restore`, place the key, then serve; it must have been rehearsed first (`docs/backup.md:96-100`). Do not restore over the live database as a routine rollback step. If the restored database is intentionally attached to a different install/home, expect the standing-memory scope guard to refuse until the owner explicitly runs offline `arclet memory adopt`; evidence specifies the exact refusal/remedy and successful `memory scope adopted` output (`docs/plans/delivery-checkpoint.md:1070-1071`). Adoption transfers later reads; it does not activate imported memory candidates.
 
@@ -220,7 +227,7 @@ Rollback is route reversal, not time travel. Effects already committed by either
 - Real T3 packaged Electron/desktop acceptance and hosted route: **not rehearsed** (`docs/plans/backlog.md:28`; `docs/spikes/2026-11-21-t3/README.md:22`).
 - Rebinding an existing T3/Hermes thread to Arclet: **unknown/not rehearsed** (`docs/plans/terminus-parity-inventory.md:35`).
 - Exact live T3 `acpRegistry` provider configuration shape and exact Hermes route/job disable/re-enable commands on eternus: **not grounded in the repo**; the owner must supply them before any window.
-- Stellarc gateway qualification (the brief's G9 blocker): **not rehearsed/open** (`docs/plans/model-selector-impl-review.md:38-40`).
+- Stellarc gateway qualification (the brief's B-G9 blocker): **not rehearsed/open** (`docs/plans/model-selector-impl-review.md:38-40`).
 - Real Discord wire behavior, bot-token route, recipient visibility, rate limits and G14 messaging egress: **not rehearsed/blocked** (`docs/plans/messaging-design.md:39`, `docs/plans/delivery-checkpoint.md:2587-2588`).
 - Live recurring schedule fire end-to-end and gateway kill-9 during schedule claim: **not rehearsed** (`docs/spikes/2026-11-20-sched/README.md:48-62`).
 - Production cutover of even one real Hermes cron job with rollback: **not rehearsed**.
@@ -250,7 +257,7 @@ Rollback is route reversal, not time travel. Effects already committed by either
 
 - **Route:** one externally visible way work enters or leaves the agent (T3/ACP, terminal, scheduler, messaging, provider), plus continuity data needed by that work.
 - **Owner:** the single agent/runtime allowed to intake, execute, or send for a route at a time.
-- **REHEARSED:** a cited log/PR records the behavior on an isolated, disposable, synthetic, loopback, or explicitly identified Linux/hosted fixture. It does not imply live-cutover rehearsal.
+- **REHEARSED:** a cited log/PR (often an older build than v0.21.0: most spike receipts are checkout `15e22fc`, 2026-11-20; the newest restore-drill receipt is `docs/spikes/2026-12-02-tool-registry/full-gate.log:1169-1171`) records the behavior on an isolated, disposable, synthetic, loopback, or explicitly identified Linux/hosted fixture. It does not imply live-cutover rehearsal.
 - **NOT rehearsed:** no cited evidence covers that exact step; treat it as unknown rather than inferring success.
 - **Rollback:** restore exclusive ownership to Hermes/T3 and preserve/reconcile data; it does not erase committed effects.
 - **Inert import:** stored history/definitions that cannot connect, execute, arm schedules, or become model authority without a separate explicit operator action.
