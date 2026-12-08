@@ -19,12 +19,61 @@ import (
 
 const autoWriteFormat = "workspace-auto-write/v1"
 
+const (
+	approvalSourceModeAcceptEdits = "mode_accept_edits"
+	approvalSourceRuleAllow       = "rule_allow"
+	approvalSourceAllowOnce       = "allow_once"
+)
+
 var errJournalUnavailable = errors.New("workspace undo journal unavailable before intent")
 var errUndoRefused = errors.New("workspace undo refused: missing, changed, superseded or unresolved operation")
 
+func workspaceApprovalAttribution(ctx context.Context, tx pgx.Tx, id int64, plan workspace.WritePlan) (string, string, error) {
+	var session string
+	var receipt bool
+	err := tx.QueryRow(ctx, `SELECT t.session_id, coalesce(t.wait_signal=$2 AND t.wait_result='signal'
+		AND t.signal_value='"allow_once"'::jsonb
+		AND EXISTS (SELECT 1 FROM arclet_core.signal s WHERE s.task_id=t.id AND s.wait_id=t.phase
+		AND s.name=$2 AND s.bind=t.wait_bind AND s.value=t.signal_value), false)
+		FROM arclet_core.task t WHERE t.id=$1`, id, approvalSignal).Scan(&session, &receipt)
+	if err != nil {
+		return "", "", err
+	}
+	policy, err := sessionToolRules(ctx, tx, session)
+	if err != nil {
+		return "", "", err
+	}
+	if plan.Format == workspace.WriteFormat {
+		if !receipt {
+			return "", "", ErrFenced
+		}
+		return policy.mode, approvalSourceAllowOnce, nil
+	}
+	if plan.Format != autoWriteFormat {
+		return "", "", ErrFenced
+	}
+	// Built-in writes are never AlwaysAsk; the empty registration only carries
+	// that zero value through the shared rule matcher.
+	decision := toolDecision(policy, plan.Tool, Tool{}, false)
+	if decision == ToolDenied {
+		return "", "", errWorkspaceDenied
+	}
+	if decision != ToolApproved {
+		return "", "", errWorkspaceAsk
+	}
+	if matchingToolRule(policy.rules, plan.Tool, Tool{}) != nil {
+		return policy.mode, approvalSourceRuleAllow, nil
+	}
+	return policy.mode, approvalSourceModeAcceptEdits, nil
+}
+
 func insertWorkspaceIntent(ctx context.Context, tx pgx.Tx, id int64, plan workspace.WritePlan, args json.RawMessage, key string) error {
-	_, err := tx.Exec(ctx, `INSERT INTO arclet_core.intent(task_id,tool,tool_version,replay,args,op_key,workspace_order)
-        VALUES ($1,$2,$3,'unsafe',$4,$5,nextval('arclet_core.workspace_write_order'))`, id, plan.Tool, plan.Version, args, key)
+	mode, source, err := workspaceApprovalAttribution(ctx, tx, id, plan)
+	if err != nil {
+		return err
+	}
+	_, err = tx.Exec(ctx, `INSERT INTO arclet_core.intent(task_id,tool,tool_version,replay,args,op_key,workspace_order,approval_mode,approval_source)
+        VALUES ($1,$2,$3,'unsafe',$4,$5,nextval('arclet_core.workspace_write_order'),$6,$7)`, id, plan.Tool, plan.Version, args, key, mode, source)
 	return err
 }
 
