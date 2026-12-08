@@ -319,14 +319,15 @@ func writeMeterPrompt(p *acpPeer, id int, session, prompt string) {
 		"sessionId": session, "prompt": []map[string]string{{"type": "text", "text": prompt}}}})
 }
 
-func newMeterHarness(t *testing.T, model *meterModel) (context.Context, *engine.Engine, *http.Client, *acpPeer, string) {
+func newMeterHarness(t *testing.T, model *meterModel, gate bool) (context.Context, *engine.Engine, *http.Client, *acpPeer, string, *meterLiveTransport) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	t.Cleanup(cancel)
 	e, client := editorHTTPFixture(t, modelOpener(model.Open))
 	e.ContextTokens = 8192
+	tap := tapMeterLive(client, gate)
 	p := startPeer(t, ctx, client)
-	return ctx, e, client, p, openMeterSession(t, p)
+	return ctx, e, client, p, openMeterSession(t, p), tap
 }
 
 func beginHeldCompaction(t *testing.T, ctx context.Context, e *engine.Engine, p *acpPeer, model *meterModel, session, prompt string) <-chan acpWireEvent {
@@ -370,8 +371,7 @@ func TestACPContextMeterOrders(t *testing.T) {
 	t.Run("direct_first_estimate_no_duplicates_second_root_and_replay", func(t *testing.T) {
 		model := newMeterModel()
 		model.holdDirect = true
-		ctx, e, client, p, session := newMeterHarness(t, model)
-		tap := tapMeterLive(client, false)
+		ctx, e, client, p, session, tap := newMeterHarness(t, model, false)
 
 		first := "meter direct first"
 		writeMeterPrompt(p, 3, session, first)
@@ -426,7 +426,7 @@ func TestACPContextMeterOrders(t *testing.T) {
 	t.Run("held_summarizer_initial_visible_then_compacted", func(t *testing.T) {
 		model := newMeterModel()
 		model.holdSummary = true
-		ctx, e, _, p, session := newMeterHarness(t, model)
+		ctx, e, _, p, session, _ := newMeterHarness(t, model, false)
 
 		prompt := "meter compaction held"
 		events := beginHeldCompaction(t, ctx, e, p, model, session, prompt)
@@ -460,8 +460,7 @@ func TestACPContextMeterOrders(t *testing.T) {
 
 	t.Run("fast_completion_both_samples_in_one_poll", func(t *testing.T) {
 		model := newMeterModel()
-		ctx, e, client, p, session := newMeterHarness(t, model)
-		tap := tapMeterLive(client, true)
+		ctx, e, client, p, session, tap := newMeterHarness(t, model, true)
 		seedMeterArchive(t, ctx, e, session)
 
 		prompt := "meter compaction fast"
@@ -497,7 +496,7 @@ func TestACPContextMeterOrders(t *testing.T) {
 				model := newMeterModel()
 				model.holdSummary = true
 				model.failSummary = outcome == "summary_failure"
-				ctx, e, _, p, session := newMeterHarness(t, model)
+				ctx, e, _, p, session, _ := newMeterHarness(t, model, false)
 
 				prompt := "meter compaction " + outcome
 				events := beginHeldCompaction(t, ctx, e, p, model, session, prompt)
