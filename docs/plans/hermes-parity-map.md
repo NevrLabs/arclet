@@ -1,5 +1,7 @@
 # Hermes parity map (D5)
 
+> **Superseded in part (2026-12-07):** the *proposal* and *Terminus uses it?* columns below are stale. The owner target is full Hermes core parity; see [core-parity-rebaseline.md](core-parity-rebaseline.md) for the IN/OUT decisions and the ordered backlog. This file remains the source-path inventory.
+
 Capability-by-capability comparison of Hermes (source at `/home/rpw/work/hermes-upstream`, read-only)
 against Arclet `origin/integration/w1` and the Terminus cutover inventory
 ([terminus-parity-inventory.md](terminus-parity-inventory.md)). Companion docs: [backlog.md](backlog.md), [swarm-brief.md](swarm-brief.md).

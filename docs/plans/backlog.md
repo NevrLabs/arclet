@@ -29,7 +29,7 @@ Status key: **open** · **W1**/**W2** (in flight in that wave) · **done (W1)** 
 | B3 | Editor MCP over ACP (`mcpCapabilities.acp`, `mcp/connect`/`message`) bound to session | Tool authority bound to the session/connection, no takeover by name | open (after A1) |
 | B4 | TUI: session picker, Markdown-safe rendering, streaming, multiline input | PTY fixture | **adopted 2026-11-25**: reply-tail viewport, Ctrl-O picker, multiline + bracketed paste, provisional status, stale-watch/lost-ACK fencing; all sinks via `display()`. Review GO `b790787c`, PTY GREEN `a881e3b9` 8/0/0, sweep `4819554f` 468/4/0. Residuals m1 (split-paste trailing Enter), m4 (LF-for-Enter ttys) |
 | B5 | Web UI per ADR P8 + S5 security gate | S5 pass conditions | open |
-| B6 | Messaging: one channel (Discord DM/thread or email) with sender auth, dedupe, thread routing, delivery outcome | Fake-platform fixture, then operator-approved real route | done through the fake transport (2026-11-23): routed-answer receipts at the fenced finish, four-state machine, submission-PK dedupe, serve-level bounded dispatch via the three-operation transport seam, `msg-` prefix enforcement; chain in [delivery-checkpoint.md](delivery-checkpoint.md) (RED/GREEN/receipts, two GO reviews, full-suite sweep `messaging-dispatch-full.log`); real Discord route = operator-gated |
+| B6 | Messaging: one channel (Discord DM/thread or email) with sender auth, dedupe, thread routing, delivery outcome | Fake-platform fixture, then operator-approved real route | done through the fake transport (2026-11-23): routed-answer receipts at the fenced finish, four-state machine, submission-PK dedupe, serve-level bounded dispatch via the three-operation transport seam, `msg-` prefix enforcement; chain in [delivery-checkpoint.md](delivery-checkpoint.md) (RED/GREEN/receipts, two GO reviews, full-suite sweep `messaging-dispatch-full.log`); real Discord route = operator-gated; **first channel changed to Microsoft Teams, email second (2026-12-07, see S21)** |
 | B7 | Scheduler: one-shot + recurring prompts, missed-occurrence policy, pause/resume, delivery outcome | Restart before/after claim; no fire while disabled; DST | done (W1): reviewed, fixes `fd4fe78` |
 
 ## C. Platform, packaging, operations
@@ -84,6 +84,27 @@ Status key: **open** · **W1**/**W2** (in flight in that wave) · **done (W1)** 
 | F6b | Opt-in model `session_search` recall tool over F6 | Model recalls an earlier conversation; off by default | **adopted 2026-11-25**: `ARCLET_SESSION_SEARCH=1` only; strict args pre-Spawn + in child; per-call scope/home binding; F6 read-only snapshot (750 ms stmt, 2 s outer); 16 KiB whole-result cap; hits labelled `untrusted_history`, data only. GREEN `16fc72db` 19/19; sweep `2c44e1b2` 473/4/0; review GO `21d32a4c` (GLM Flash via 9router route). Privacy: enabling lets the provider see retained history. |
 | F1 | Automatic session titles (auxiliary model call) | Title stored once per session, never blocks a turn | open |
 | F2 | Prompt cache boundary control | Only with measured cost evidence | open (low) |
+
+## G. Core parity slices (owner target: full Hermes core parity, 2026-12-07)
+
+Decided in [core-parity-rebaseline.md](core-parity-rebaseline.md) (IN/OUT per row, tiers, requirements). One slice = one builder session. **D** = design slice, needs a cross-family review GO before the build slice after it. Sensitive rows are fail closed and OFF by default.
+
+| ID | Item | Tier | Status |
+|---|---|---|---|
+| S1 | F3/C1 ACP context meter | 0 | building (Devin) |
+| S2 | F3/C2 reasoning select | 0 | after S1 |
+| S3 | A9 failover + response bound (D first) | 0 | open |
+| S4 | Skill view/manage/write tools (D first) | 1 | open |
+| S5 | Two-store memory + live SOUL (D first) | 1 | open |
+| S6 | External memory provider seam (D first) | 1 | open, owner decision D2 |
+| S7 | Web search tool, one backend | 1 | open, owner decision D3 |
+| S8 | Vision analyze tool | 1 | open |
+| S9 | Model-generated session titles | 1 | open |
+| S13 | Clarify + MCP approval elicitation | 1 | open |
+| S21 | Teams channel (D first; B6 first channel changed from Discord) | 1 | open, owner decision D1 |
+| S22 | Email alert channel | 1 | after S21 |
+| S10-S12, S20, S23-S27 | Idle compaction, prompt-cache measurement, Responses tools, connectors state, ACP hosted mode, session export, config file, self-update, metrics | 2 | open |
+| S14-S19 | Background processes, code execution, browser/computer use: each D then build, OFF by default | 3 | open (S19 needs owner decision D4) |
 
 ## Integration rules
 
