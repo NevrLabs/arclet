@@ -73,3 +73,11 @@ Reuse JSONB for frozen turn options, not mutable settings ([task schema:11–42]
 | `internal/engine/migrations/0013_session_model.sql` | `71c91a6a87db16d96ecef85938ad7a289ace6f0b1426c71cc056ed4a35ff092e` |
 | `internal/engine/migrate.go` | `8bb2eb965fffc901828b1f6ac2a3a735e4f76b3ebfc97d407895806e83e978a7` |
 | `docs/plans/preview-smoke.py` | `0b4ef059c4e14194a206257121e345fdefefc977e758d9ab19316e713dfa265c` |
+
+## Re-pin addendum (2026-12-07, v0.21.0): binding over the migration numbers and pins above
+
+The text above was written and reviewed on `integration/w2` (2026-11-26); its migration slots and file pins are stale. `origin/main` is at migration 0020 (v0.21.0). Re-pin, without changing the reviewed behavior:
+
+- **C1 (context meter)** takes migration **`0021_context_estimate.sql`**, not 0015 (built on `feat/context-meter`, catalog pin `a06cbe0e8044caac3019fe7e36315653618639fe4596fa44b3b161c72be9762a`, preview-smoke current version 21, `soak.py` range moved accordingly). Its allowlist additionally includes `cmd/arclet/main.go` (the `/live` receipt read) and `internal/engine/run.go` (duplicate-no-op insert), which C1's own text requires; the independent review confirmed both deviations (`arclet-ctxmeter-review.md`, section 2.8).
+- **C2 (reasoning)** takes the next free slot after C1 merges (expected **0022**; derive it, do not assume), and re-derives every file:line pin and the `soak.py`/`preview-smoke.py` ranges on the then-current `origin/main` before its RED.
+- The design review's `REPORT ... sha256` and source hashes cover the *original* bytes (the 2026-11-26 tree). They are history, not a receipt for the re-pinned slots; each slice's own RED/GREEN/full-gate run IDs and independent review are its receipts.

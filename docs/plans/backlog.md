@@ -77,33 +77,33 @@ Status key: **open** · **W1**/**W2** (in flight in that wave) · **done (W1)** 
 
 | ID | Item | Acceptance | Lane |
 |---|---|---|---|
-| F3 | Per-session reasoning/thinking options sent to the provider | ACP/T3 thought level reaches the request; unsupported providers refuse explicitly | open (with A9) |
-| F4 | Turn guards: tool-step cap and oversized-response bound in the A1 loop | Runaway tool loop ends with a visible, durable error | W1 tools (step cap) |
-| F5 | Web search/extract tool, bounded fetch | One fetch tool behind the A1 loop with size/time/host limits | open (after A1) |
+| F3 | Per-session reasoning/thinking options sent to the provider | ACP/T3 thought level reaches the request; unsupported providers refuse explicitly | open (with A9) **Absorbed into S1 (C1, built) + S2 (C2) ([core-parity-rebaseline.md](core-parity-rebaseline.md)); track there.** |
+| F4 | Turn guards: tool-step cap and oversized-response bound in the A1 loop | Runaway tool loop ends with a visible, durable error | W1 tools (step cap) **Absorbed into S3 ([core-parity-rebaseline.md](core-parity-rebaseline.md)); track there.** |
+| F5 | Web search/extract tool, bounded fetch | One fetch tool behind the A1 loop with size/time/host limits | open (after A1) **Absorbed into S7 ([core-parity-rebaseline.md](core-parity-rebaseline.md)); track there.** |
 | F6 | Search over native and imported history (pg_trgm / FTS) | Recall a fact from an imported session | **adopted 2026-11-25**: owner-only `arclet search` over native + D1 history, PG18 built-in FTS (migration 0011, no extension, no C5 dependency). Review GO `c351f064`, GREEN `bd5edeeb` 9/0/0, sweep `4a66aa9a` 468/4/0. Hold: rehearse 0011 index build on a large restored DB before rollout; model-facing recall tool deferred |
 | F6b | Opt-in model `session_search` recall tool over F6 | Model recalls an earlier conversation; off by default | **adopted 2026-11-25**: `ARCLET_SESSION_SEARCH=1` only; strict args pre-Spawn + in child; per-call scope/home binding; F6 read-only snapshot (750 ms stmt, 2 s outer); 16 KiB whole-result cap; hits labelled `untrusted_history`, data only. GREEN `16fc72db` 19/19; sweep `2c44e1b2` 473/4/0; review GO `21d32a4c` (GLM Flash via 9router route). Privacy: enabling lets the provider see retained history. |
-| F1 | Automatic session titles (auxiliary model call) | Title stored once per session, never blocks a turn | open |
-| F2 | Prompt cache boundary control | Only with measured cost evidence | open (low) |
-
+| F1 | Automatic session titles (auxiliary model call) | Title stored once per session, never blocks a turn | open **Absorbed into S9 ([core-parity-rebaseline.md](core-parity-rebaseline.md)); track there.** |
+| F2 | Prompt cache boundary control | Only with measured cost evidence | open (low) **Absorbed into S11 ([core-parity-rebaseline.md](core-parity-rebaseline.md)); track there.** |
 ## G. Core parity slices (owner target: full Hermes core parity, 2026-12-07)
 
 Decided in [core-parity-rebaseline.md](core-parity-rebaseline.md) (IN/OUT per row, tiers, requirements). One slice = one builder session. **D** = design slice, needs a cross-family review GO before the build slice after it. Sensitive rows are fail closed and OFF by default.
 
 | ID | Item | Tier | Status |
 |---|---|---|---|
-| S1 | F3/C1 ACP context meter | 0 | building (Devin) |
+| S1 | F3/C1 ACP context meter | 0 | built (Devin), review fixes applied, delta re-check pending |
 | S2 | F3/C2 reasoning select | 0 | after S1 |
 | S3 | A9 failover + response bound (D first) | 0 | open |
+| S28 | File `patch` tool on the journaled write path | 1 | open |
 | S4 | Skill view/manage/write tools (D first) | 1 | open |
-| S5 | Two-store memory + live SOUL (D first) | 1 | open |
+| S5a / S5b | Two-store memory / live SOUL source (D first) | 1 | open |
 | S6 | External memory provider seam (D first) | 1 | open, owner decision D2 |
 | S7 | Web search tool, one backend | 1 | open, owner decision D3 |
 | S8 | Vision analyze tool | 1 | open |
 | S9 | Model-generated session titles | 1 | open |
-| S13 | Clarify + MCP approval elicitation | 1 | open |
-| S21 | Teams channel (D first; B6 first channel changed from Discord) | 1 | open, owner decision D1 |
+| S13a / S13b | Clarify tool / MCP approval elicitation | 1 | open |
+| S21-D / S21a / S21b | Delivery-lineage design / Teams outbound alerts / Teams inbound (B6 first channel changed from Discord) | 1 | open, owner decision D1 |
 | S22 | Email alert channel | 1 | after S21 |
-| S10-S12, S20, S23-S27 | Idle compaction, prompt-cache measurement, Responses tools, connectors state, ACP hosted mode, session export, config file, self-update, metrics | 2 | open |
+| S10-S12, S20, S23a/b, S24-S27, S29 | Idle compaction, prompt-cache measurement, Responses tools, connectors state, ACP hosted mode, session export, config file, self-update, metrics | 2 | open |
 | S14-S19 | Background processes, code execution, browser/computer use: each D then build, OFF by default | 3 | open (S19 needs owner decision D4) |
 
 ## Integration rules
