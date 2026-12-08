@@ -221,6 +221,8 @@ def acp_stream_stop(binary, home, path, query, provider, cli):
             assert not operation('GET', base + '/live?attempt=1&offset=9').get('text')
 
         def release(params):
+            if params['update']['sessionUpdate'] != 'agent_message_chunk':
+                return
             if not provider.live_release.is_set():
                 check_live(params)
                 provider.live_release.set()

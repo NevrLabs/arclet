@@ -128,18 +128,6 @@ func (a *acpPilot) readSessionStatus(ctx context.Context, session acp.SessionId)
 	return status, err
 }
 
-// announceUsage meters context after a turn. The meter is advisory: a missing
-// or invalid reading never fails a committed turn.
-func (a *acpPilot) announceUsage(ctx context.Context, session acp.SessionId) error {
-	status, err := a.readSessionStatus(ctx, session)
-	if err != nil || status.Used <= 0 || status.Used > status.Size {
-		return nil
-	}
-	return a.sessionUpdate(ctx, session, acp.SessionUpdate{
-		UsageUpdate: &acp.SessionUsageUpdate{Used: int64(status.Used), Size: int64(status.Size)},
-	})
-}
-
 // statusTurn answers /status locally. Nothing is admitted and nothing is
 // written to the transcript.
 func (a *acpPilot) statusTurn(ctx context.Context, session acp.SessionId) (any, *acp.RequestError) {
