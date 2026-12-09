@@ -59,7 +59,9 @@ func TestSessionReasoningCRUDAndSnapshotRead(t *testing.T) {
 	must(t, e.SetSessionReasoning(ctx, "a", "default"))
 	wantEq(t, "cleared effort", reasoningEffortRow(t, e, "a"), "")
 	must(t, e.SetSessionReasoning(ctx, "a", "default"))
-	if err := e.SetSessionReasoning(ctx, "missing", "default"); !errors.Is(err, ErrSessionNotFound) {
+	// M3 (review): the pure clear is idempotent - a session that never
+	// existed has nothing to clear, so this is a no-op success.
+	if err := e.SetSessionReasoning(ctx, "missing", "default"); err != nil {
 		t.Fatalf("default clear on a missing session = %v", err)
 	}
 	if err := e.SetSessionReasoning(ctx, "a", "ultra"); !errors.Is(err, ErrReasoningUnsupported) {
