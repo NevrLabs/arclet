@@ -12,7 +12,9 @@ import (
 
 type sessionReasoningRegistry struct{}
 
-func (r sessionReasoningRegistry) Default() ModelChoice { return ModelChoice{ProviderID: "test", ModelID: "qualified"} }
+func (r sessionReasoningRegistry) Default() ModelChoice {
+	return ModelChoice{ProviderID: "test", ModelID: "qualified"}
+}
 
 func (r sessionReasoningRegistry) Lookup(choice ModelChoice) (ModelTarget, error) {
 	if choice.ProviderID != "test" {

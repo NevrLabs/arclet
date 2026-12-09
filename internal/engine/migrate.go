@@ -33,7 +33,7 @@ var legacyMasks = map[string]uint8{
 }
 
 // Update this pin with each new migration, not in response to database drift.
-const currentCatalog = "a06cbe0e8044caac3019fe7e36315653618639fe4596fa44b3b161c72be9762a"
+const currentCatalog = "c21dd7f90158d2bfa012ac899885466a17a5cc0c53ba7abfcf3379c87efd33ce"
 
 const migrationLock = `SELECT pg_advisory_xact_lock(1095910220, 1)` // ARCL, schema
 const createLedger = `CREATE TABLE arclet_core.schema_version (

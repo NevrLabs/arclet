@@ -39,7 +39,7 @@ var (
 	ErrUnknownProvider        = errors.New("Unknown provider")
 	ErrUnknownModel           = errors.New("Unknown model for provider")
 	ErrPinnedModelUnavailable = errors.New("pinned_model_unavailable")
-	ErrReasoningUnsupported  = errors.New("Reasoning effort is not supported by the selected model")
+	ErrReasoningUnsupported   = errors.New("Reasoning effort is not supported by the selected model")
 	errModelRegistryDisabled  = errors.New("model registry unavailable")
 )
 
