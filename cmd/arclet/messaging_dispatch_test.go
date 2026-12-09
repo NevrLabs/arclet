@@ -355,6 +355,12 @@ func b6DispatchOrder(t *testing.T, order string, red bool) {
 	stepMust(t, err)
 	t.Cleanup(writer.Close)
 	e := &engine.Engine{Pool: writer, Runtime: newID(), Lim: engine.DefaultLimits, Model: model}
+	key, err := secrets.ReadKey(home)
+	stepMust(t, err)
+	clearRedaction, err := e.BindRedaction(ctx, key)
+	clear(key)
+	stepMust(t, err)
+	t.Cleanup(clearRedaction)
 	stepMust(t, e.CreateSession(ctx, session))
 	request := "ordinary-turn"
 	if order != "unrouted" {
