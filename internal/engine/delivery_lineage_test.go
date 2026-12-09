@@ -734,7 +734,9 @@ func TestDeliveryLineageOrder3DedupeAndDisabled(t *testing.T) {
 		at := time.Now().Add(-time.Minute)
 		schedule, err := e.AddSchedule(ctx, "lineage-order3-b", "lineage", "order3 prompt b", "", "UTC", &at)
 		must(t, err)
-		must(t, e.Pool.Exec(ctx, `UPDATE arclet_core.schedule SET destination_id=$2 WHERE id=$1`, schedule, destination))
+		if _, err := e.Pool.Exec(ctx, `UPDATE arclet_core.schedule SET destination_id=$2 WHERE id=$1`, schedule, destination); err != nil {
+			t.Fatalf("attach disabled destination: %v", err)
+		}
 		fired, err := e.FireDueSchedules(ctx)
 		must(t, err)
 		wantEq(t, "fired schedules", fired, 1)
