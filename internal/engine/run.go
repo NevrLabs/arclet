@@ -496,12 +496,9 @@ func (l *Lease) dispatchMessage(ctx context.Context, transport MessagingTranspor
 			d.generation = l.Gen
 			// A restarted reader still honors the backoff of a spent read.
 			d.due = d.now.Add(messageBackoff(d.origin, d.attempt))
-			tag, err := tx.Exec(ctx, `UPDATE arclet_core.delivery_receipt SET send_attempts=$2, readback_attempts=$3,
-				claim_generation=$4, claim_attempt=$5, next_due_at=$6 WHERE id=$1`,
+			_, err := tx.Exec(ctx, `UPDATE arclet_core.delivery_receipt SET send_attempts=$2, readback_attempts=$3,
+				claim_generation=$4, claim_attempt=$5, next_due_at=$6 WHERE root_task_id=$1`,
 				target.id, d.sends, d.reads, d.generation, d.attempt, d.due)
-			if err == nil && tag.RowsAffected() != 1 {
-				err = errReceiptUpdate
-			}
 			claim, worked = d, true
 			return err
 		}
@@ -587,12 +584,9 @@ func (l *Lease) dispatchMessage(ctx context.Context, transport MessagingTranspor
 }
 
 func writeMessageResult(ctx context.Context, tx pgx.Tx, id int64, state, reason, platformID string, due time.Time) error {
-	tag, err := tx.Exec(ctx, `UPDATE arclet_core.delivery_receipt SET state=$2, reason=nullif($3,''),
-		platform_message_id=nullif($4,''), next_due_at=$5, claim_generation=NULL, claim_attempt=NULL WHERE id=$1`,
+	_, err := tx.Exec(ctx, `UPDATE arclet_core.delivery_receipt SET state=$2, reason=nullif($3,''),
+		platform_message_id=nullif($4,''), next_due_at=$5, claim_generation=NULL, claim_attempt=NULL WHERE root_task_id=$1`,
 		id, state, reason, platformID, due)
-	if err == nil && tag.RowsAffected() != 1 {
-		err = errReceiptUpdate
-	}
 	return err
 }
 
