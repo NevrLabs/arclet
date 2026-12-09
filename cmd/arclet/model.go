@@ -51,10 +51,15 @@ func (p modelPair) valid() bool {
 	return true
 }
 
+type modelReasoning struct {
+	Efforts []string `json:"efforts"`
+}
+
 type modelEntry struct {
-	ID            string `json:"id"`
-	Label         string `json:"label"`
-	ContextTokens int    `json:"context_tokens"`
+	ID            string          `json:"id"`
+	Label         string          `json:"label"`
+	ContextTokens int             `json:"context_tokens"`
+	Reasoning     *modelReasoning `json:"reasoning,omitempty"`
 }
 
 type modelProvider struct {
@@ -69,15 +74,17 @@ type modelCatalog struct {
 
 type modelView struct {
 	modelCatalog
-	Saved     *modelPair `json:"saved"`
-	Effective *modelPair `json:"effective"`
-	Status    string     `json:"status"`
+	Saved           *modelPair `json:"saved"`
+	Effective       *modelPair `json:"effective"`
+	Status          string     `json:"status"`
+	ReasoningEffort string     `json:"reasoning_effort,omitempty"`
 }
 
 type modelUpdate struct {
-	Provider string `json:"provider,omitempty"`
-	Model    string `json:"model,omitempty"`
-	Inherit  bool   `json:"inherit,omitempty"`
+	Provider        string `json:"provider,omitempty"`
+	Model           string `json:"model,omitempty"`
+	Inherit         bool   `json:"inherit,omitempty"`
+	ReasoningEffort string `json:"reasoning_effort,omitempty"`
 }
 
 func decodeModelPair(raw json.RawMessage) (modelPair, bool) {
@@ -177,11 +184,25 @@ func decodeModelCatalog(raw json.RawMessage) ([]openai.NamedProvider, modelCatal
 		for _, raw := range models {
 			f, ok := engine.InputFields(raw)
 			var m modelEntry
-			if !ok || len(f) != 3 || !engine.InputString(f["id"], &m.ID) || !engine.InputString(f["label"], &m.Label) ||
+			if !ok || (len(f) != 3 && len(f) != 4) || !engine.InputString(f["id"], &m.ID) || !engine.InputString(f["label"], &m.Label) ||
 				json.Unmarshal(f["context_tokens"], &m.ContextTokens) != nil || m.ContextTokens == 0 {
 				return nil, modelCatalog{}, false
 			}
-			p.Models = append(p.Models, openai.NamedModel{ID: m.ID, Label: m.Label, ContextTokens: m.ContextTokens})
+			var reasoning *openai.NamedReasoning
+			if len(f) == 4 {
+				rf, ok := engine.InputFields(f["reasoning"])
+				var efforts []string
+				var maxCompletionTokens int
+				if !ok || len(rf) != 2 || json.Unmarshal(rf["efforts"], &efforts) != nil ||
+					json.Unmarshal(rf["max_completion_tokens"], &maxCompletionTokens) != nil {
+					return nil, modelCatalog{}, false
+				}
+				// This cap covers reasoning tokens plus visible output. Do not copy
+				// the design's illustrative 1024 as a recommendation; fixtures use a generous cap.
+				reasoning = &openai.NamedReasoning{Efforts: efforts, MaxCompletionTokens: maxCompletionTokens}
+				m.Reasoning = &modelReasoning{Efforts: efforts}
+			}
+			p.Models = append(p.Models, openai.NamedModel{ID: m.ID, Label: m.Label, ContextTokens: m.ContextTokens, Reasoning: reasoning})
 			public.Models = append(public.Models, m)
 		}
 		providers = append(providers, p)
@@ -203,6 +224,8 @@ func modelChoiceRefusal(err error) (modelRefusal, bool) {
 		return modelRefusal{"unknown_provider", engine.ErrUnknownProvider.Error()}, true
 	case errors.Is(err, engine.ErrUnknownModel):
 		return modelRefusal{"unknown_model", engine.ErrUnknownModel.Error()}, true
+	case errors.Is(err, engine.ErrReasoningUnsupported):
+		return modelRefusal{"reasoning_unsupported", engine.ErrReasoningUnsupported.Error()}, true
 	}
 	return modelRefusal{}, false
 }
@@ -213,6 +236,8 @@ func modelRefusalForCode(code string) (modelRefusal, bool) {
 		return modelChoiceRefusal(engine.ErrUnknownProvider)
 	case "unknown_model":
 		return modelChoiceRefusal(engine.ErrUnknownModel)
+	case "reasoning_unsupported":
+		return modelChoiceRefusal(engine.ErrReasoningUnsupported)
 	}
 	return modelRefusal{}, false
 }
@@ -260,6 +285,7 @@ func serveModels(w http.ResponseWriter, r *http.Request, e *engine.Engine, catal
 	}
 	ctx := r.Context()
 	var saved, effective *engine.ModelChoice
+	var reasoningEffort string
 	var err error
 	if r.Method == http.MethodPut {
 		const limit = 2048 // enough for a fully escaped maximum-length pair
@@ -269,17 +295,38 @@ func serveModels(w http.ResponseWriter, r *http.Request, e *engine.Engine, catal
 			return
 		}
 		fields, ok := engine.InputFields(raw)
-		if ok && len(fields) == 1 && string(fields["inherit"]) == "true" {
-			err = e.ResetSessionModel(ctx, session)
-			choice := e.ModelRegistry.Default()
-			effective = &choice
-		} else if pair, ok := decodeModelPair(raw); ok {
-			choice := pair.choice()
-			err = e.SetSessionModel(ctx, session, choice)
-			saved, effective = &choice, &choice
+		var effort string
+		if ok && len(fields) == 1 && engine.InputString(fields["reasoning_effort"], &effort) {
+			saved, effective, _, err = e.SessionModel(ctx, session)
+			if err == nil {
+				err = e.SetSessionReasoning(ctx, session, effort)
+			}
+			reasoningEffort = effort
+			if effort == "default" {
+				reasoningEffort = ""
+			}
 		} else {
-			invalid()
-			return
+			var priorSaved *engine.ModelChoice
+			var priorEffort string
+			priorSaved, _, priorEffort, _ = e.SessionModel(ctx, session)
+			var next *engine.ModelChoice
+			if ok && len(fields) == 1 && string(fields["inherit"]) == "true" {
+				err = e.ResetSessionModel(ctx, session)
+				choice := e.ModelRegistry.Default()
+				effective = &choice
+			} else if pair, ok := decodeModelPair(raw); ok {
+				choice := pair.choice()
+				err = e.SetSessionModel(ctx, session, choice)
+				saved, effective = &choice, &choice
+				next = &choice
+			} else {
+				invalid()
+				return
+			}
+			reasoningEffort = priorEffort
+			if modelSelectorChanged(priorSaved, next) {
+				reasoningEffort = ""
+			}
 		}
 	} else {
 		var body [1]byte
@@ -291,7 +338,7 @@ func serveModels(w http.ResponseWriter, r *http.Request, e *engine.Engine, catal
 			writeModelJSON(w, http.StatusOK, catalog)
 			return
 		}
-		saved, effective, err = e.SessionModel(ctx, session)
+		saved, effective, reasoningEffort, err = e.SessionModel(ctx, session)
 	}
 	switch {
 	case errors.Is(err, engine.ErrSessionNotFound):
@@ -303,7 +350,7 @@ func serveModels(w http.ResponseWriter, r *http.Request, e *engine.Engine, catal
 			http.Error(w, "model selection unavailable", http.StatusServiceUnavailable)
 		}
 	default:
-		v := modelView{modelCatalog: catalog, Status: "inherited"}
+		v := modelView{modelCatalog: catalog, Status: "inherited", ReasoningEffort: reasoningEffort}
 		if saved != nil {
 			v.Saved, v.Status = new(publicModel(*saved)), "selected"
 		}
@@ -314,6 +361,13 @@ func serveModels(w http.ResponseWriter, r *http.Request, e *engine.Engine, catal
 		}
 		writeModelJSON(w, http.StatusOK, v)
 	}
+}
+
+func modelSelectorChanged(previous, next *engine.ModelChoice) bool {
+	if previous == nil || next == nil {
+		return previous != next
+	}
+	return *previous != *next
 }
 
 func modelGateway(ctx context.Context, c *http.Client, session string, update *modelUpdate) (modelView, error) {
@@ -355,8 +409,25 @@ func modelGateway(ctx context.Context, c *http.Client, session string, update *m
 	}
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, modelReplyLimit+1))
 	if err != nil || len(raw) > modelReplyLimit || json.Unmarshal(raw, &v) != nil || !v.Default.valid() || len(v.Providers) == 0 ||
-		(session != "" && !v.validSelection()) ||
-		(update != nil && (update.Inherit && v.Saved != nil || !update.Inherit && (v.Effective == nil || *v.Effective != (modelPair{update.Provider, update.Model})))) {
+		(session != "" && !v.validSelection()) {
+		return modelView{}, errors.New("invalid model gateway response")
+	}
+	updateOK := true
+	if update != nil {
+		switch {
+		case update.Inherit:
+			updateOK = v.Saved == nil
+		case update.ReasoningEffort != "":
+			want := update.ReasoningEffort
+			if want == "default" {
+				want = ""
+			}
+			updateOK = v.ReasoningEffort == want
+		default:
+			updateOK = v.Effective != nil && *v.Effective == (modelPair{update.Provider, update.Model})
+		}
+	}
+	if !updateOK {
 		return modelView{}, errors.New("invalid model gateway response")
 	}
 	return v, nil

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -23,6 +24,14 @@ type ModelTarget struct {
 	ContextTokens int
 	Opener        Model
 	TextOnly      bool // This target cannot accept tool declarations or tool calls.
+	Reasoning     *ReasoningSpec
+}
+
+// ReasoningSpec is the operator-declared effort vocabulary and output cap for
+// one qualified chat model.
+type ReasoningSpec struct {
+	Efforts             []string
+	MaxCompletionTokens int
 }
 
 var (
@@ -30,36 +39,41 @@ var (
 	ErrUnknownProvider        = errors.New("Unknown provider")
 	ErrUnknownModel           = errors.New("Unknown model for provider")
 	ErrPinnedModelUnavailable = errors.New("pinned_model_unavailable")
+	ErrReasoningUnsupported  = errors.New("Reasoning effort is not supported by the selected model")
 	errModelRegistryDisabled  = errors.New("model registry unavailable")
 )
 
 // SessionModel reads the committed setting without creating a session. A saved
 // choice with no effective choice is no longer in the startup catalog.
-func (e *Engine) SessionModel(ctx context.Context, session string) (saved, effective *ModelChoice, err error) {
+func (e *Engine) SessionModel(ctx context.Context, session string) (saved, effective *ModelChoice, reasoningEffort string, err error) {
 	if e.ModelRegistry == nil {
-		return nil, nil, errModelRegistryDisabled
+		return nil, nil, "", errModelRegistryDisabled
 	}
-	var provider, model *string
-	err = e.Pool.QueryRow(ctx, `SELECT m.provider_id, m.model_id FROM arclet_core.session s
-		LEFT JOIN arclet_core.session_model m ON m.session_id=s.id WHERE s.id=$1`, session).Scan(&provider, &model)
+	var provider, model, effort *string
+	err = e.Pool.QueryRow(ctx, `SELECT m.provider_id, m.model_id, r.effort FROM arclet_core.session s
+		LEFT JOIN arclet_core.session_model m ON m.session_id=s.id
+		LEFT JOIN arclet_core.session_reasoning r ON r.session_id=s.id WHERE s.id=$1`, session).Scan(&provider, &model, &effort)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, nil, ErrSessionNotFound
+		return nil, nil, "", ErrSessionNotFound
 	}
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, "", err
+	}
+	if effort != nil {
+		reasoningEffort = *effort
 	}
 	if provider == nil {
 		choice := e.ModelRegistry.Default()
-		return nil, &choice, nil
+		return nil, &choice, reasoningEffort, nil
 	}
 	choice := ModelChoice{*provider, *model}
 	if _, err := e.ModelRegistry.Lookup(choice); err != nil {
 		if errors.Is(err, ErrUnknownProvider) || errors.Is(err, ErrUnknownModel) {
-			return &choice, nil, nil
+			return &choice, nil, reasoningEffort, nil
 		}
-		return nil, nil, err
+		return nil, nil, "", err
 	}
-	return &choice, &choice, nil
+	return &choice, &choice, reasoningEffort, nil
 }
 
 // CheckNamedModelDrain is a read-only preflight for an offline switch to named
@@ -113,17 +127,84 @@ func (e *Engine) writeSessionModel(ctx context.Context, session string, choice *
 			}
 			return err
 		}
+		var previous *ModelChoice
+		var provider, model string
+		err := tx.QueryRow(ctx, `SELECT provider_id, model_id FROM arclet_core.session_model WHERE session_id=$1`, session).Scan(&provider, &model)
+		switch {
+		case err == nil:
+			previous = &ModelChoice{ProviderID: provider, ModelID: model}
+		case errors.Is(err, pgx.ErrNoRows):
+		default:
+			return err
+		}
 		if choice == nil {
 			if _, err := e.ModelRegistry.Lookup(e.ModelRegistry.Default()); err != nil {
 				return err
 			}
-			_, err := tx.Exec(ctx, `DELETE FROM arclet_core.session_model WHERE session_id=$1`, session)
+			if _, err := tx.Exec(ctx, `DELETE FROM arclet_core.session_model WHERE session_id=$1`, session); err != nil {
+				return err
+			}
+		} else {
+			if _, err := e.ModelRegistry.Lookup(*choice); err != nil {
+				return err
+			}
+			if err := putSessionModel(ctx, tx, session, *choice); err != nil {
+				return err
+			}
+		}
+		if sessionModelSelectorChanged(previous, choice) {
+			_, err := tx.Exec(ctx, `DELETE FROM arclet_core.session_reasoning WHERE session_id=$1`, session)
 			return err
 		}
-		if _, err := e.ModelRegistry.Lookup(*choice); err != nil {
+		return nil
+	})
+}
+
+func sessionModelSelectorChanged(previous, next *ModelChoice) bool {
+	if previous == nil || next == nil {
+		return previous != next
+	}
+	return *previous != *next
+}
+
+// SetSessionReasoning commits an effort for future admissions only. The value
+// "default" is a pure clear: it never consults the catalog, so it also works
+// after qualification or the effective model itself has been withdrawn.
+func (e *Engine) SetSessionReasoning(ctx context.Context, session, effort string) error {
+	if e.ModelRegistry == nil {
+		return errModelRegistryDisabled
+	}
+	return pgx.BeginFunc(ctx, e.Pool, func(tx pgx.Tx) error {
+		if effort != "default" {
+			if err := createSession(ctx, tx, session); err != nil {
+				return err
+			}
+		}
+		if err := lockSessionAdmission(ctx, tx, session); err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return ErrSessionNotFound
+			}
 			return err
 		}
-		return putSessionModel(ctx, tx, session, *choice)
+		if effort == "default" {
+			_, err := tx.Exec(ctx, `DELETE FROM arclet_core.session_reasoning WHERE session_id=$1`, session)
+			return err
+		}
+		var choice ModelChoice
+		err := tx.QueryRow(ctx, `SELECT provider_id, model_id FROM arclet_core.session_model WHERE session_id=$1`, session).
+			Scan(&choice.ProviderID, &choice.ModelID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			choice = e.ModelRegistry.Default()
+		} else if err != nil {
+			return err
+		}
+		target, err := e.ModelRegistry.Lookup(choice)
+		if err != nil || target.Reasoning == nil || !slices.Contains(target.Reasoning.Efforts, effort) {
+			return ErrReasoningUnsupported
+		}
+		_, err = tx.Exec(ctx, `INSERT INTO arclet_core.session_reasoning(session_id,effort) VALUES ($1,$2)
+			ON CONFLICT (session_id) DO UPDATE SET effort=excluded.effort`, session, effort)
+		return err
 	})
 }
 

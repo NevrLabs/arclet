@@ -17,7 +17,7 @@ var migrationSQL embed.FS
 //go:embed migrations/catalog.sql
 var catalogSQL string
 
-var migrations = []string{"baseline", "schedules", "import", "hardening", "task_created_at", "messaging", "context_event", "memory", "skill_selection", "definition_candidates", "session_search", "secret_origin", "session_model", "workspace_undo", "tool_source", "session_tool_rule", "session_children", "session_workspace", "session_approval_mode", "intent_approval_attribution", "context_estimate"}
+var migrations = []string{"baseline", "schedules", "import", "hardening", "task_created_at", "messaging", "context_event", "memory", "skill_selection", "definition_candidates", "session_search", "secret_origin", "session_model", "workspace_undo", "tool_source", "session_tool_rule", "session_children", "session_workspace", "session_approval_mode", "intent_approval_attribution", "context_estimate", "session_reasoning"}
 
 // Masks are in schedule/import/hardening bit order. These pins come from the
 // reviewed pre-ledger DDL, not from the database being adopted.

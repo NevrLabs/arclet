@@ -25,6 +25,12 @@ type NamedProvider struct {
 type NamedModel struct {
 	ID, Label     string
 	ContextTokens int
+	Reasoning     *NamedReasoning
+}
+
+type NamedReasoning struct {
+	Efforts             []string
+	MaxCompletionTokens int
 }
 
 type modelRegistry struct {
@@ -50,10 +56,34 @@ func validNamedID(id string) bool {
 	return len(id) >= 1 && len(id) <= 64 && strings.Trim(id, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-") == ""
 }
 
+func validNamedReasoning(r *NamedReasoning) bool {
+	if r == nil {
+		return true
+	}
+	// Reuse the estimator ceiling: it is already the largest operator-declared
+	// token budget Arclet accepts anywhere in the model configuration.
+	if r.MaxCompletionTokens < 1 || r.MaxCompletionTokens > engine.MaxContextTokens || len(r.Efforts) == 0 {
+		return false
+	}
+	seen := make(map[string]bool, len(r.Efforts))
+	for _, effort := range r.Efforts {
+		switch effort {
+		case "none", "minimal", "low", "medium", "high", "xhigh", "max":
+		default:
+			return false
+		}
+		if seen[effort] {
+			return false
+		}
+		seen[effort] = true
+	}
+	return true
+}
+
 func validNamedModel(m NamedModel) bool {
 	if len(m.ID) < 1 || len(m.ID) > 128 || len(m.Label) > 128 || strings.TrimSpace(m.Label) == "" || !utf8.ValidString(m.Label) ||
 		strings.ContainsFunc(m.Label, func(r rune) bool { return unicode.IsControl(r) || unicode.Is(unicode.Cf, r) }) ||
-		m.ContextTokens < engine.MinContextTokens || m.ContextTokens > engine.MaxContextTokens {
+		m.ContextTokens < engine.MinContextTokens || m.ContextTokens > engine.MaxContextTokens || !validNamedReasoning(m.Reasoning) {
 		return false
 	}
 	for i := range len(m.ID) {
@@ -117,12 +147,19 @@ func NewModelRegistry(ctx context.Context, pool *pgxpool.Pool, key []byte, allow
 			client := Client{Endpoint: endpoint, Model: m.ID}
 			var opener engine.Model = client
 			textOnly := p.Wire == "openai-responses"
+			if textOnly && m.Reasoning != nil {
+				return nil, badCatalog
+			}
 			if textOnly {
 				opener = responsesClient{client: client, resolve: resolve}
 			} else if resolve != nil {
 				opener = namedOpener{client, resolve}
 			}
-			models[m.ID] = engine.ModelTarget{Wire: p.Wire, Origin: origin, ContextTokens: m.ContextTokens, Opener: opener, TextOnly: textOnly}
+			var reasoning *engine.ReasoningSpec
+			if m.Reasoning != nil {
+				reasoning = &engine.ReasoningSpec{Efforts: slices.Clone(m.Reasoning.Efforts), MaxCompletionTokens: m.Reasoning.MaxCompletionTokens}
+			}
+			models[m.ID] = engine.ModelTarget{Wire: p.Wire, Origin: origin, ContextTokens: m.ContextTokens, Opener: opener, TextOnly: textOnly, Reasoning: reasoning}
 		}
 		if resolve != nil {
 			if _, err := resolve(ctx); err != nil {

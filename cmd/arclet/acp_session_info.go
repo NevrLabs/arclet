@@ -187,7 +187,7 @@ func readSessionStatus(w http.ResponseWriter, r *http.Request, e *engine.Engine)
 	var effective *engine.ModelChoice
 	if e.ModelRegistry != nil {
 		var err error
-		_, effective, err = e.SessionModel(ctx, session)
+		_, effective, _, err = e.SessionModel(ctx, session)
 		if err != nil {
 			http.Error(w, "cannot read session status", http.StatusServiceUnavailable)
 			return
