@@ -140,6 +140,12 @@ func TestSessionReasoningPinSurvivesEffortChanges(t *testing.T) {
 	if !inserted {
 		t.Fatal("first A admission was not new")
 	}
+	// F1 (review): the pin must carry the DECLARED cap, not any smaller
+	// value that would still satisfy "cap present" while silently
+	// truncating turns. Exact key count: 7 with an explicit effort.
+	wantPinColumn(t, e, idA, "version", "2")
+	wantPinColumn(t, e, idA, "max_completion_tokens", "8192")
+	wantPinKeys(t, e, idA, 7)
 	must(t, e.SetSessionReasoning(ctx, "s", "high"))
 	replay, inserted, err := e.SubmitTurnOnce(ctx, "s", "pin-a", "pin A", "")
 	must(t, err)
@@ -156,6 +162,9 @@ func TestSessionReasoningPinSurvivesEffortChanges(t *testing.T) {
 	must(t, err)
 	if !inserted {
 		t.Fatal("C admission was not new")
+	}
+	wantPinColumn(t, e, idC, "max_completion_tokens", "8192")
+	wantPinKeys(t, e, idC, 6)
 	}
 
 	lease, err := e.Acquire(ctx, "s")
@@ -288,6 +297,9 @@ func TestSessionReasoningPinnedModelRuntimeRefusals(t *testing.T) {
 	mutatePin := map[string]string{
 		"extra pin key":   `{"version":2,"provider_id":"test","model_id":"qualified","wire":"openai-chat","origin":"fixture","max_completion_tokens":8192,"reasoning_effort":"high","extra":1}`,
 		"missing pin key": `{"version":2,"provider_id":"test","model_id":"qualified","wire":"openai-chat","max_completion_tokens":8192,"reasoning_effort":"high"}`,
+		// F2 (review): the required-field check must not mask the strict
+		// 7-key guard - keep origin, drop the cap, add an unknown key.
+		"missing cap extra key": `{"version":2,"provider_id":"test","model_id":"qualified","wire":"openai-chat","origin":"fixture","reasoning_effort":"high","extra":1}`,
 		"version three":   `{"version":3,"provider_id":"test","model_id":"qualified","wire":"openai-chat","origin":"fixture","max_completion_tokens":8192,"reasoning_effort":"high"}`,
 		"empty effort":    `{"version":2,"provider_id":"test","model_id":"qualified","wire":"openai-chat","origin":"fixture","max_completion_tokens":8192,"reasoning_effort":""}`,
 		"default effort":  `{"version":2,"provider_id":"test","model_id":"qualified","wire":"openai-chat","origin":"fixture","max_completion_tokens":8192,"reasoning_effort":"default"}`,
@@ -335,3 +347,21 @@ func TestCheckNamedModelDrainAcceptsV2Pin(t *testing.T) {
 		t.Fatalf("malformed v2 drain error = %v", err)
 	}
 }
+
+// F1 helpers: assert a persisted pin column and the exact key count.
+func wantPinColumn(t *testing.T, e *Engine, id int64, key, want string) {
+	t.Helper()
+	var got string
+	must(t, e.Pool.QueryRow(t.Context(),
+		`SELECT input->'model_selection'->>$2 FROM arclet_core.task WHERE id=$1`, id, key).Scan(&got))
+	wantEq(t, "pin "+key, got, want)
+}
+
+func wantPinKeys(t *testing.T, e *Engine, id int64, want int) {
+	t.Helper()
+	var got int
+	must(t, e.Pool.QueryRow(t.Context(),
+		`SELECT count(*) FROM jsonb_object_keys((SELECT input->'model_selection' FROM arclet_core.task WHERE id=$1))`, id).Scan(&got))
+	wantEq(t, "pin key count", got, want)
+}
+
