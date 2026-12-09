@@ -428,7 +428,7 @@ func (d *messageDelivery) destinationBody() (string, error) {
 		if nonce == "" {
 			return "", errors.New("invalid operator nonce in operation key")
 		}
-		text = fmt.Sprintf("arclet alerts test: destination %s, nonce %s. Test message; no action needed.", d.destinationName, nonce)
+		text = fmt.Sprintf("arclet alerts test: destination %s, nonce %s-%d. Test message; no action needed.", d.destinationName, nonce, time.Now().UnixNano())
 	default:
 		return "", errors.New("unknown delivery origin")
 	}
