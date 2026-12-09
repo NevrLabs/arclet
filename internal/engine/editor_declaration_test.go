@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/NevrLabs/arclet/internal/secrets"
 )
 
 func TestEditorDeclarationSameLeaseRetry(t *testing.T) {
@@ -65,4 +67,61 @@ func TestEditorDeclarationSameLeaseRetry(t *testing.T) {
 	wantEq(t, "running retry used original generation", q[bool](t, e, `SELECT EXISTS (
 		SELECT 1 FROM arclet_core.attempt WHERE task_id=$1 AND attempt_no=2 AND lease_generation=$2 AND state='done'
 	)`, root, lease.Gen), true)
+}
+
+func TestEditorDeclarationLostAfterEstimateContinuesOrdinary(t *testing.T) {
+	ctx := t.Context()
+	e := newEngine(t, newDB(t), "worker", fastLimits())
+	// The re-encoded request is built from unprojected messages, so it must be
+	// projected again before it leaves: a stored value in the prompt proves it.
+	const canary = "fixture-hidden-value"
+	origin, err := secrets.ParseProviderOrigin("https://example.com", false)
+	must(t, err)
+	must(t, secrets.Set(ctx, e.Pool, make([]byte, 32), "fixture", origin, []byte(canary)))
+	must(t, e.CreateSession(ctx, "s"))
+	root, err := e.SubmitTurn(ctx, "s", "r", "post-receipt custody fixture "+canary, "")
+	must(t, err)
+	lease, err := e.Acquire(ctx, "s")
+	must(t, err)
+	defer lease.Release(ctx)
+	picked, err := lease.pick(ctx)
+	must(t, err)
+	if picked == nil || picked.id != root || picked.phase != 0 || picked.attempt != 1 {
+		t.Fatal("expected original running phase-zero attempt")
+	}
+	deadline := time.Now().Add(30 * time.Second)
+	e.EditorReady = func(_ context.Context, session string, id int64) time.Time {
+		if session == "s" && id == root {
+			return deadline
+		}
+		return time.Time{}
+	}
+	must(t, lease.claimEditor(ctx, picked))
+	checks := 0
+	e.EditorDeclarationCurrent = func(session string, id int64, original time.Time) bool {
+		checks++
+		return session == "s" && id == root && original.Equal(deadline) && checks <= 3 && time.Now().Before(deadline)
+	}
+	e.Tools["echo"] = schemaTool("safe", func(context.Context, json.RawMessage, string) (any, error) {
+		return "ordinary", nil
+	})
+	model := &toolModel{step: func([]wireMsg) (string, string) { return "finished", "" }}
+	e.Model = model
+	must(t, lease.runAdmission(ctx, picked))
+	wantEq(t, "custody checks", checks, 4)
+	wantEq(t, "model requests", model.requests(), 1)
+	for _, tool := range model.reqs[0].Tools {
+		if tool.Function.Name == editorToolName {
+			t.Fatal("post-receipt custody loss still sent the editor declaration")
+		}
+	}
+	for _, m := range model.reqs[0].Messages {
+		if strings.Contains(m.Content, canary) {
+			t.Fatal("post-receipt re-projection sent a stored value to the provider")
+		}
+	}
+	wantJSON(t, e, root, `{"text":"finished"}`)
+	wantEq(t, "root crashes", crashes(t, e, root), 0)
+	wantEq(t, "committed dispatch estimates", q[int](t, e, `SELECT count(*)::int FROM arclet_core.context_event
+		WHERE session_id='s' AND root_task_id=$1 AND disposition='context_estimated'`, root), 1)
 }

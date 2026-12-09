@@ -41,6 +41,8 @@ type sessionUpdateFrame struct {
 			Title   *string
 			Used    *int64
 			Size    *int64
+			Cost    json.RawMessage            `json:"cost"`
+			Meta    map[string]json.RawMessage `json:"_meta"`
 			Content struct{ Text string }
 		}
 	}

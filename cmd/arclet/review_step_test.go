@@ -279,9 +279,13 @@ func stepPrompt(p *acpPeer, session string) {
 
 func stepFrame(t *testing.T, p *acpPeer) []byte {
 	t.Helper()
-	line, err := p.recv.ReadBytes('\n')
-	stepMust(t, err)
-	return line
+	for {
+		line, err := p.recv.ReadBytes('\n')
+		stepMust(t, err)
+		if !bytes.Contains(line, []byte(`"sessionUpdate":"usage_update"`)) {
+			return line
+		}
+	}
 }
 
 func stepTerminal(t *testing.T, reply []byte, state, request string) {

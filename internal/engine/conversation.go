@@ -1385,9 +1385,35 @@ func (l *Lease) runTurn(ctx context.Context, t *task) error {
 		}
 	}
 	estimate = contextEstimate(len(request), len(messages), len(decls))
-	// Meter the dispatched projection for the ACP context meter. It is advisory
-	// and in-process, and only the user-facing root turn sets it.
 	if t.kind == TurnKind && t.parent == nil {
+		ok, err := l.recordContext(ctx, t, contextEvent{disposition: "context_estimated", reason: "dispatch", after: &estimate})
+		if err != nil || !ok {
+			return err
+		}
+		// The receipt is not permission to send: custody and cancellation are
+		// rechecked after its commit, before the provider request.
+		if ctx.Err() != nil || l.ctx.Err() != nil {
+			return errOr(ctx, ErrFenced)
+		}
+		if declaredEditor && !l.editorDeclarationCurrent(ctx, t.id) {
+			// The committed estimate may still include the declaration. Losing
+			// custody after that receipt must not interrupt the committed dispatch.
+			declaredEditor = false
+			decls = decls[:ordinaryDecls]
+			var withoutEditor int
+			request, withoutEditor, err = encodeContext(messages, decls)
+			if err != nil || withoutEditor > policy.Tokens {
+				return l.refuseContext(ctx, t, "context_budget_exceeded", "projection", map[string]any{
+					"estimate": withoutEditor, "limit": policy.Tokens,
+				})
+			}
+			request, err = l.e.projectModelRequest(ctx, request)
+			if err != nil {
+				return l.refuseRedaction(ctx, t)
+			}
+		}
+		// /status keeps the same dispatched projection in-process; the durable
+		// receipt above is the ACP meter across restarts and compactions.
 		l.e.recordUsage(l.Session, estimate, policy.Tokens)
 	}
 	return l.streamModel(modelContext(ctx, policy, profile, request, messages), opener, t, request, func(text string, raw json.RawMessage) error {

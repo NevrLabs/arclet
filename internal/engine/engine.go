@@ -1405,6 +1405,11 @@ func (l *Lease) finishAttempt(ctx context.Context, t *task, out Outcome, extra f
 			advanced = err == nil && updated.RowsAffected() == 1
 			return err
 		case outSpawn:
+			if spawnCompact {
+				if err := l.writeContextEvent(ctx, tx, t, contextEvent{disposition: "context_estimated", reason: "compaction", after: &out.compact.Before}); err != nil {
+					return err
+				}
+			}
 			if err = tx.QueryRow(ctx, `INSERT INTO arclet_core.task(session_id, parent_id, kind, input)
 						VALUES ($1,$2,$3,$4) RETURNING id`, l.Session, t.id, out.childKind, out.childInput).Scan(&childID); err == nil {
 				if spawnCompact {
