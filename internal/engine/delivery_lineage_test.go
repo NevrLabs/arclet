@@ -787,8 +787,10 @@ func TestDeliveryLineageTwoPassMixedQueue(t *testing.T) {
 	operatorKey := lineageOpKey(t, "operator", destination, "twopass-nonce")
 	operatorID := lineageInsertOperator(t, e, destination, operatorKey, 0, 0)
 	// Deterministic order: inbound first (earlier next_due_at), operator second.
-	must(t, e.Pool.Exec(ctx, `UPDATE arclet_core.delivery_receipt SET next_due_at=statement_timestamp()
-		WHERE id IN ($1,$2)`, inboundID, operatorID))
+	if _, err := e.Pool.Exec(ctx, `UPDATE arclet_core.delivery_receipt SET next_due_at=statement_timestamp()
+		WHERE id IN ($1,$2)`, inboundID, operatorID); err != nil {
+		t.Fatalf("order the queue: %v", err)
+	}
 
 	fake := &lineageTransport{ack: "28:teams-ack-1"}
 	must(t, e.DispatchMessaging(ctx, fake))
