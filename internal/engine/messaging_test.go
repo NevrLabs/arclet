@@ -60,7 +60,7 @@ func TestMessagingQueue(t *testing.T) {
 				err := pgx.BeginFunc(ctx, e.Pool, func(tx pgx.Tx) error {
 					var err error
 					request := intent(prompt)
-					root, inserted, err = e.submitTx(ctx, tx, session, requestID, TurnKind, mustJSON(prompt), request, nil)
+					root, inserted, err = e.submitTx(ctx, tx, session, requestID, TurnKind, mustJSON(prompt), request, nil, false)
 					if err != nil || !inserted || !seed {
 						return err
 					}
