@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/NevrLabs/arclet/internal/engine"
+	"github.com/NevrLabs/arclet/internal/secrets"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -317,7 +318,9 @@ func b6DispatchOrder(t *testing.T, order string, red bool) {
 	observer, err := engine.Connect(ctx, dsn, engine.DefaultLimits)
 	stepMust(t, err)
 	t.Cleanup(observer.Close)
-	t.Setenv("ARCLET_HOME", doctorHome(t))
+	home := doctorHome(t)
+	stepMust(t, secrets.InitKey(home))
+	t.Setenv("ARCLET_HOME", home)
 	t.Setenv("ARCLET_SKILL", "")
 	var opens atomic.Int64
 	model := modelOpener(func(context.Context, json.RawMessage) (io.ReadCloser, error) {
