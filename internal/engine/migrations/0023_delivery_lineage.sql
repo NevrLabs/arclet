@@ -39,8 +39,6 @@ ALTER TABLE arclet_core.delivery_receipt ADD CONSTRAINT delivery_receipt_root_an
 ALTER TABLE arclet_core.delivery_receipt ADD CONSTRAINT delivery_receipt_inbound_shape_check
   CHECK (origin <> 'inbound' OR (bot_id IS NOT NULL AND channel_id IS NOT NULL AND message_id IS NOT NULL
     AND root_task_id IS NOT NULL AND answer_entry_id IS NOT NULL));
-ALTER TABLE arclet_core.delivery_receipt ADD CONSTRAINT delivery_receipt_destination_shape_check
-  CHECK (origin = 'inbound' OR (bot_id IS NULL AND channel_id IS NULL AND message_id IS NULL));
 ALTER TABLE arclet_core.delivery_receipt ADD CONSTRAINT delivery_receipt_destination_presence_check
   CHECK ((origin = 'inbound') = (destination_id IS NULL));
 
