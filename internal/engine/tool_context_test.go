@@ -26,11 +26,11 @@ func submitContextTurn(t *testing.T, e *Engine, l *Lease, request, prompt, skill
 	return id
 }
 
-func wantContextBudgetRefusal(t *testing.T, e *Engine, id int64, reason string) {
+func wantContextBudgetRefusal(t *testing.T, e *Engine, id int64, reason string, events int) {
 	t.Helper()
 	wantJSON(t, e, id, `{"error":"context_budget_exceeded"}`)
 	wantEq(t, "terminal state", taskState(t, e, id), "done")
-	wantEq(t, "context events", q[int](t, e, `SELECT count(*)::int FROM arclet_core.context_event WHERE root_task_id=$1`, id), 1)
+	wantEq(t, "context events", q[int](t, e, `SELECT count(*)::int FROM arclet_core.context_event WHERE root_task_id=$1`, id), events)
 	wantEq(t, "budget refusal reason", q[string](t, e, `SELECT reason FROM arclet_core.context_event
 		WHERE root_task_id=$1 AND task_id=$1 AND disposition='context_budget_exceeded'`, id), reason)
 	wantEq(t, "no answer entry", q[int](t, e, `SELECT count(*)::int FROM arclet_core.entry WHERE task_id=$1 AND kind='answer'`, id), 0)
@@ -59,7 +59,7 @@ func TestTurnContextBoundary(t *testing.T) {
 			old := submitContextTurn(t, e, l, "old", "old", "")
 			wantJSON(t, e, old, contextJSON(t, map[string]string{"text": oldAnswer}))
 			recent := submitContextTurn(t, e, l, "recent", "recent", "")
-			wantContextBudgetRefusal(t, e, recent, "protected_suffix")
+			wantContextBudgetRefusal(t, e, recent, "protected_suffix", 1)
 			submitContextTurn(t, e, l, "note", `/remember note "界`, "")
 
 			runs := 0
@@ -68,7 +68,7 @@ func TestTurnContextBoundary(t *testing.T) {
 				return "unexpected tool execution", nil
 			})
 			id := submitContextTurn(t, e, l, "target", `prompt\\界`, `skill<界`)
-			wantContextBudgetRefusal(t, e, id, "protected_suffix")
+			wantContextBudgetRefusal(t, e, id, "protected_suffix", 1)
 			wantEq(t, "model rounds including old answer", model.requests(), 1)
 			wantEq(t, "tool runs", runs, 0)
 			wantEq(t, "child rows", q[int](t, e, `SELECT count(*)::int FROM arclet_core.task WHERE parent_id IN ($1,$2)`, recent, id), 0)
@@ -121,7 +121,7 @@ func TestTurnContextDropsHistoryForTools(t *testing.T) {
 	id := submitContextTurn(t, e, l, "r", "go", "skill")
 	// The tool reply fits on its own, but the two prior pairs no longer fit
 	// alongside it. Both are protected: there is no prefix to compact.
-	wantContextBudgetRefusal(t, e, id, "protected_suffix")
+	wantContextBudgetRefusal(t, e, id, "protected_suffix", 2)
 	wantEq(t, "model rounds", model.requests(), 1)
 	want := []wireMsg{
 		{Role: "system", Content: "skill"},

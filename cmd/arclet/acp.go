@@ -80,6 +80,7 @@ type acpSession struct {
 	editorToken       string
 	stopEditor        context.CancelFunc
 	plan              string // last plan displayed on this ACP session
+	contextEvent      int64  // highest context receipt emitted on this ACP stream
 }
 
 type acpStopResult struct {
@@ -1158,9 +1159,8 @@ func (a *acpPilot) prompt(ctx context.Context, params json.RawMessage) (any, *ac
 			return nil, acpTurnError("Turn committed but its title could not be sent", session, request)
 		}
 	}
-	if err := a.announceUsage(work, session); err != nil {
-		return nil, acpTurnError("Turn committed but its context meter could not be sent", session, request)
-	}
+	// Context pressure is metered from durable receipts during the live stream;
+	// there is no separate end-of-turn estimate.
 	encodedRef, err := json.Marshal(ref)
 	if err != nil {
 		return nil, acpTurnError("Turn committed but its reply could not be encoded", session, request)
@@ -1398,6 +1398,57 @@ func (a *acpPilot) sessionUpdate(ctx context.Context, session acp.SessionId, upd
 	return a.conn.SendNotification(ctx, acp.ClientMethodSessionUpdate, acp.SessionNotification{SessionId: session, Update: update})
 }
 
+func contextUsageUpdate(sample contextSample) acp.SessionUpdate {
+	meta := acp.Meta{
+		"arclet.dev/contextEstimate": json.RawMessage("true"),
+		"arclet.dev/contextStage":    json.RawMessage(strconv.Quote(sample.Stage)),
+	}
+	if sample.Stage == "compacted" {
+		meta["arclet.dev/contextRevision"] = json.RawMessage(strconv.FormatInt(sample.Revision, 10))
+	}
+	return acp.SessionUpdate{UsageUpdate: &acp.SessionUsageUpdate{
+		Meta: meta,
+		Used: sample.Used,
+		Size: sample.Size,
+	}}
+}
+
+func validContextSample(sample contextSample) bool {
+	if sample.ID <= 0 || sample.Used < 0 || sample.Size <= 0 {
+		return false
+	}
+	if sample.Stage == "admitted" {
+		return sample.Revision == 0
+	}
+	return sample.Stage == "compacted" && sample.Revision > 0
+}
+
+// announceContext emits every newly committed receipt once on this ACP stream.
+// The cursor is stream state so approval recovery does not repeat a sample.
+func (a *acpPilot) announceContext(ctx context.Context, session acp.SessionId, samples []contextSample) error {
+	for _, sample := range samples {
+		if !validContextSample(sample) {
+			return errors.New("invalid context estimate snapshot")
+		}
+		a.mu.Lock()
+		state := a.sessions[session]
+		if state == nil {
+			a.mu.Unlock()
+			return nil
+		}
+		if sample.ID <= state.contextEvent {
+			a.mu.Unlock()
+			continue
+		}
+		state.contextEvent = sample.ID
+		a.mu.Unlock()
+		if err := a.sessionUpdate(ctx, session, contextUsageUpdate(sample)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // acpPlanEntries projects the ledger's plan onto the ACP entry shape.
 func acpPlanEntries(entries []engine.PlanEntry) []acp.PlanEntry {
 	out := make([]acp.PlanEntry, len(entries))
@@ -1506,6 +1557,9 @@ func (a *acpPilot) streamTurn(ctx context.Context, ref acpTurnRef, base string, 
 		}
 		if live.terminal() && approval != nil {
 			approval.close()
+		}
+		if err := a.announceContext(ctx, session, live.Context); err != nil {
+			return turn{}, err
 		}
 		if err := cards.emit(live, update); err != nil {
 			return turn{}, err

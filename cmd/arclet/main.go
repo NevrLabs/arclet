@@ -1811,6 +1811,14 @@ func waitLivePoll(ctx context.Context) error {
 	}
 }
 
+type contextSample struct {
+	ID       int64  `json:"id"`
+	Used     int64  `json:"used"`
+	Size     int64  `json:"size"`
+	Stage    string `json:"stage"`
+	Revision int64  `json:"revision,omitempty"`
+}
+
 type liveTurn struct {
 	turn
 	Step    int                `json:"step"`
@@ -1818,6 +1826,7 @@ type liveTurn struct {
 	Retried bool               `json:"retried,omitempty"`
 	Tools   []engine.ToolCard  `json:"tools,omitempty"`
 	Plan    []engine.PlanEntry `json:"plan,omitempty"`
+	Context []contextSample    `json:"context,omitempty"`
 }
 
 func turnReadError(w http.ResponseWriter, r *http.Request, err error) {
@@ -1880,7 +1889,7 @@ func readLive(w http.ResponseWriter, r *http.Request, e *engine.Engine, editors 
 	}
 	defer tx.Rollback(context.WithoutCancel(ctx))
 	var live liveTurn
-	var root int64
+	var root, contextBudget int64
 	err = tx.QueryRow(ctx, `SELECT t.id, s.request_id, `+turnPromptSQL+`, `+turnStateSQL+`,
 		coalesce((t.checkpoint->>'steps')::int, 0), coalesce(a.attempt_no, 0),
 		coalesce(a.attempt_no, 0) > $5 AND EXISTS (SELECT 1 FROM arclet_core.attempt p
@@ -1888,19 +1897,67 @@ func readLive(w http.ResponseWriter, r *http.Request, e *engine.Engine, editors 
 		CASE WHEN t.state IN ('done','faulted') THEN `+turnTextSQL+`
 		WHEN t.state='running' AND a.state='running' AND ($5=0 OR a.attempt_no=$5) THEN
 			coalesce(substr(l.text, $6::int+1, least(4096, 65536-$6::int)), '')
-		ELSE '' END, coalesce(t.result->>'error', '')
+		ELSE '' END, coalesce(t.result->>'error', ''), CASE WHEN jsonb_typeof(t.input)='object' THEN coalesce((t.input#>>'{context_budget,tokens}')::bigint, 0) ELSE 0 END
 		FROM arclet_core.submission s JOIN arclet_core.task t ON t.id=s.task_id
 		LEFT JOIN LATERAL (SELECT attempt_no, state FROM arclet_core.attempt
 			WHERE task_id=t.id ORDER BY attempt_no DESC LIMIT 1) a ON true
 		LEFT JOIN arclet_core.live l ON l.task_id=t.id AND l.attempt_no=a.attempt_no
 		WHERE s.session_id=$1 AND s.request_id=$2 AND t.session_id=s.session_id AND t.parent_id IS NULL AND t.kind IN ($3,$4)`,
 		session, request, engine.TurnKind, engine.MemoryKind, attempt, offset).
-		Scan(&root, &live.Request, &live.Prompt, &live.State, &live.Step, &live.Attempt, &live.Retried, &live.Text, &live.Error)
+		Scan(&root, &live.Request, &live.Prompt, &live.State, &live.Step, &live.Attempt, &live.Retried, &live.Text, &live.Error, &contextBudget)
 	if err != nil {
 		turnReadError(w, r, err)
 		return
 	}
-	live.Tools, live.Plan, err = e.ReadToolCards(ctx, tx, session, request, root, os.Getenv("ARCLET_ACP_DIFFS") != "0")
+	contextRows, err := tx.Query(ctx, `SELECT id, disposition, revision, after_estimate
+		FROM arclet_core.context_event
+		WHERE session_id=$1 AND root_task_id=$2 AND disposition IN ('context_estimated','compacted')
+		ORDER BY id`, session, root)
+	if err == nil {
+		var initial int
+		for err == nil && contextRows.Next() {
+			var sample contextSample
+			var disposition string
+			var revision, after *int64
+			if scanErr := contextRows.Scan(&sample.ID, &disposition, &revision, &after); scanErr != nil {
+				err = scanErr
+				break
+			}
+			if after == nil || *after < 0 || contextBudget < engine.MinContextTokens || contextBudget > engine.MaxContextTokens {
+				err = errors.New("invalid context estimate receipt")
+				continue
+			}
+			sample.Used, sample.Size = *after, contextBudget
+			switch disposition {
+			case "context_estimated":
+				initial++
+				if revision != nil {
+					err = errors.New("invalid admitted context estimate receipt")
+				}
+				sample.Stage = "admitted"
+			case "compacted":
+				if revision == nil || *revision <= 0 {
+					err = errors.New("invalid compacted context estimate receipt")
+				} else {
+					sample.Stage, sample.Revision = "compacted", *revision
+				}
+			}
+			if initial > 1 {
+				err = errors.New("duplicate initial context estimate receipt")
+			}
+			live.Context = append(live.Context, sample)
+		}
+		contextRows.Close()
+		if err == nil {
+			err = contextRows.Err()
+		}
+		if err == nil && len(live.Context) > 33 {
+			err = errors.New("context estimate receipt limit exceeded")
+		}
+	}
+	if err == nil {
+		live.Tools, live.Plan, err = e.ReadToolCards(ctx, tx, session, request, root, os.Getenv("ARCLET_ACP_DIFFS") != "0")
+	}
 	if err == nil {
 		err = tx.Commit(ctx)
 	}
