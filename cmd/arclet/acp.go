@@ -540,7 +540,7 @@ func acpReasoningConfig(view modelView) *acp.SessionConfigOption {
 	}
 	entry := view.Entry(*view.Effective)
 	if entry.Reasoning == nil {
-		return nil
+		entry.Reasoning = &modelReasoning{} // TEMPORARY BREAK: unqualified shows select
 	}
 	choices := acp.SessionConfigSelectOptionsUngrouped{
 		{Value: "default", Name: "Default"},
