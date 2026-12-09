@@ -51,6 +51,7 @@ var (
 	ErrLeaseHeld = errors.New("lease held by another runtime")
 	ErrConflict  = errors.New("request_id reused with a different payload")
 	ErrNoSession = errors.New("no such session")
+	ErrReservedSession = errors.New("reserved messaging session")
 	// ErrInsecureTransport carries no DSN text, so callers may show it.
 	ErrInsecureTransport = errors.New("non-loopback PostgreSQL TCP requires sslmode=verify-full or verify-ca")
 )
@@ -273,6 +274,13 @@ func lockSessionAdmission(ctx context.Context, tx pgx.Tx, session string) error 
 	return tx.QueryRow(ctx, `SELECT 1 FROM arclet_core.session WHERE id=$1 FOR NO KEY UPDATE`, session).Scan(&one)
 }
 
+func reservedMessagingSession(ctx context.Context, tx pgx.Tx, session string) (bool, error) {
+	var reserved bool
+	err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM arclet_core.delivery_destination WHERE session_id=$1)
+		OR EXISTS(SELECT 1 FROM arclet_core.messaging_route WHERE session_id=$1)`, session).Scan(&reserved)
+	return reserved, err
+}
+
 // Submit admits a task and its inbox entry exactly once per (session, requestID).
 func (e *Engine) Submit(ctx context.Context, session, requestID, kind string, input any) (int64, error) {
 	raw := mustJSON(input)
@@ -288,7 +296,7 @@ func (e *Engine) submit(ctx context.Context, session, requestID, kind string, ra
 	var inserted bool
 	err := pgx.BeginFunc(ctx, e.Pool, func(tx pgx.Tx) error {
 		var err error
-		id, inserted, err = e.submitTx(ctx, tx, session, requestID, kind, raw, request, candidate, false)
+		id, inserted, err = e.submitTx(ctx, tx, session, requestID, kind, raw, request, candidate, false, false)
 		return err
 	})
 	return id, inserted && err == nil, err
@@ -297,7 +305,7 @@ func (e *Engine) submit(ctx context.Context, session, requestID, kind string, ra
 // submitTx is admission inside an existing transaction; FireDueSchedules uses
 // it so the occurrence claim and its admission commit together. The insert
 // flag is provisional until the caller successfully commits.
-func (e *Engine) submitTx(ctx context.Context, tx pgx.Tx, session, requestID, kind string, raw, request json.RawMessage, candidate func(int64), report bool) (int64, bool, error) {
+func (e *Engine) submitTx(ctx context.Context, tx pgx.Tx, session, requestID, kind string, raw, request json.RawMessage, candidate func(int64), report, ingress bool) (int64, bool, error) {
 	if requestID == "" {
 		return 0, false, errors.New("request_id is required")
 	}
@@ -338,6 +346,15 @@ func (e *Engine) submitTx(ctx context.Context, tx pgx.Tx, session, requestID, ki
 		return 0, false, err
 	}
 	if tag.RowsAffected() == 1 {
+		if !ingress {
+			reserved, err := reservedMessagingSession(ctx, tx, session)
+			if err != nil {
+				return 0, false, err
+			}
+			if reserved {
+				return 0, false, ErrReservedSession
+			}
+		}
 		if kind == "model" && e.ModelRegistry != nil {
 			return 0, false, ErrPinnedModelUnavailable
 		}
@@ -955,19 +972,31 @@ type MessagingTransport = interface {
 // DispatchMessaging gives one due receipt a turn in the gateway's worker pass.
 // Discovery is advisory; the lease and locked receipt decide who can dispatch.
 func (e *Engine) DispatchMessaging(ctx context.Context, transport MessagingTransport) error {
-	rows, err := e.Pool.Query(ctx, `SELECT d.root_task_id, r.session_id, d.bot_id, d.channel_id
-		FROM arclet_core.delivery_receipt d JOIN arclet_core.messaging_route r USING (bot_id, channel_id)
-		JOIN arclet_core.lease l ON l.session_id=r.session_id
-		WHERE d.state IN ('queued','sent') AND (l.runtime_id IS NULL OR l.expires_at < clock_timestamp())
-		AND (d.next_due_at <= clock_timestamp() OR d.deadline <= clock_timestamp() OR NOT r.enabled
-			OR (d.state='queued' AND (d.claim_generation IS NOT NULL OR d.claim_attempt IS NOT NULL)))
-		ORDER BY d.next_due_at, d.root_task_id LIMIT 32`)
+	rows, err := e.Pool.Query(ctx, `SELECT c.id, c.session_id, c.bot_id, c.channel_id, c.origin, c.destination_id
+		FROM (
+			SELECT d.id, r.session_id, d.bot_id, d.channel_id, d.origin, 0::bigint AS destination_id, d.next_due_at
+			FROM arclet_core.delivery_receipt d JOIN arclet_core.messaging_route r USING (bot_id, channel_id)
+			JOIN arclet_core.lease l ON l.session_id=r.session_id
+			WHERE d.origin='inbound' AND (d.state='queued' OR (d.state='sent' AND d.destination_id IS NULL))
+			AND (l.runtime_id IS NULL OR l.expires_at < clock_timestamp())
+			AND (d.next_due_at <= clock_timestamp() OR d.deadline <= clock_timestamp() OR NOT r.enabled
+				OR (d.state='queued' AND (d.claim_generation IS NOT NULL OR d.claim_attempt IS NOT NULL)))
+			UNION ALL
+			SELECT d.id, x.session_id, x.bot_id, x.conversation_id, d.origin, x.id, d.next_due_at
+			FROM arclet_core.delivery_receipt d JOIN arclet_core.delivery_destination x ON x.id=d.destination_id
+			JOIN arclet_core.lease l ON l.session_id=x.session_id
+			WHERE d.origin<>'inbound' AND d.state='queued'
+			AND (l.runtime_id IS NULL OR l.expires_at < clock_timestamp())
+			AND (d.next_due_at <= clock_timestamp() OR d.deadline <= clock_timestamp() OR NOT x.enabled
+				OR d.claim_generation IS NOT NULL OR d.claim_attempt IS NOT NULL)
+		) c
+		ORDER BY c.next_due_at, c.id LIMIT 32`)
 	if err != nil {
 		return err
 	}
 	candidates, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (messageTarget, error) {
 		var target messageTarget
-		err := row.Scan(&target.root, &target.session, &target.bot, &target.channel)
+		err := row.Scan(&target.id, &target.session, &target.bot, &target.channel, &target.origin, &target.destination)
 		return target, err
 	})
 	if err != nil {
@@ -1123,6 +1152,9 @@ func (l *Lease) pickForRoot(ctx context.Context, root int64) (*task, error) {
 				return wakeCompaction(ctx, tx, l.Session, &x, compactWake{Failure: "restart_limit"})
 			}
 			if x.kind == TurnKind && x.parent == nil {
+				if err := insertScheduleFaultReceipt(ctx, tx, l.Session, x.id); err != nil {
+					return err
+				}
 				return l.e.reportChildTurn(ctx, tx, l.Session, x.id, "failed", nil)
 			}
 			return settleParent(ctx, tx, x.parent, res)
@@ -1138,6 +1170,18 @@ func (l *Lease) pickForRoot(ctx context.Context, root int64) (*task, error) {
 		return err
 	})
 	return t, err
+}
+
+func insertScheduleFaultReceipt(ctx context.Context, tx pgx.Tx, session string, root int64) error {
+	_, err := tx.Exec(ctx, `INSERT INTO arclet_core.delivery_receipt(origin, destination_id, op_key, deadline)
+		SELECT 'schedule:' || sc.id, sc.destination_id,
+			jsonb_build_array('schedule', sc.id, substring(s.request_id from '^sched-[0-9]+-([0-9]+)$')::bigint, sc.destination_id)::text,
+			statement_timestamp() + interval '15 minutes'
+		FROM arclet_core.submission s
+		JOIN arclet_core.schedule sc ON sc.session_id=s.session_id AND sc.id = substring(s.request_id from '^sched-([0-9]+)-[0-9]+$')::bigint
+		WHERE s.session_id=$1 AND s.task_id=$2 AND s.request_id ~ '^sched-[0-9]+-[0-9]+$' AND sc.destination_id IS NOT NULL
+		ON CONFLICT (op_key) DO NOTHING`, session, root)
+	return err
 }
 
 func settleParent(ctx context.Context, tx pgx.Tx, parent *int64, res json.RawMessage) error {

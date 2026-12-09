@@ -243,6 +243,13 @@ func (e *Engine) AddSchedule(ctx context.Context, session, name, prompt, expr, t
 	}
 	var id int64
 	err = pgx.BeginFunc(ctx, e.Pool, func(tx pgx.Tx) error {
+		reserved, err := reservedMessagingSession(ctx, tx, session)
+		if err != nil {
+			return err
+		}
+		if reserved {
+			return ErrReservedSession
+		}
 		if _, err := tx.Exec(ctx, `WITH s AS (INSERT INTO arclet_core.session(id) VALUES ($1) ON CONFLICT DO NOTHING RETURNING id)
 			INSERT INTO arclet_core.lease(session_id) SELECT id FROM s`, session); err != nil {
 			return err
@@ -429,7 +436,7 @@ func (e *Engine) fireSchedule(ctx context.Context, tx pgx.Tx, id int64, session,
 		if kind == TurnKind && e.Skill != "" {
 			raw = mustJSON(turnInput{prompt, e.Skill})
 		}
-		if _, _, err := e.submitTx(ctx, tx, session, request, kind, raw, mustJSON(prompt), nil, false); err != nil {
+		if _, _, err := e.submitTx(ctx, tx, session, request, kind, raw, mustJSON(prompt), nil, false, false); err != nil {
 			return false, err
 		}
 		admitted = !existed

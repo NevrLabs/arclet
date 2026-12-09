@@ -188,8 +188,8 @@ class Soak:
         assert self.sql("SELECT to_regnamespace('arclet_core') IS NULL") == 't', 'fixture database must be empty'
         self.cli('init')  # Applies the current migrations and initializes the private install key.
         versions = self.sql('SELECT string_agg(version::text, \',\' ORDER BY version) FROM arclet_core.schema_version')
-        assert versions == ','.join(map(str, range(1, 23))), ('expected migrations 0001–0022', versions)
-        print('schema migrations=0001..0022')
+        assert versions == ','.join(map(str, range(1, 24))), ('expected migrations 0001–0023', versions)
+        print('schema migrations=0001..0023')
         self.cli('tools', 'add', 'fixture', prompt=json.dumps(dict(command=sys.executable,
             args=['-u', str(Path(__file__).resolve()), '--mcp-peer'], cwd=str(scratch),
             env_allow=[], revision='fixture-v1', tools={'probe': 'safe'})))

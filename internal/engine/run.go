@@ -9,6 +9,7 @@ import (
 	"io"
 	"log"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -18,6 +19,7 @@ import (
 	"github.com/NevrLabs/arclet/internal/memory"
 	"github.com/NevrLabs/arclet/internal/redact"
 	"github.com/NevrLabs/arclet/internal/sandbox"
+	"github.com/NevrLabs/arclet/internal/secrets"
 	"github.com/NevrLabs/arclet/internal/workspace"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -225,61 +227,122 @@ func (l *Lease) resumeApproval(ctx context.Context, t *task) error {
 
 const messageAttempts = 3
 
+var errReceiptUpdate = errors.New("delivery receipt update did not affect exactly one row")
+
 type messageTarget struct {
-	root                  int64
+	id, destination       int64
 	session, bot, channel string
+	origin                string
 }
 
 type messageDelivery struct {
-	reply                 MessageReply
-	state, peer, id       string
-	generation            int64
-	attempt, sends, reads int
-	enabled               bool
-	due, deadline, now    time.Time
+	reply                              MessageReply
+	state, peer, id                    string
+	origin, destinationName            string
+	receipt, root, answer              int64
+	answerText                         string
+	generation                         int64
+	attempt, sends, reads              int
+	enabled, renderInvalid             bool
+	due, deadline, now                 time.Time
 }
 
-// Lock in lease -> route -> exact root -> receipt order. The immutable entry
-// and submission links, not an outbox cursor, supply the committed reply.
+func scanMessageDelivery(row pgx.Row, d *messageDelivery) error {
+	return row.Scan(&d.receipt, &d.state, &d.reply.ReplyTo, &d.reply.OpKey, &d.root, &d.answer,
+		&d.answerText, &d.id, &d.sends, &d.reads, &d.due, &d.deadline, &d.generation, &d.attempt)
+}
+
+// Lock in lease -> route or destination -> receipt order. The immutable entry
+// and submission links, not an outbox cursor, supply the committed inbound reply;
+// destination bodies are rendered from receipt lineage at send time.
 // A nil delivery means there is nothing we can claim at this boundary.
-func (l *Lease) lockMessage(ctx context.Context, tx pgx.Tx, target messageTarget) (*messageDelivery, error) {
+func (l *Lease) lockMessage(ctx context.Context, tx pgx.Tx, target messageTarget, matcher *redact.Matcher) (*messageDelivery, error) {
 	d := new(messageDelivery)
-	d.reply.Bot, d.reply.Channel = target.bot, target.channel
-	err := tx.QueryRow(ctx, `SELECT enabled, human_id FROM arclet_core.messaging_route
-		WHERE session_id=$1 AND bot_id=$2 AND channel_id=$3 FOR SHARE`, l.Session, target.bot, target.channel).
-		Scan(&d.enabled, &d.peer)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, nil
+	d.origin = target.origin
+	if target.origin == "inbound" {
+		d.reply.Bot, d.reply.Channel = target.bot, target.channel
+		err := tx.QueryRow(ctx, `SELECT enabled, human_id FROM arclet_core.messaging_route
+			WHERE session_id=$1 AND bot_id=$2 AND channel_id=$3 FOR SHARE`, l.Session, target.bot, target.channel).
+			Scan(&d.enabled, &d.peer)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		var root int64
+		err = tx.QueryRow(ctx, `SELECT coalesce(root_task_id,0) FROM arclet_core.delivery_receipt
+			WHERE id=$1 AND origin='inbound'`, target.id).Scan(&root)
+		if errors.Is(err, pgx.ErrNoRows) || root == 0 {
+			return nil, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		err = tx.QueryRow(ctx, `SELECT id FROM arclet_core.task WHERE id=$1 AND session_id=$2
+			AND parent_id IS NULL AND kind=$3 AND state='done' FOR SHARE`, root, l.Session, TurnKind).Scan(&root)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		row := tx.QueryRow(ctx, `SELECT d.id, d.state, d.message_id, d.op_key,
+			coalesce(d.root_task_id,0), coalesce(d.answer_entry_id,0), coalesce(en.body->>'text',''),
+			coalesce(d.platform_message_id,''), d.send_attempts, d.readback_attempts, d.next_due_at, d.deadline,
+			coalesce(d.claim_generation,0), coalesce(d.claim_attempt,0)
+			FROM arclet_core.delivery_receipt d
+			JOIN arclet_core.entry en ON en.id=d.answer_entry_id AND en.task_id=d.root_task_id
+			JOIN arclet_core.submission s ON s.session_id=en.session_id AND s.task_id=d.root_task_id AND s.request_id='msg-' || d.message_id
+			WHERE d.id=$1 AND en.session_id=$2 AND en.kind='answer'
+			AND d.bot_id=$3 AND d.channel_id=$4 AND d.origin='inbound' AND d.state IN ('queued','sent')
+			AND EXISTS (SELECT 1 FROM arclet_core.outbox o WHERE o.entry_id=en.id)
+			FOR UPDATE OF d SKIP LOCKED`, target.id, l.Session, target.bot, target.channel)
+		err = scanMessageDelivery(row, d)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+	} else {
+		err := tx.QueryRow(ctx, `SELECT enabled, peer_id, bot_id, conversation_id, name
+			FROM arclet_core.delivery_destination WHERE id=$1 AND session_id=$2 FOR SHARE`,
+			target.destination, l.Session).Scan(&d.enabled, &d.peer, &d.reply.Bot, &d.reply.Channel, &d.destinationName)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		row := tx.QueryRow(ctx, `SELECT d.id, d.state, coalesce(d.message_id,''), d.op_key,
+			coalesce(d.root_task_id,0), coalesce(d.answer_entry_id,0), '',
+			coalesce(d.platform_message_id,''), d.send_attempts, d.readback_attempts, d.next_due_at, d.deadline,
+			coalesce(d.claim_generation,0), coalesce(d.claim_attempt,0)
+			FROM arclet_core.delivery_receipt d
+			WHERE d.id=$1 AND d.destination_id=$2 AND d.origin<>'inbound' AND d.state='queued'
+			FOR UPDATE SKIP LOCKED`, target.id, target.destination)
+		err = scanMessageDelivery(row, d)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		if d.answer != 0 {
+			err = tx.QueryRow(ctx, `SELECT coalesce(en.body->>'text','') FROM arclet_core.entry en
+				WHERE en.id=$1 AND en.task_id=$2 AND en.kind='answer'
+				AND EXISTS (SELECT 1 FROM arclet_core.outbox o WHERE o.entry_id=en.id)`, d.answer, d.root).Scan(&d.answerText)
+			if errors.Is(err, pgx.ErrNoRows) {
+				return nil, nil
+			}
+			if err != nil {
+				return nil, err
+			}
+		}
 	}
-	if err != nil {
-		return nil, err
-	}
-	var root int64
-	err = tx.QueryRow(ctx, `SELECT id FROM arclet_core.task WHERE id=$1 AND session_id=$2
-		AND parent_id IS NULL AND kind=$3 AND state='done' FOR SHARE`, target.root, l.Session, TurnKind).Scan(&root)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	err = tx.QueryRow(ctx, `SELECT d.state, d.message_id, d.op_key, coalesce(en.body->>'text',''),
-		coalesce(d.platform_message_id,''), d.send_attempts, d.readback_attempts, d.next_due_at, d.deadline,
-		coalesce(d.claim_generation,0), coalesce(d.claim_attempt,0)
-		FROM arclet_core.delivery_receipt d
-		JOIN arclet_core.entry en ON en.id=d.answer_entry_id AND en.task_id=d.root_task_id
-		JOIN arclet_core.submission s ON s.session_id=en.session_id AND s.task_id=d.root_task_id AND s.request_id='msg-' || d.message_id
-		WHERE d.root_task_id=$1 AND en.session_id=$2 AND en.kind='answer'
-		AND d.bot_id=$3 AND d.channel_id=$4 AND d.state IN ('queued','sent')
-		AND EXISTS (SELECT 1 FROM arclet_core.outbox o WHERE o.entry_id=en.id)
-		FOR UPDATE OF d SKIP LOCKED`, root, l.Session, target.bot, target.channel).Scan(
-		&d.state, &d.reply.ReplyTo, &d.reply.OpKey, &d.reply.Body, &d.id, &d.sends, &d.reads,
-		&d.due, &d.deadline, &d.generation, &d.attempt)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
+	if d.origin == "inbound" {
+		d.reply.Body = d.answerText
 	}
 	// Sample time after all locks, not as part of a locking SELECT.
 	if err := tx.QueryRow(ctx, `SELECT clock_timestamp()`).Scan(&d.now); err != nil {
@@ -292,7 +355,78 @@ func (l *Lease) lockMessage(ctx context.Context, tx pgx.Tx, target messageTarget
 	if !ok {
 		return nil, ErrFenced
 	}
+	if d.origin != "inbound" {
+		body, renderErr := d.destinationBody()
+		if renderErr != nil || matcher == nil {
+			d.renderInvalid = true
+		} else {
+			masked, maskErr := matcher.Text(body, true, redact.MaxRequest)
+			if maskErr != nil {
+				d.renderInvalid = true
+			} else {
+				d.reply.Body = masked
+			}
+		}
+	}
 	return d, nil
+}
+
+func deliveryOpKeyParts(raw string) ([]json.RawMessage, error) {
+	var parts []json.RawMessage
+	if json.Unmarshal([]byte(raw), &parts) != nil || len(parts) == 0 {
+		return nil, errors.New("invalid delivery operation key")
+	}
+	return parts, nil
+}
+
+func deliveryOpKeyText(raw json.RawMessage) string {
+	var s string
+	if json.Unmarshal(raw, &s) == nil {
+		return s
+	}
+	var n json.Number
+	if json.Unmarshal(raw, &n) == nil {
+		return string(n)
+	}
+	return ""
+}
+
+func (d *messageDelivery) destinationBody() (string, error) {
+	var text string
+	switch {
+	case strings.HasPrefix(d.origin, "schedule:") && d.answer != 0:
+		text = d.answerText
+	case strings.HasPrefix(d.origin, "schedule:"):
+		idText := strings.TrimPrefix(d.origin, "schedule:")
+		id, err := strconv.ParseInt(idText, 10, 64)
+		if err != nil {
+			return "", err
+		}
+		parts, err := deliveryOpKeyParts(d.reply.OpKey)
+		if err != nil || len(parts) != 4 {
+			return "", errors.New("invalid schedule delivery operation key")
+		}
+		var unix int64
+		if json.Unmarshal(parts[2], &unix) != nil {
+			return "", errors.New("invalid schedule occurrence in operation key")
+		}
+		text = fmt.Sprintf("schedule %d occurrence %d failed: restart_limit", id, unix)
+	case d.origin == "operator" && d.answer != 0:
+		text = d.answerText
+	case d.origin == "operator":
+		parts, err := deliveryOpKeyParts(d.reply.OpKey)
+		if err != nil {
+			return "", err
+		}
+		nonce := deliveryOpKeyText(parts[len(parts)-1])
+		if nonce == "" {
+			return "", errors.New("invalid operator nonce in operation key")
+		}
+		text = fmt.Sprintf("arclet alerts test: destination %s, nonce %s. Test message; no action needed.", d.destinationName, nonce)
+	default:
+		return "", errors.New("unknown delivery origin")
+	}
+	return fmt.Sprintf("[arclet #%d %s] %s", d.receipt, d.origin, text), nil
 }
 
 func (l *Lease) dispatchMessage(ctx context.Context, transport MessagingTransport, target messageTarget) (bool, error) {
@@ -302,10 +436,21 @@ func (l *Lease) dispatchMessage(ctx context.Context, transport MessagingTranspor
 	defer stopLease()
 	stopDrain := context.AfterFunc(l.drainCtx, cancel)
 	defer stopDrain()
+	var matcher *redact.Matcher
+	if target.origin != "inbound" {
+		var err error
+		matcher, _, err = redact.Snapshot(ctx, l.e.Pool, l.e.redactKey)
+		if err == secrets.ErrInventoryTransient && ctx.Err() == nil {
+			matcher, _, err = redact.Snapshot(ctx, l.e.Pool, l.e.redactKey)
+		}
+		if err != nil {
+			matcher = nil
+		}
+	}
 	var claim *messageDelivery
 	worked, locked := false, false
 	err := l.Commit(ctx, func(tx pgx.Tx) error {
-		d, err := l.lockMessage(ctx, tx, target)
+		d, err := l.lockMessage(ctx, tx, target, matcher)
 		if err != nil || d == nil {
 			return err
 		}
@@ -331,7 +476,7 @@ func (l *Lease) dispatchMessage(ctx context.Context, transport MessagingTranspor
 			reason = "payload_invalid"
 		case send && d.sends >= messageAttempts:
 			reason = "retry_exhausted"
-		case !send && (!validMessageID(d.id) || d.reads >= messageAttempts):
+		case !send && (!validMessageIDForOrigin(d.origin, d.id) || d.reads >= messageAttempts):
 		case d.now.Before(d.due):
 			return nil
 		default:
@@ -344,15 +489,18 @@ func (l *Lease) dispatchMessage(ctx context.Context, transport MessagingTranspor
 			}
 			d.generation = l.Gen
 			// A restarted reader still honors the backoff of a spent read.
-			d.due = d.now.Add(messageBackoff(d.attempt))
-			_, err := tx.Exec(ctx, `UPDATE arclet_core.delivery_receipt SET send_attempts=$2, readback_attempts=$3,
-				claim_generation=$4, claim_attempt=$5, next_due_at=$6 WHERE root_task_id=$1`,
-				target.root, d.sends, d.reads, d.generation, d.attempt, d.due)
+			d.due = d.now.Add(messageBackoff(d.origin, d.attempt))
+			tag, err := tx.Exec(ctx, `UPDATE arclet_core.delivery_receipt SET send_attempts=$2, readback_attempts=$3,
+				claim_generation=$4, claim_attempt=$5, next_due_at=$6 WHERE id=$1`,
+				target.id, d.sends, d.reads, d.generation, d.attempt, d.due)
+			if err == nil && tag.RowsAffected() != 1 {
+				err = errReceiptUpdate
+			}
 			claim, worked = d, true
 			return err
 		}
 		worked = true
-		return writeMessageResult(ctx, tx, target.root, "failed", reason, d.id, d.due)
+		return writeMessageResult(ctx, tx, target.id, "failed", reason, d.id, d.due)
 	})
 	if locked {
 		l.pickMu.Unlock()
@@ -362,11 +510,11 @@ func (l *Lease) dispatchMessage(ctx context.Context, transport MessagingTranspor
 	}
 
 	// An acknowledged intent is necessary but not sufficient. Recheck the
-	// exact fence and route in a separate transaction, then release all locks.
+	// exact fence and route or destination in a separate transaction, then release all locks.
 	var ioDeadline time.Time
 	err = l.Commit(ctx, func(tx pgx.Tx) error {
 		start := time.Now()
-		d, err := l.lockMessage(ctx, tx, target)
+		d, err := l.lockMessage(ctx, tx, target, matcher)
 		if err != nil || !claim.sameClaim(d) || !d.enabled || !d.now.Before(d.deadline) {
 			return err
 		}
@@ -403,7 +551,7 @@ func (l *Lease) dispatchMessage(ctx context.Context, transport MessagingTranspor
 					reason = "retry_exhausted"
 				default:
 					reason = "expired_unsent"
-					retry = max(res.RetryAfter, messageBackoff(claim.sends))
+					retry = max(res.RetryAfter, messageBackoff(claim.origin, claim.sends))
 				}
 			}
 		}
@@ -412,13 +560,13 @@ func (l *Lease) dispatchMessage(ctx context.Context, transport MessagingTranspor
 		if err == nil && call.Err() == nil && time.Now().Before(ioDeadline) && msg.ID == id && claim.matches(msg) {
 			state, reason = "delivered", ""
 		} else if claim.reads < messageAttempts {
-			retry = messageBackoff(claim.reads)
+			retry = messageBackoff(claim.origin, claim.reads)
 		}
 	}
 	stopCall()
 
 	return true, l.Commit(ctx, func(tx pgx.Tx) error {
-		d, err := l.lockMessage(ctx, tx, target)
+		d, err := l.lockMessage(ctx, tx, target, matcher)
 		if err != nil || !claim.sameClaim(d) {
 			return err
 		}
@@ -428,22 +576,31 @@ func (l *Lease) dispatchMessage(ctx context.Context, transport MessagingTranspor
 		} else if retry > 0 && d.state == "queued" && !d.enabled {
 			reason = "route_disabled"
 		}
-		return writeMessageResult(ctx, tx, target.root, state, reason, id, due)
+		return writeMessageResult(ctx, tx, target.id, state, reason, id, due)
 	})
 }
 
-func writeMessageResult(ctx context.Context, tx pgx.Tx, root int64, state, reason, id string, due time.Time) error {
-	_, err := tx.Exec(ctx, `UPDATE arclet_core.delivery_receipt SET state=$2, reason=nullif($3,''),
-		platform_message_id=nullif($4,''), next_due_at=$5, claim_generation=NULL, claim_attempt=NULL WHERE root_task_id=$1`,
-		root, state, reason, id, due)
+func writeMessageResult(ctx context.Context, tx pgx.Tx, id int64, state, reason, platformID string, due time.Time) error {
+	tag, err := tx.Exec(ctx, `UPDATE arclet_core.delivery_receipt SET state=$2, reason=nullif($3,''),
+		platform_message_id=nullif($4,''), next_due_at=$5, claim_generation=NULL, claim_attempt=NULL WHERE id=$1`,
+		id, state, reason, platformID, due)
+	if err == nil && tag.RowsAffected() != 1 {
+		err = errReceiptUpdate
+	}
 	return err
 }
 
-func messageBackoff(attempt int) time.Duration {
-	if attempt == 1 {
-		return time.Second
+func messageBackoff(origin string, attempt int) time.Duration {
+	if origin == "inbound" {
+		if attempt == 1 {
+			return time.Second
+		}
+		return 4 * time.Second
 	}
-	return 4 * time.Second
+	if attempt == 1 {
+		return 30 * time.Second
+	}
+	return 5 * time.Minute
 }
 
 func (d *messageDelivery) unconfirmed() string {
@@ -460,8 +617,15 @@ func (d *messageDelivery) sameClaim(other *messageDelivery) bool {
 
 func (d *messageDelivery) matches(msg MessageObservation) bool {
 	return msg.Bot == d.reply.Bot && msg.Channel == d.reply.Channel && msg.ChannelType == "dm" &&
-		msg.Peer == d.peer && msg.Author == d.reply.Bot && validMessageID(msg.ID) && msg.ID != d.reply.ReplyTo &&
+		msg.Peer == d.peer && msg.Author == d.reply.Bot && validMessageIDForOrigin(d.origin, msg.ID) && msg.ID != d.reply.ReplyTo &&
 		msg.ReplyTo == d.reply.ReplyTo && msg.Body == d.reply.Body
+}
+
+func validMessageIDForOrigin(origin, id string) bool {
+	if origin == "inbound" {
+		return validMessageID(id)
+	}
+	return validTeamsMessageID(id)
 }
 
 func validMessageID(id string) bool {
@@ -476,10 +640,27 @@ func validMessageID(id string) bool {
 	return true
 }
 
+func validTeamsMessageID(id string) bool {
+	if len(id) == 0 || len(id) > 256 {
+		return false
+	}
+	for i := range len(id) {
+		c := id[i]
+		if c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || strings.ContainsRune(":@-_.", rune(c)) {
+			continue
+		}
+		return false
+	}
+	return true
+}
+
 func (d *messageDelivery) validReply(target messageTarget) bool {
 	body := d.reply.Body
-	if !validMessageID(target.bot) || !validMessageID(target.channel) || !validMessageID(d.peer) || !validMessageID(d.reply.ReplyTo) ||
-		d.reply.OpKey == "" || !utf8.ValidString(body) || strings.ContainsRune(body, 0) || strings.TrimSpace(body) == "" {
+	idsValid := validMessageID(target.bot) && validMessageID(target.channel) && validMessageID(d.peer) && validMessageID(d.reply.ReplyTo)
+	if target.origin != "inbound" {
+		idsValid = validTeamsMessageID(target.bot) && validTeamsMessageID(target.channel) && validTeamsMessageID(d.peer) && d.reply.ReplyTo == ""
+	}
+	if d.renderInvalid || !idsValid || d.reply.OpKey == "" || !utf8.ValidString(body) || strings.ContainsRune(body, 0) || strings.TrimSpace(body) == "" {
 		return false
 	}
 	// Conservative fixture envelope; real-client limits are a separate gate.
@@ -497,6 +678,7 @@ func (d *messageDelivery) validReply(target messageTarget) bool {
 }
 
 // ---- tools: calls and replay ---------------------------------------------
+
 
 // Tool is a registered tool. Replay defaults to unsafe. A tool with a
 // Schema (JSON Schema of its arguments) is offered to the model in turns.
@@ -1868,23 +2050,34 @@ func (l *Lease) streamModel(ctx context.Context, opener Model, t *task, input js
 				}
 			}
 			return l.finish(ctx, t, Done(map[string]string{"text": all.String()}), func(tx pgx.Tx) error {
-				// Queue only from the accepted ingress and its original submission.
-				// Route activation is a dispatch check, not a settlement check.
+				// Queue only from the accepted ingress and its original submission, or from
+				// the committed answer of an attached schedule occurrence. Activation is a
+				// dispatch check, not a settlement check.
 				_, err := tx.Exec(ctx, `WITH e AS (
 					INSERT INTO arclet_core.entry(session_id, task_id, attempt_no, kind, body)
 					VALUES ($1,$2,$3,'answer', jsonb_build_object('text', $4::text))
 					ON CONFLICT DO NOTHING RETURNING id
 				), transcript AS (
 					INSERT INTO arclet_core.outbox(entry_id) SELECT id FROM e
+				), inbound_receipt AS (
+					INSERT INTO arclet_core.delivery_receipt(root_task_id, answer_entry_id, bot_id, channel_id, message_id, op_key)
+					SELECT i.root_task_id, e.id, i.bot_id, i.channel_id, i.message_id,
+						jsonb_build_array('messaging', i.bot_id, i.channel_id, i.message_id)::text
+					FROM e CROSS JOIN arclet_core.messaging_ingress i
+					JOIN arclet_core.messaging_route r USING (bot_id, channel_id)
+					JOIN arclet_core.submission s ON s.session_id=r.session_id
+						AND s.request_id='msg-' || i.message_id AND s.task_id=i.root_task_id
+					WHERE r.session_id=$1 AND i.root_task_id=$2 AND $5::boolean
 				)
-				INSERT INTO arclet_core.delivery_receipt(root_task_id, answer_entry_id, bot_id, channel_id, message_id, op_key)
-				SELECT i.root_task_id, e.id, i.bot_id, i.channel_id, i.message_id,
-					jsonb_build_array('messaging', i.bot_id, i.channel_id, i.message_id)::text
-				FROM e CROSS JOIN arclet_core.messaging_ingress i
-				JOIN arclet_core.messaging_route r USING (bot_id, channel_id)
-				JOIN arclet_core.submission s ON s.session_id=r.session_id
-					AND s.request_id='msg-' || i.message_id AND s.task_id=i.root_task_id
-				WHERE r.session_id=$1 AND i.root_task_id=$2 AND $5::boolean`,
+				INSERT INTO arclet_core.delivery_receipt(origin, root_task_id, answer_entry_id, destination_id, op_key, deadline)
+				SELECT 'schedule:' || sc.id, $2, e.id, sc.destination_id,
+					jsonb_build_array('schedule', sc.id, substring(s.request_id from '^sched-[0-9]+-([0-9]+)$')::bigint, sc.destination_id)::text,
+					statement_timestamp() + interval '15 minutes'
+				FROM e
+				JOIN arclet_core.submission s ON s.session_id=$1 AND s.task_id=$2 AND s.request_id ~ '^sched-[0-9]+-[0-9]+$'
+				JOIN arclet_core.schedule sc ON sc.session_id=$1 AND sc.id = substring(s.request_id from '^sched-([0-9]+)-[0-9]+$')::bigint
+				WHERE sc.destination_id IS NOT NULL AND $5::boolean
+				ON CONFLICT (op_key) DO NOTHING`,
 					l.Session, t.id, t.attempt, all.String(), t.kind == TurnKind && t.parent == nil)
 				return err
 			})
