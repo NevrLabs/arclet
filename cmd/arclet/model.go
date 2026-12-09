@@ -298,8 +298,13 @@ func serveModels(w http.ResponseWriter, r *http.Request, e *engine.Engine, catal
 		var effort string
 		if ok && len(fields) == 1 && engine.InputString(fields["reasoning_effort"], &effort) {
 			saved, effective, _, err = e.SessionModel(ctx, session)
-			if err == nil {
+			missing := errors.Is(err, engine.ErrSessionNotFound)
+			if err == nil || missing {
 				err = e.SetSessionReasoning(ctx, session, effort)
+			}
+			if err == nil && missing {
+				choice := e.ModelRegistry.Default()
+				effective = &choice
 			}
 			reasoningEffort = effort
 			if effort == "default" {
