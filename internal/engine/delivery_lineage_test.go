@@ -756,7 +756,6 @@ func TestDeliveryLineageOrder3DedupeAndDisabled(t *testing.T) {
 	})
 }
 
-
 // Review major 1 (option a): the pass loop gives ONE due receipt a turn
 // (engine contract), so a mixed queue dispatches across two passes with
 // nothing lost. Recorded as a supervisor question alongside.
