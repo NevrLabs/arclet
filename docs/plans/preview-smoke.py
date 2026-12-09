@@ -577,7 +577,7 @@ def doctor_upgrade(binary, env, db, query, snapshot_schema):
     ledger = 'SELECT * FROM arclet_core.schema_version ORDER BY version'
 
     def populated_rows():
-        rows = query('''SELECT jsonb_build_array(to_jsonb(s) - 'parent_id' - 'workspace_binding' - 'approval_mode', l, to_jsonb(t) - 'created_at', a, sc)
+        rows = query('''SELECT jsonb_build_array(to_jsonb(s) - 'parent_id' - 'workspace_binding' - 'approval_mode', l, to_jsonb(t) - 'created_at', a, to_jsonb(sc) - 'destination_id')
             FROM arclet_core.session s JOIN arclet_core.lease l ON l.session_id=s.id
             JOIN arclet_core.task t ON t.session_id=s.id
             LEFT JOIN arclet_core.attempt a ON a.task_id=t.id
