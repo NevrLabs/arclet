@@ -47,10 +47,10 @@ var DefaultLimits = Limits{
 }
 
 var (
-	ErrFenced    = errors.New("lease fence failed")
-	ErrLeaseHeld = errors.New("lease held by another runtime")
-	ErrConflict  = errors.New("request_id reused with a different payload")
-	ErrNoSession = errors.New("no such session")
+	ErrFenced          = errors.New("lease fence failed")
+	ErrLeaseHeld       = errors.New("lease held by another runtime")
+	ErrConflict        = errors.New("request_id reused with a different payload")
+	ErrNoSession       = errors.New("no such session")
 	ErrReservedSession = errors.New("reserved messaging session")
 	// ErrInsecureTransport carries no DSN text, so callers may show it.
 	ErrInsecureTransport = errors.New("non-loopback PostgreSQL TCP requires sslmode=verify-full or verify-ca")

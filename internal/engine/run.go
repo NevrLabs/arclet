@@ -236,15 +236,15 @@ type messageTarget struct {
 }
 
 type messageDelivery struct {
-	reply                              MessageReply
-	state, peer, id                    string
-	origin, destinationName            string
-	receipt, root, answer              int64
-	answerText                         string
-	generation                         int64
-	attempt, sends, reads              int
-	enabled, renderInvalid             bool
-	due, deadline, now                 time.Time
+	reply                   MessageReply
+	state, peer, id         string
+	origin, destinationName string
+	receipt, root, answer   int64
+	answerText              string
+	generation              int64
+	attempt, sends, reads   int
+	enabled, renderInvalid  bool
+	due, deadline, now      time.Time
 }
 
 func scanMessageDelivery(row pgx.Row, d *messageDelivery) error {
@@ -678,7 +678,6 @@ func (d *messageDelivery) validReply(target messageTarget) bool {
 }
 
 // ---- tools: calls and replay ---------------------------------------------
-
 
 // Tool is a registered tool. Replay defaults to unsafe. A tool with a
 // Schema (JSON Schema of its arguments) is offered to the model in turns.
