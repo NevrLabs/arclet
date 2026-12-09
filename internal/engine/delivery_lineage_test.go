@@ -715,12 +715,13 @@ func TestDeliveryLineageOrder3DedupeAndDisabled(t *testing.T) {
 		root, entry := lineageScheduleAnswer(t, e, "lineage-order3-a", "order3 prompt a", "order3 answer a", true)
 		// Re-attempt the enqueue with the identical op_key: the unique
 		// dedupe key must keep the count at one.
-		_, err = e.Pool.Exec(ctx, `INSERT INTO arclet_core.delivery_receipt
+		if _, err := e.Pool.Exec(ctx, `INSERT INTO arclet_core.delivery_receipt
 			(origin, root_task_id, answer_entry_id, destination_id, op_key, deadline)
 			SELECT origin, root_task_id, answer_entry_id, destination_id, op_key, deadline
 			FROM arclet_core.delivery_receipt WHERE root_task_id=$1 AND answer_entry_id=$2
-			ON CONFLICT DO NOTHING`, root, entry)
-		must(t, err)
+			ON CONFLICT DO NOTHING`, root, entry); err != nil {
+			t.Fatalf("duplicate enqueue: %v", err)
+		}
 		wantEq(t, "re-finish receipt count", q[int](t, read, `SELECT count(*)::int
 			FROM arclet_core.delivery_receipt WHERE root_task_id=$1 AND answer_entry_id=$2`, root, entry), 1)
 	})
