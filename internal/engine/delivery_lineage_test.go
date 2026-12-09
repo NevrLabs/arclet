@@ -609,16 +609,20 @@ func TestDeliveryLineageMigrationOrder4(t *testing.T) {
 	must(t, pool.QueryRow(ctx, `SELECT id FROM arclet_core.task WHERE session_id='lineage-legacy'`).Scan(&root))
 	must(t, pool.QueryRow(ctx, `INSERT INTO arclet_core.entry(session_id,task_id,attempt_no,kind,body)
 		VALUES ('lineage-legacy',$1,1,'answer','{"text":"legacy answer"}') RETURNING id`, root).Scan(&entry))
-	for _, sql := range []string{
-		`INSERT INTO arclet_core.outbox(entry_id) VALUES ($1)`,
-		`INSERT INTO arclet_core.messaging_route(bot_id,channel_id,human_id,session_id,enabled)
-			VALUES ($2,$3,$4,'lineage-legacy',true)`,
-		`INSERT INTO arclet_core.messaging_ingress(bot_id,channel_id,message_id,author_id,intent_hash,root_task_id)
-			VALUES ($2,$3,$5,$4,decode(repeat('ab',32),'hex'),$6)`,
-		`INSERT INTO arclet_core.delivery_receipt(root_task_id,answer_entry_id,bot_id,channel_id,message_id,op_key,deadline)
-			VALUES ($6,$1,$2,$3,$5,'legacy-op','2030-01-01 00:00:00+00')`,
-	} {
-		_, err = pool.Exec(ctx, sql, entry, lineageBot, lineageChannel, lineageHuman, lineageMessage, root)
+	fixtures := []struct {
+		sql  string
+		args []any
+	}{
+		{`INSERT INTO arclet_core.outbox(entry_id) VALUES ($1)`, []any{entry}},
+		{`INSERT INTO arclet_core.messaging_route(bot_id,channel_id,human_id,session_id,enabled)
+			VALUES ($1,$2,$3,'lineage-legacy',true)`, []any{lineageBot, lineageChannel, lineageHuman}},
+		{`INSERT INTO arclet_core.messaging_ingress(bot_id,channel_id,message_id,author_id,intent_hash,root_task_id)
+			VALUES ($1,$2,$3,$4,decode(repeat('ab',32),'hex'),$5)`, []any{lineageBot, lineageChannel, lineageMessage, lineageHuman, root}},
+		{`INSERT INTO arclet_core.delivery_receipt(root_task_id,answer_entry_id,bot_id,channel_id,message_id,op_key,deadline)
+			VALUES ($1,$2,$3,$4,$5,'legacy-op','2030-01-01 00:00:00+00')`, []any{root, entry, lineageBot, lineageChannel, lineageMessage}},
+	}
+	for _, fixture := range fixtures {
+		_, err = pool.Exec(ctx, fixture.sql, fixture.args...)
 		must(t, err)
 	}
 	beforeDeadline := q[string](t, &Engine{Pool: pool}, `SELECT deadline::text FROM arclet_core.delivery_receipt WHERE root_task_id=$1`, root)
