@@ -51,16 +51,16 @@ type b6CreateResult = struct {
 	RetryAfter time.Duration // positive only for proven transient no-create
 }
 
-type b6DiscordClient = interface {
+type b6FakeClient = interface {
 	ReadBatch(context.Context, string, string, int) ([]b6Observation, error)
 	CreateReply(context.Context, b6Reply) (b6CreateResult, error)
 	ReadMessage(context.Context, string, string, string) (b6Observation, error)
 }
 
-func b6Serve(t *testing.T, red bool, client b6DiscordClient) func(context.Context, *engine.Engine) error {
+func b6Serve(t *testing.T, red bool, client b6FakeClient) func(context.Context, *engine.Engine) error {
 	t.Helper()
 	switch run := any(serve).(type) {
-	case func(context.Context, *engine.Engine, ...b6DiscordClient) error:
+	case func(context.Context, *engine.Engine, ...b6FakeClient) error:
 		return func(ctx context.Context, e *engine.Engine) error { return run(ctx, e, client) }
 	case func(context.Context, *engine.Engine) error:
 		// Queue-only RED runs the unchanged gateway. Nothing calls the fake
@@ -80,7 +80,7 @@ type b6Call struct {
 	at, deadline                time.Time
 }
 
-type b6Discord struct {
+type b6Fake struct {
 	mu                                 sync.Mutex
 	calls                              []b6Call
 	messages                           []b6Observation
@@ -88,9 +88,9 @@ type b6Discord struct {
 	dropACK, refuseCreate, wrongReadID bool
 }
 
-var _ b6DiscordClient = (*b6Discord)(nil)
+var _ b6FakeClient = (*b6Fake)(nil)
 
-func (f *b6Discord) record(ctx context.Context, call b6Call) {
+func (f *b6Fake) record(ctx context.Context, call b6Call) {
 	call.at = time.Now()
 	call.deadline, _ = ctx.Deadline()
 	f.mu.Lock()
@@ -98,7 +98,7 @@ func (f *b6Discord) record(ctx context.Context, call b6Call) {
 	f.calls = append(f.calls, call)
 }
 
-func (f *b6Discord) ReadBatch(ctx context.Context, bot, channel string, limit int) ([]b6Observation, error) {
+func (f *b6Fake) ReadBatch(ctx context.Context, bot, channel string, limit int) ([]b6Observation, error) {
 	f.record(ctx, b6Call{operation: "batch", bot: bot, channel: channel, limit: limit})
 	return nil, nil // Dispatch starts with an already accepted message.
 }
@@ -113,7 +113,7 @@ func b6Hold(ctx context.Context, release <-chan struct{}) error {
 	return ctx.Err()
 }
 
-func (f *b6Discord) CreateReply(ctx context.Context, reply b6Reply) (b6CreateResult, error) {
+func (f *b6Fake) CreateReply(ctx context.Context, reply b6Reply) (b6CreateResult, error) {
 	f.record(ctx, b6Call{operation: "create", reply: reply})
 	if err := b6Hold(ctx, f.createHold); err != nil {
 		return b6CreateResult{}, err
@@ -133,7 +133,7 @@ func (f *b6Discord) CreateReply(ctx context.Context, reply b6Reply) (b6CreateRes
 	return b6CreateResult{Message: msg}, nil
 }
 
-func (f *b6Discord) ReadMessage(ctx context.Context, bot, channel, id string) (b6Observation, error) {
+func (f *b6Fake) ReadMessage(ctx context.Context, bot, channel, id string) (b6Observation, error) {
 	f.record(ctx, b6Call{operation: "readback", bot: bot, channel: channel, id: id})
 	if err := b6Hold(ctx, f.readHold); err != nil {
 		return b6Observation{}, err
@@ -151,7 +151,7 @@ func (f *b6Discord) ReadMessage(ctx context.Context, bot, channel, id string) (b
 	return b6Observation{}, errors.New("synthetic message not found")
 }
 
-func (f *b6Discord) observed(operation string) (calls []b6Call) {
+func (f *b6Fake) observed(operation string) (calls []b6Call) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	for _, call := range f.calls {
@@ -162,7 +162,7 @@ func (f *b6Discord) observed(operation string) (calls []b6Call) {
 	return calls
 }
 
-func (f *b6Discord) effects() int {
+func (f *b6Fake) effects() int {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return len(f.messages)
@@ -188,7 +188,7 @@ func (p *b6Passes) fence(t *testing.T) {
 	stepWait(t, "a complete gateway worker pass", func() bool { return p.started.Load() >= end })
 }
 
-func b6Gateway(t *testing.T, cfg *pgxpool.Config, model modelOpener, fake *b6Discord, red bool) (*http.Client, *b6Passes, func()) {
+func b6Gateway(t *testing.T, cfg *pgxpool.Config, model modelOpener, fake *b6Fake, red bool) (*http.Client, *b6Passes, func()) {
 	t.Helper()
 	run := b6Serve(t, red, fake)
 	cfg = cfg.Copy()
@@ -331,7 +331,7 @@ func b6DispatchOrder(t *testing.T, order string, red bool) {
 		}
 		return io.NopCloser(body), nil
 	})
-	fake := &b6Discord{dropACK: order == "lost_ack", wrongReadID: order == "wrong_readback", refuseCreate: order == "retry_budget"}
+	fake := &b6Fake{dropACK: order == "lost_ack", wrongReadID: order == "wrong_readback", refuseCreate: order == "retry_budget"}
 	create, read := sync.OnceFunc(func() {}), sync.OnceFunc(func() {})
 	if order == "committed" {
 		c, r := make(chan struct{}), make(chan struct{})

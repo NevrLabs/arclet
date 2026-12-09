@@ -631,7 +631,7 @@ func validMessageIDForOrigin(origin, id string) bool {
 	if origin == "inbound" {
 		return validMessageID(id)
 	}
-	return validTeamsMessageID(id)
+	return validTeamsMessageID(id, 128) // design section 4: activity ids from the send response are capped at 128
 }
 
 func validMessageID(id string) bool {
@@ -646,8 +646,8 @@ func validMessageID(id string) bool {
 	return true
 }
 
-func validTeamsMessageID(id string) bool {
-	if len(id) == 0 || len(id) > 256 {
+func validTeamsMessageID(id string, max int) bool {
+	if len(id) == 0 || len(id) > max {
 		return false
 	}
 	for i := range len(id) {
@@ -664,7 +664,7 @@ func (d *messageDelivery) validReply(target messageTarget) bool {
 	body := d.reply.Body
 	idsValid := validMessageID(target.bot) && validMessageID(target.channel) && validMessageID(d.peer) && validMessageID(d.reply.ReplyTo)
 	if target.origin != "inbound" {
-		idsValid = validTeamsMessageID(target.bot) && validTeamsMessageID(target.channel) && validTeamsMessageID(d.peer) && d.reply.ReplyTo == ""
+		idsValid = validTeamsMessageID(target.bot, 256) && validTeamsMessageID(target.channel, 256) && validTeamsMessageID(d.peer, 256) && d.reply.ReplyTo == ""
 	}
 	if d.renderInvalid || !idsValid || d.reply.OpKey == "" || !utf8.ValidString(body) || strings.ContainsRune(body, 0) || strings.TrimSpace(body) == "" {
 		return false
@@ -2082,7 +2082,7 @@ func (l *Lease) streamModel(ctx context.Context, opener Model, t *task, input js
 				JOIN arclet_core.submission s ON s.session_id=$1 AND s.task_id=$2 AND s.request_id ~ '^sched-[0-9]+-[0-9]+$'
 				JOIN arclet_core.schedule sc ON sc.session_id=$1 AND sc.id = substring(s.request_id from '^sched-([0-9]+)-[0-9]+$')::bigint
 				WHERE sc.destination_id IS NOT NULL AND $5::boolean
-				ON CONFLICT (op_key) DO NOTHING`,
+				ON CONFLICT DO NOTHING`,
 					l.Session, t.id, t.attempt, all.String(), t.kind == TurnKind && t.parent == nil)
 				return err
 			})

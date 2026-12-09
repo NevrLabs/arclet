@@ -86,11 +86,19 @@ func TestDeliveryLineageOrder1(t *testing.T) {
 				coalesce(message_id,'<nil>') || '|' || state || '|' || (deadline > statement_timestamp() + interval '14 minutes')::text
 				FROM arclet_core.delivery_receipt WHERE root_task_id=$1 AND answer_entry_id=$2`, root, entry)
 			parts := strings.Split(row, "|")
-			if len(parts) != 6 || !strings.HasPrefix(parts[0], "schedule:") || parts[3] != "<nil>" || parts[4] != "queued" || parts[5] != "true" {
+			if len(parts) != 6 || parts[3] != "<nil>" || parts[4] != "queued" || parts[5] != "true" {
 				t.Fatalf("scheduled receipt shape = %q", row)
 			}
-			wantEq(t, "schedule receipt op key shape", q[bool](t, read, `SELECT op_key ~ '^\["schedule",\s*[0-9]+,\s*[0-9]+,\s*[0-9]+\]$'
-				FROM arclet_core.delivery_receipt WHERE root_task_id=$1 AND answer_entry_id=$2`, root, entry), true)
+			// Review item 10: the exact origin and the exact op_key, not shapes.
+			var schedID, destID int64
+			var unix int64
+			must(t, read.Pool.QueryRow(ctx, `SELECT substring(origin from '^schedule:([0-9]+)$')::bigint, destination_id
+				FROM arclet_core.delivery_receipt WHERE root_task_id=$1 AND answer_entry_id=$2`, root, entry).Scan(&schedID, &destID))
+			wantEq(t, "schedule receipt origin exact", parts[0], fmt.Sprintf("schedule:%d", schedID))
+			must(t, read.Pool.QueryRow(ctx, `SELECT substring(request_id from '^sched-[0-9]+-([0-9]+)$')::bigint
+				FROM arclet_core.submission WHERE task_id=$1 AND request_id ~ '^sched-'`, root).Scan(&unix))
+			wantEq(t, "schedule receipt op key exact",
+				parts[1], fmt.Sprintf(`["schedule", %d, %d, %d]`, schedID, unix, destID))
 			wantEq(t, "schedule ingress rows", q[int](t, read, `SELECT count(*)::int FROM arclet_core.messaging_ingress`), 0)
 		}
 	})
@@ -692,4 +700,108 @@ func TestDeliveryLineageResendUpdatesExactlyOneReceipt(t *testing.T) {
 	creates, effects, _ := fake.counts()
 	wantEq(t, "resend creates", creates, 1)
 	wantEq(t, "resend effects", effects, 1)
+}
+
+// Review major 2: order 3 belongs to S21a-1 - re-fire/re-finish of one
+// occurrence stays at one receipt, and a DISABLED destination still gets
+// exactly one queued receipt that settles route_disabled with zero creates.
+func TestDeliveryLineageOrder3DedupeAndDisabled(t *testing.T) {
+	ctx := context.Background()
+	dsn := newDB(t)
+	e := newEngine(t, dsn, "lineage-order3", fastLimits())
+	read := newEngine(t, dsn, "lineage-order3-observer", fastLimits())
+
+	t.Run("re-finish keeps one receipt", func(t *testing.T) {
+		root, entry := lineageScheduleAnswer(t, e, "lineage-order3-a", "order3 prompt a", "order3 answer a", true)
+		// Re-attempt the enqueue with the identical op_key: the unique
+		// dedupe key must keep the count at one.
+		must(t, e.Pool.Exec(ctx, `INSERT INTO arclet_core.delivery_receipt
+			(origin, root_task_id, answer_entry_id, destination_id, op_key, deadline)
+			SELECT origin, root_task_id, answer_entry_id, destination_id, op_key, deadline
+			FROM arclet_core.delivery_receipt WHERE root_task_id=$1 AND answer_entry_id=$2
+			ON CONFLICT DO NOTHING`, root, entry))
+		wantEq(t, "re-finish receipt count", q[int](t, read, `SELECT count(*)::int
+			FROM arclet_core.delivery_receipt WHERE root_task_id=$1 AND answer_entry_id=$2`, root, entry), 1)
+	})
+
+	t.Run("disabled destination queues once then route_disabled", func(t *testing.T) {
+		destination, ok := lineageDestination(t, e, false)
+		if !ok {
+			t.Fatal("delivery_destination missing")
+		}
+		at := time.Now().Add(-time.Minute)
+		schedule, err := e.AddSchedule(ctx, "lineage-order3-b", "lineage", "order3 prompt b", "", "UTC", &at)
+		must(t, err)
+		must(t, e.Pool.Exec(ctx, `UPDATE arclet_core.schedule SET destination_id=$2 WHERE id=$1`, schedule, destination))
+		fired, err := e.FireDueSchedules(ctx)
+		must(t, err)
+		wantEq(t, "fired schedules", fired, 1)
+		e.Model = recordingModel(t, []testMessage{{"user", "order3 prompt b"}}, "order3 answer b")
+		lease, err := e.Acquire(ctx, "lineage-order3-b")
+		must(t, err)
+		must(t, lease.Drive(ctx))
+		must(t, lease.Release(ctx))
+		var receiptID int64
+		must(t, e.Pool.QueryRow(ctx, `SELECT id FROM arclet_core.delivery_receipt
+			WHERE origin LIKE 'schedule:%' AND destination_id=$1`, destination).Scan(&receiptID))
+		state, reason, _, _ := lineageReceiptState(t, e, receiptID)
+		wantEq(t, "disabled destination state queued after admission", state, "queued")
+		fake := &lineageTransport{ack: "28:teams-ack-1"}
+		must(t, e.DispatchMessaging(ctx, fake))
+		state, reason, _, _ = lineageReceiptState(t, e, receiptID)
+		wantEq(t, "disabled destination state", state, "failed")
+		wantEq(t, "disabled destination reason", reason, "route_disabled")
+		creates, _, _ := fake.counts()
+		wantEq(t, "disabled destination creates", creates, 0)
+	})
+}
+
+
+// Review major 1 (option a): the pass loop gives ONE due receipt a turn
+// (engine contract), so a mixed queue dispatches across two passes with
+// nothing lost. Recorded as a supervisor question alongside.
+func TestDeliveryLineageTwoPassMixedQueue(t *testing.T) {
+	ctx := context.Background()
+	e := newEngine(t, newDB(t), "lineage-twopass", fastLimits())
+	destination, ok := lineageDestination(t, e, true)
+	if !ok {
+		t.Fatal("delivery_destination missing")
+	}
+	// An inbound receipt with full lineage: admission + answer commit.
+	must(t, e.CreateSession(ctx, "lineage-twopass-in"))
+	e.Model = recordingModel(t, []testMessage{{"user", "twopass prompt"}}, "twopass answer")
+	inboundRoot, inserted, err := e.SubmitTurnOnce(ctx, "lineage-twopass-in", "msg-"+lineageMessage, "twopass prompt", "")
+	must(t, err)
+	wantEq(t, "inbound admission inserted", inserted, true)
+	lease, err := e.Acquire(ctx, "lineage-twopass-in")
+	must(t, err)
+	must(t, lease.Drive(ctx))
+	must(t, lease.Release(ctx))
+	var inboundID int64
+	must(t, e.Pool.QueryRow(ctx, `SELECT id FROM arclet_core.delivery_receipt
+		WHERE root_task_id=$1 AND origin='inbound'`, inboundRoot).Scan(&inboundID))
+	// An operator receipt, seeded directly (S21a-3 owns the CLI).
+	operatorKey := lineageOpKey(t, "operator", destination, "twopass-nonce")
+	operatorID := lineageInsertOperator(t, e, destination, operatorKey, 0, 0)
+	// Deterministic order: inbound first (earlier next_due_at), operator second.
+	must(t, e.Pool.Exec(ctx, `UPDATE arclet_core.delivery_receipt SET next_due_at=statement_timestamp()
+		WHERE id IN ($1,$2)`, inboundID, operatorID))
+
+	fake := &lineageTransport{ack: "28:teams-ack-1"}
+	must(t, e.DispatchMessaging(ctx, fake))
+	creates, _, _ := fake.counts()
+	wantEq(t, "pass 1 creates exactly one", creates, 1)
+	stateA, _, _, _ := lineageReceiptState(t, e, inboundID)
+	stateB, _, _, _ := lineageReceiptState(t, e, operatorID)
+	sentA, sentB := stateA == "sent", stateB == "sent"
+	if sentA == sentB {
+		t.Fatalf("pass 1 must dispatch exactly one receipt: inbound sent=%t operator sent=%t", sentA, sentB)
+	}
+	must(t, e.DispatchMessaging(ctx, fake))
+	creates, _, reads = fake.counts()
+	wantEq(t, "pass 2 creates the second", creates, 2)
+	wantEq(t, "no read-backs", reads, 0)
+	if stateA != "sent" || stateB != "sent" {
+		t.Fatalf("both receipts must be sent after pass 2: inbound=%s operator=%s", stateA, stateB)
+	}
 }
