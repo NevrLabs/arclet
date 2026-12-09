@@ -161,12 +161,27 @@ func (c Client) Open(ctx context.Context, input json.RawMessage) (io.ReadCloser,
 		}
 	}
 	// The request carries only normalized messages and validated declarations.
-	payload, err := json.Marshal(struct {
-		Model    string    `json:"model"`
-		Stream   bool      `json:"stream"`
-		Messages []message `json:"messages"`
-		Tools    []tool    `json:"tools,omitempty"`
-	}{c.Model, true, in.Messages, in.Tools})
+	payloadBody := struct {
+		Model               string    `json:"model"`
+		Stream              bool      `json:"stream"`
+		Messages            []message `json:"messages"`
+		Tools               []tool    `json:"tools,omitempty"`
+		MaxCompletionTokens int       `json:"max_completion_tokens,omitempty"`
+		ReasoningEffort     string    `json:"reasoning_effort,omitempty"`
+	}{
+		Model:    c.Model,
+		Stream:   true,
+		Messages: in.Messages,
+		Tools:    in.Tools,
+	}
+	if pin, ok := engine.ModelReasoning(ctx); ok {
+		if pin.MaxCompletionTokens < 1 {
+			return nil, errors.New("openai: invalid reasoning pin")
+		}
+		payloadBody.MaxCompletionTokens = pin.MaxCompletionTokens
+		payloadBody.ReasoningEffort = pin.Effort
+	}
+	payload, err := json.Marshal(payloadBody)
 	if err != nil {
 		return nil, badInput
 	}

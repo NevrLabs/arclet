@@ -510,6 +510,7 @@ func (a *acpPilot) readSkillConfig(ctx context.Context, session string) []acp.Se
 }
 
 const modelConfigID = "model"
+const reasoningConfigID = "arclet_reasoning"
 
 func acpModelConfig(v modelView) acp.SessionConfigOption {
 	choices := acp.SessionConfigSelectOptionsUngrouped{{Value: "inherit", Name: "Inherit"}}
@@ -533,7 +534,52 @@ func acpModelConfig(v modelView) acp.SessionConfigOption {
 	}}
 }
 
+func acpReasoningConfig(view modelView) *acp.SessionConfigOption {
+	if view.Effective == nil {
+		return nil
+	}
+	entry := view.Entry(*view.Effective)
+	if entry.Reasoning == nil {
+		return nil
+	}
+	choices := acp.SessionConfigSelectOptionsUngrouped{
+		{Value: "default", Name: "Default"},
+	}
+	current := acp.SessionConfigValueId("default")
+	listed := false
+	for _, effort := range entry.Reasoning.Efforts {
+		choices = append(choices, acp.SessionConfigSelectOption{Value: acp.SessionConfigValueId(effort), Name: effort})
+		listed = listed || view.ReasoningEffort == effort
+	}
+	if view.ReasoningEffort != "" {
+		current = acp.SessionConfigValueId(view.ReasoningEffort)
+		if !listed {
+			choices = append(choices, acp.SessionConfigSelectOption{
+				Value: acp.SessionConfigValueId(view.ReasoningEffort),
+				Name:  view.ReasoningEffort + " (unavailable)",
+			})
+		}
+	}
+	description := "applies from the next prompt; changing the model resets it to the provider default"
+	return &acp.SessionConfigOption{Select: &acp.SessionConfigOptionSelect{
+		Id: reasoningConfigID, Name: "Reasoning", Type: "select", CurrentValue: current,
+		Category: acp.Ptr(acp.SessionConfigOptionCategoryThoughtLevel), Options: acp.SessionConfigSelectOptions{Ungrouped: &choices},
+		Description: &description,
+	}}
+}
+
 // Supply the view returned by a successful write instead of reading it again.
+func modelOrReasoningError(err error, badRequest, unconfirmed string) *acp.RequestError {
+	var refusal modelRefusal
+	if errors.As(err, &refusal) {
+		return acp.NewRequestError(-32602, refusal.Message, map[string]string{"code": refusal.Code})
+	}
+	if errors.Is(err, gatewayStatus(http.StatusBadRequest)) {
+		return acp.NewInvalidParams(badRequest)
+	}
+	return acp.NewInternalError(unconfirmed)
+}
+
 func (a *acpPilot) sessionConfig(ctx context.Context, session string, skill []acp.SessionConfigOption, model *modelView, mode string) ([]acp.SessionConfigOption, *acp.RequestError) {
 	if mode == "" {
 		var err error
@@ -566,7 +612,11 @@ func (a *acpPilot) sessionConfig(ctx context.Context, session string, skill []ac
 		}
 		model = &v
 	}
-	return append(skill, acpModelConfig(*model), acpModeConfig(mode)), nil
+	config := append(skill, acpModelConfig(*model))
+	if reasoning := acpReasoningConfig(*model); reasoning != nil {
+		config = append(config, *reasoning)
+	}
+	return append(config, acpModeConfig(mode)), nil
 }
 
 func (a *acpPilot) setSessionConfig(ctx context.Context, params json.RawMessage) (any, *acp.RequestError) {
@@ -584,12 +634,14 @@ func (a *acpPilot) setSessionConfig(ctx context.Context, params json.RawMessage)
 	state := a.sessions[acp.SessionId(session)]
 	loading := state != nil && state.loading
 	modelOption := a.modelPicker && option == modelConfigID
+	reasoningOption := option == reasoningConfigID
+	named := a.modelPicker
 	a.mu.Unlock()
 	a.replyMu.Unlock()
-	if state == nil || !modelOption && option != skillConfigID {
+	if state == nil || !modelOption && !reasoningOption && option != skillConfigID {
 		return nil, acp.NewRequestError(-32002, "Resource not found", nil)
 	}
-	if !modelOption && !skillValueOK(value) {
+	if !modelOption && !reasoningOption && !skillValueOK(value) {
 		return nil, acp.NewInvalidParams("Expected sessionId, configId, and a valid skill value")
 	}
 	if loading {
@@ -597,7 +649,25 @@ func (a *acpPilot) setSessionConfig(ctx context.Context, params json.RawMessage)
 	}
 	var model *modelView
 	var skill []acp.SessionConfigOption
-	if modelOption {
+	modelError := func(err error, badRequest string) *acp.RequestError { // used by the model arm only
+		return modelOrReasoningError(err, badRequest, "Model change unconfirmed; read back before retrying")
+	}
+	reasoningError := func(err error, badRequest string) *acp.RequestError {
+		return modelOrReasoningError(err, badRequest, "Reasoning change unconfirmed; read back before retrying")
+	}
+	if reasoningOption {
+		if !named {
+			if value != "default" {
+				return nil, acp.NewRequestError(-32602, engine.ErrReasoningUnsupported.Error(), map[string]string{"code": "reasoning_unsupported"})
+			}
+		} else {
+			v, err := modelGateway(ctx, a.client, session, &modelUpdate{ReasoningEffort: value})
+			if err != nil {
+				return nil, reasoningError(err, "Reasoning selection refused")
+			}
+			model = &v
+		}
+	} else if modelOption {
 		update := modelUpdate{Inherit: value == "inherit"}
 		if !update.Inherit {
 			provider, id, split := strings.Cut(value, ":")
@@ -612,14 +682,7 @@ func (a *acpPilot) setSessionConfig(ctx context.Context, params json.RawMessage)
 			v, err = modelGateway(ctx, a.client, "", nil)
 		}
 		if err != nil {
-			var refusal modelRefusal
-			if errors.As(err, &refusal) {
-				return nil, acp.NewRequestError(-32602, refusal.Message, map[string]string{"code": refusal.Code})
-			}
-			if errors.Is(err, gatewayStatus(http.StatusBadRequest)) {
-				return nil, acp.NewInvalidParams("Model selection refused")
-			}
-			return nil, acp.NewInternalError("Model change unconfirmed; read back before retrying")
+			return nil, modelError(err, "Model selection refused")
 		}
 		model = &v
 	} else {
