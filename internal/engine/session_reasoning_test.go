@@ -102,6 +102,8 @@ func TestSessionReasoningWriteWaitsForAdmissionLock(t *testing.T) {
 	e := newEngine(t, newDB(t), "reasoning-lock", fastLimits())
 	e.ModelRegistry = sessionReasoningRegistry{}
 	must(t, e.CreateSession(ctx, "locked"))
+	must(t, e.SetSessionReasoning(ctx, "locked", "high"))
+	wantEq(t, "lock precondition row", reasoningEffortRow(t, e, "locked"), "high")
 
 	tx, err := e.Pool.Begin(ctx)
 	must(t, err)
@@ -112,7 +114,7 @@ func TestSessionReasoningWriteWaitsForAdmissionLock(t *testing.T) {
 	must(t, err)
 	done := make(chan error, 1)
 	go func() {
-		done <- e.SetSessionReasoning(ctx, "locked", "high")
+		done <- e.SetSessionReasoning(ctx, "locked", "default")
 	}()
 	const blocking = `SELECT count(*) > 0 FROM pg_stat_activity activity
 		WHERE activity.pid <> $1 AND activity.wait_event_type='Lock' AND $1 = ANY(pg_blocking_pids(activity.pid))`
@@ -127,7 +129,7 @@ func TestSessionReasoningWriteWaitsForAdmissionLock(t *testing.T) {
 	}
 	must(t, tx.Rollback(ctx))
 	must(t, <-done)
-	wantEq(t, "write after release", reasoningEffortRow(t, e, "locked"), "high")
+	wantEq(t, "write after release", reasoningEffortRow(t, e, "locked"), "")
 }
 
 type noLookupReasoningRegistry struct {

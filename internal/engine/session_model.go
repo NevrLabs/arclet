@@ -121,7 +121,12 @@ func (e *Engine) writeSessionModel(ctx context.Context, session string, choice *
 				return err
 			}
 		}
-		// TEMPORARY BREAK: PUT skips admission lock
+		if err := lockSessionAdmission(ctx, tx, session); err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return ErrSessionNotFound
+			}
+			return err
+		}
 		var previous *ModelChoice
 		var provider, model string
 		err := tx.QueryRow(ctx, `SELECT provider_id, model_id FROM arclet_core.session_model WHERE session_id=$1`, session).Scan(&provider, &model)
@@ -147,7 +152,7 @@ func (e *Engine) writeSessionModel(ctx context.Context, session string, choice *
 				return err
 			}
 		}
-		if false && sessionModelSelectorChanged(previous, choice) { // TEMPORARY BREAK: selector change does not reset
+		if sessionModelSelectorChanged(previous, choice) {
 			_, err := tx.Exec(ctx, `DELETE FROM arclet_core.session_reasoning WHERE session_id=$1`, session)
 			return err
 		}
@@ -195,7 +200,7 @@ func (e *Engine) SetSessionReasoning(ctx context.Context, session, effort string
 		}
 		target, err := e.ModelRegistry.Lookup(choice)
 		if err != nil || target.Reasoning == nil || !slices.Contains(target.Reasoning.Efforts, effort) {
-			return nil // TEMPORARY BREAK: forced-set refusal removed
+			return ErrReasoningUnsupported
 		}
 		_, err = tx.Exec(ctx, `INSERT INTO arclet_core.session_reasoning(session_id,effort) VALUES ($1,$2)
 			ON CONFLICT (session_id) DO UPDATE SET effort=excluded.effort`, session, effort)
