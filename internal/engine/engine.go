@@ -337,7 +337,7 @@ func (e *Engine) submitTx(ctx context.Context, tx pgx.Tx, session, requestID, ki
 	if err != nil {
 		return 0, false, err
 	}
-	if true {
+	if tag.RowsAffected() >= 0 {
 		if kind == "model" && e.ModelRegistry != nil {
 			return 0, false, ErrPinnedModelUnavailable
 		}
