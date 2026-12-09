@@ -97,6 +97,45 @@ func TestSessionReasoningResetsOnlyOnSelectorChange(t *testing.T) {
 	wantEq(t, "inherit to inherit preserves", reasoningEffortRow(t, e, "a"), "high")
 }
 
+// Sibling of the reasoning lock proof: the pre-existing writeSessionModel
+// admission lock must itself be load-bearing (review finding M1 - the invalid
+// probe that removed it passed, so nothing else catches its removal).
+func TestSessionModelWriteWaitsForAdmissionLock(t *testing.T) {
+	ctx := t.Context()
+	e := newEngine(t, newDB(t), "reasoning-lock", fastLimits())
+	e.ModelRegistry = sessionReasoningRegistry{}
+	must(t, e.CreateSession(ctx, "locked"))
+	must(t, e.SetSessionModel(ctx, "locked", ModelChoice{ProviderID: "test", ModelID: "qualified"}))
+
+	tx, err := e.Pool.Begin(ctx)
+	must(t, err)
+	defer func() { _ = tx.Rollback(context.Background()) }()
+	var blocker int
+	must(t, tx.QueryRow(ctx, `SELECT pg_backend_pid()`).Scan(&blocker))
+	_, err = tx.Exec(ctx, `SELECT 1 FROM arclet_core.session WHERE id=$1 FOR NO KEY UPDATE`, "locked")
+	must(t, err)
+	done := make(chan error, 1)
+	go func() {
+		done <- e.SetSessionModel(ctx, "locked", ModelChoice{ProviderID: "test", ModelID: "plain"})
+	}()
+	const blocking = `SELECT count(*) > 0 FROM pg_stat_activity activity
+		WHERE activity.pid <> $1 AND activity.wait_event_type='Lock' AND $1 = ANY(pg_blocking_pids(activity.pid))`
+	waitFor(t, "session-model write blocked behind the admission lock", 2*time.Second, func() bool {
+		var waiting bool
+		return e.Pool.QueryRow(ctx, blocking, blocker).Scan(&waiting) == nil && waiting
+	})
+	select {
+	case err := <-done:
+		t.Fatalf("session-model write completed while the admission lock was held: %v", err)
+	default:
+	}
+	must(t, tx.Rollback(ctx))
+	must(t, <-done)
+	saved, _, _, err := e.SessionModel(ctx, "locked")
+	must(t, err)
+	wantEq(t, "write after release", *saved, ModelChoice{ProviderID: "test", ModelID: "plain"})
+}
+
 func TestSessionReasoningWriteWaitsForAdmissionLock(t *testing.T) {
 	ctx := t.Context()
 	e := newEngine(t, newDB(t), "reasoning-lock", fastLimits())

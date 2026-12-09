@@ -296,7 +296,7 @@ func serveModels(w http.ResponseWriter, r *http.Request, e *engine.Engine, catal
 		}
 		fields, ok := engine.InputFields(raw)
 		var effort string
-		if ok && len(fields) == 1 && engine.InputString(fields["reasoning_effort"], &effort) {
+		if ok && len(fields) == 1 && engine.InputString(fields["reasoning_effort"], &effort) && effort != "" {
 			saved, effective, _, err = e.SessionModel(ctx, session)
 			missing := errors.Is(err, engine.ErrSessionNotFound)
 			if err == nil || missing {
@@ -329,7 +329,7 @@ func serveModels(w http.ResponseWriter, r *http.Request, e *engine.Engine, catal
 				return
 			}
 			reasoningEffort = priorEffort
-			if modelSelectorChanged(priorSaved, next) {
+			if engine.SessionModelSelectorChanged(priorSaved, next) {
 				reasoningEffort = ""
 			}
 		}
@@ -366,13 +366,6 @@ func serveModels(w http.ResponseWriter, r *http.Request, e *engine.Engine, catal
 		}
 		writeModelJSON(w, http.StatusOK, v)
 	}
-}
-
-func modelSelectorChanged(previous, next *engine.ModelChoice) bool {
-	if previous == nil || next == nil {
-		return previous != next
-	}
-	return *previous != *next
 }
 
 func modelGateway(ctx context.Context, c *http.Client, session string, update *modelUpdate) (modelView, error) {

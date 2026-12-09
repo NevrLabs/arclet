@@ -563,12 +563,24 @@ func acpReasoningConfig(view modelView) *acp.SessionConfigOption {
 	description := "applies from the next prompt; changing the model resets it to the provider default"
 	return &acp.SessionConfigOption{Select: &acp.SessionConfigOptionSelect{
 		Id: reasoningConfigID, Name: "Reasoning", Type: "select", CurrentValue: current,
-		Category: acp.Ptr(acp.SessionConfigOptionCategory("thought_level")), Options: acp.SessionConfigSelectOptions{Ungrouped: &choices},
+		Category: acp.Ptr(acp.SessionConfigOptionCategoryThoughtLevel), Options: acp.SessionConfigSelectOptions{Ungrouped: &choices},
 		Description: &description,
 	}}
 }
 
 // Supply the view returned by a successful write instead of reading it again.
+func modelOrReasoningError(err error, badRequest, unconfirmed string) *acp.RequestError {
+	var refusal modelRefusal
+	if errors.As(err, &refusal) {
+		return acp.NewRequestError(-32602, refusal.Message, map[string]string{"code": refusal.Code})
+	}
+	if errors.Is(err, gatewayStatus(http.StatusBadRequest)) {
+		return acp.NewInvalidParams(badRequest)
+	}
+	return acp.NewInternalError(unconfirmed)
+}
+
+
 func (a *acpPilot) sessionConfig(ctx context.Context, session string, skill []acp.SessionConfigOption, model *modelView, mode string) ([]acp.SessionConfigOption, *acp.RequestError) {
 	if mode == "" {
 		var err error
@@ -638,15 +650,11 @@ func (a *acpPilot) setSessionConfig(ctx context.Context, params json.RawMessage)
 	}
 	var model *modelView
 	var skill []acp.SessionConfigOption
-	modelError := func(err error, badRequest string) *acp.RequestError {
-		var refusal modelRefusal
-		if errors.As(err, &refusal) {
-			return acp.NewRequestError(-32602, refusal.Message, map[string]string{"code": refusal.Code})
-		}
-		if errors.Is(err, gatewayStatus(http.StatusBadRequest)) {
-			return acp.NewInvalidParams(badRequest)
-		}
-		return acp.NewInternalError("Model change unconfirmed; read back before retrying")
+	modelError := func(err error, badRequest string) *acp.RequestError { // used by the model arm only
+		return modelOrReasoningError(err, badRequest, "Model change unconfirmed; read back before retrying")
+	}
+	reasoningError := func(err error, badRequest string) *acp.RequestError {
+		return modelOrReasoningError(err, badRequest, "Reasoning change unconfirmed; read back before retrying")
 	}
 	if reasoningOption {
 		if !named {
@@ -656,7 +664,7 @@ func (a *acpPilot) setSessionConfig(ctx context.Context, params json.RawMessage)
 		} else {
 			v, err := modelGateway(ctx, a.client, session, &modelUpdate{ReasoningEffort: value})
 			if err != nil {
-				return nil, modelError(err, "Reasoning selection refused")
+				return nil, reasoningError(err, "Reasoning selection refused")
 			}
 			model = &v
 		}

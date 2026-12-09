@@ -152,7 +152,7 @@ func (e *Engine) writeSessionModel(ctx context.Context, session string, choice *
 				return err
 			}
 		}
-		if sessionModelSelectorChanged(previous, choice) {
+		if SessionModelSelectorChanged(previous, choice) {
 			_, err := tx.Exec(ctx, `DELETE FROM arclet_core.session_reasoning WHERE session_id=$1`, session)
 			return err
 		}
@@ -160,7 +160,11 @@ func (e *Engine) writeSessionModel(ctx context.Context, session string, choice *
 	})
 }
 
-func sessionModelSelectorChanged(previous, next *ModelChoice) bool {
+// SessionModelSelectorChanged reports whether a model write changes the saved
+// selector value (11-D). It is the single authority for the reset rule; the
+// cmd/arclet view synthesis must use it too, so the DB reset and the reported
+// reset can never disagree.
+func SessionModelSelectorChanged(previous, next *ModelChoice) bool {
 	if previous == nil || next == nil {
 		return previous != next
 	}
@@ -175,19 +179,25 @@ func (e *Engine) SetSessionReasoning(ctx context.Context, session, effort string
 		return errModelRegistryDisabled
 	}
 	return pgx.BeginFunc(ctx, e.Pool, func(tx pgx.Tx) error {
-		if effort != "default" {
-			if err := createSession(ctx, tx, session); err != nil {
+		if effort == "default" {
+			// Pure clear: a session that has never existed has nothing to
+			// clear, so ErrNoRows is success, not an error (11-D recovery).
+			if err := lockSessionAdmission(ctx, tx, session); err != nil {
+				if errors.Is(err, pgx.ErrNoRows) {
+					return nil
+				}
 				return err
 			}
+			_, err := tx.Exec(ctx, `DELETE FROM arclet_core.session_reasoning WHERE session_id=$1`, session)
+			return err
+		}
+		if err := createSession(ctx, tx, session); err != nil {
+			return err
 		}
 		if err := lockSessionAdmission(ctx, tx, session); err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
 				return ErrSessionNotFound
 			}
-			return err
-		}
-		if effort == "default" {
-			_, err := tx.Exec(ctx, `DELETE FROM arclet_core.session_reasoning WHERE session_id=$1`, session)
 			return err
 		}
 		var choice ModelChoice
