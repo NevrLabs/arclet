@@ -33,7 +33,7 @@ var legacyMasks = map[string]uint8{
 }
 
 // Update this pin with each new migration, not in response to database drift.
-const currentCatalog = "0000000000000000000000000000000000000000000000000000000000000000" // provisional until CI measures the catalog
+const currentCatalog = "8444039c546fc1f19286705afca78d73a6207895a3eaad5462b71d819c3b895b"
 
 const migrationLock = `SELECT pg_advisory_xact_lock(1095910220, 1)` // ARCL, schema
 const createLedger = `CREATE TABLE arclet_core.schema_version (
@@ -142,7 +142,7 @@ func verifyCurrentCatalog(ctx context.Context, tx pgx.Tx) error {
 		return errors.New("cannot inspect current Arclet catalog")
 	}
 	if fingerprint != currentCatalog {
-		return fmt.Errorf("Arclet catalog drift after schema_version (measured %s); restore a known backup or inspect the drift", fingerprint)
+		return errors.New("Arclet catalog drift after schema_version; restore a known backup or inspect the drift")
 	}
 	return nil
 }
