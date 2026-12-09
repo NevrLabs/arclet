@@ -180,7 +180,12 @@ func (e *Engine) SetSessionReasoning(ctx context.Context, session, effort string
 				return err
 			}
 		}
-		// TEMPORARY BREAK: reasoning PUT skips admission lock
+		if err := lockSessionAdmission(ctx, tx, session); err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return ErrSessionNotFound
+			}
+			return err
+		}
 		if effort == "default" {
 			_, err := tx.Exec(ctx, `DELETE FROM arclet_core.session_reasoning WHERE session_id=$1`, session)
 			return err
