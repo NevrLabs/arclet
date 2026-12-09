@@ -639,8 +639,11 @@ func TestDeliveryLineageMigrationOrder4(t *testing.T) {
 		AND i.message_id=d.message_id AND i.root_task_id=d.root_task_id WHERE d.root_task_id=$1`, root), 1)
 	wantEq(t, "created_at backfilled", q[bool](t, observer, `SELECT created_at IS NOT NULL FROM arclet_core.delivery_receipt WHERE root_task_id=$1`, root), true)
 	wantEq(t, "deadline preserved", q[string](t, observer, `SELECT deadline::text FROM arclet_core.delivery_receipt WHERE root_task_id=$1`, root), beforeDeadline)
-	wantEq(t, "dropped legacy constraints", q[int](t, observer, `SELECT count(*)::int FROM pg_constraint
-		WHERE conrelid='arclet_core.delivery_receipt'::regclass AND conname IN ('delivery_receipt_pkey','delivery_receipt_answer_entry_id_key')`), 0)
+	wantEq(t, "receipt primary key is surrogate id", q[string](t, observer, `SELECT pg_get_constraintdef(oid) FROM pg_constraint
+		WHERE conrelid='arclet_core.delivery_receipt'::regclass AND contype='p'`), "PRIMARY KEY (id)")
+	wantEq(t, "legacy answer unique constraint dropped", q[int](t, observer, `SELECT count(*)::int FROM pg_constraint
+		WHERE conrelid='arclet_core.delivery_receipt'::regclass AND contype='u'
+		AND pg_get_constraintdef(oid)='UNIQUE (answer_entry_id)'`), 0)
 	if _, err := pool.Exec(ctx, `INSERT INTO arclet_core.delivery_receipt(root_task_id,answer_entry_id,bot_id,channel_id,message_id,op_key)
 		VALUES ($1,$2,$3,$4,$5,'second-inbound')`, root, entry, lineageBot, lineageChannel, lineageMessage); err == nil {
 		t.Fatal("second inbound receipt over upgraded lineage accepted")
@@ -665,4 +668,27 @@ func TestDeliveryLineageMigrationOrder4(t *testing.T) {
 	wantEq(t, "operator resend rows over one answer", q[int](t, observer, `SELECT count(*)::int FROM arclet_core.delivery_receipt
 		WHERE origin='operator' AND answer_entry_id=$1`, entry), 2)
 	wantEq(t, "current catalog", q[string](t, observer, catalogSQL), currentCatalog)
+}
+
+func TestDeliveryLineageResendUpdatesExactlyOneReceipt(t *testing.T) {
+	ctx := context.Background()
+	e := newEngine(t, newDB(t), "lineage-resend-one", fastLimits())
+	destination, _ := lineageDestination(t, e, true)
+	root, entry := lineageAnswerRows(t, e, "resend-answer", "resend answer")
+	original := lineageInsertOperator(t, e, destination, lineageOpKey(t, "operator", destination, "original"), root, entry)
+	_, err := e.Pool.Exec(ctx, `UPDATE arclet_core.delivery_receipt SET state='failed', reason='refused' WHERE id=$1`, original)
+	must(t, err)
+	resend := lineageInsertOperator(t, e, destination, lineageOpKey(t, "resend", original), root, entry)
+	fake := &lineageTransport{}
+	must(t, e.DispatchMessaging(ctx, fake))
+	state, _, sends, _ := lineageReceiptState(t, e, resend)
+	wantEq(t, "resend state", state, "sent")
+	wantEq(t, "resend send spend", sends, 1)
+	state, reason, sends, _ = lineageReceiptState(t, e, original)
+	wantEq(t, "original state untouched", state, "failed")
+	wantEq(t, "original reason untouched", reason, "refused")
+	wantEq(t, "original send spend untouched", sends, 0)
+	creates, effects, _ := fake.counts()
+	wantEq(t, "resend creates", creates, 1)
+	wantEq(t, "resend effects", effects, 1)
 }
