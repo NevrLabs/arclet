@@ -114,9 +114,8 @@ func TestSessionReasoningWriteWaitsForAdmissionLock(t *testing.T) {
 	go func() {
 		done <- e.SetSessionReasoning(ctx, "locked", "high")
 	}()
-	const blocking = `SELECT count(*) > 0 FROM pg_blocking_pids($1) AS blocked(pid)
-		JOIN pg_stat_activity activity ON activity.pid=blocked.pid
-		WHERE activity.wait_event_type='Lock'`
+	const blocking = `SELECT count(*) > 0 FROM pg_stat_activity activity
+		WHERE activity.pid <> $1 AND activity.wait_event_type='Lock' AND $1 = ANY(pg_blocking_pids(activity.pid))`
 	waitFor(t, "reasoning write blocked behind the admission lock", 2*time.Second, func() bool {
 		var waiting bool
 		return e.Pool.QueryRow(ctx, blocking, blocker).Scan(&waiting) == nil && waiting
