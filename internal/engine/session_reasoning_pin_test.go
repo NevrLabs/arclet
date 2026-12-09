@@ -299,9 +299,9 @@ func TestSessionReasoningPinnedModelRuntimeRefusals(t *testing.T) {
 		// F2 (review): the required-field check must not mask the strict
 		// 7-key guard - keep origin, drop the cap, add an unknown key.
 		"missing cap extra key": `{"version":2,"provider_id":"test","model_id":"qualified","wire":"openai-chat","origin":"fixture","reasoning_effort":"high","extra":1}`,
-		"version three":          `{"version":3,"provider_id":"test","model_id":"qualified","wire":"openai-chat","origin":"fixture","max_completion_tokens":8192,"reasoning_effort":"high"}`,
-		"empty effort":           `{"version":2,"provider_id":"test","model_id":"qualified","wire":"openai-chat","origin":"fixture","max_completion_tokens":8192,"reasoning_effort":""}`,
-		"default effort":         `{"version":2,"provider_id":"test","model_id":"qualified","wire":"openai-chat","origin":"fixture","max_completion_tokens":8192,"reasoning_effort":"default"}`,
+		"version three":         `{"version":3,"provider_id":"test","model_id":"qualified","wire":"openai-chat","origin":"fixture","max_completion_tokens":8192,"reasoning_effort":"high"}`,
+		"empty effort":          `{"version":2,"provider_id":"test","model_id":"qualified","wire":"openai-chat","origin":"fixture","max_completion_tokens":8192,"reasoning_effort":""}`,
+		"default effort":        `{"version":2,"provider_id":"test","model_id":"qualified","wire":"openai-chat","origin":"fixture","max_completion_tokens":8192,"reasoning_effort":"default"}`,
 	}
 	for name, pin := range mutatePin {
 		t.Run(name, func(t *testing.T) {
