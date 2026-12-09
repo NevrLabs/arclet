@@ -580,7 +580,6 @@ func modelOrReasoningError(err error, badRequest, unconfirmed string) *acp.Reque
 	return acp.NewInternalError(unconfirmed)
 }
 
-
 func (a *acpPilot) sessionConfig(ctx context.Context, session string, skill []acp.SessionConfigOption, model *modelView, mode string) ([]acp.SessionConfigOption, *acp.RequestError) {
 	if mode == "" {
 		var err error
