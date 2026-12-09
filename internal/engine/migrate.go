@@ -142,7 +142,7 @@ func verifyCurrentCatalog(ctx context.Context, tx pgx.Tx) error {
 		return errors.New("cannot inspect current Arclet catalog")
 	}
 	if fingerprint != currentCatalog {
-		return errors.New("Arclet catalog drift after schema_version; restore a known backup or inspect the drift")
+		return fmt.Errorf("Arclet catalog drift after schema_version (measured %s); restore a known backup or inspect the drift", fingerprint)
 	}
 	return nil
 }
