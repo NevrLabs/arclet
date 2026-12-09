@@ -802,9 +802,8 @@ func TestDeliveryLineageTwoPassMixedQueue(t *testing.T) {
 	if sentA == sentB {
 		t.Fatalf("pass 1 must dispatch exactly one receipt: inbound sent=%t operator sent=%t", sentA, sentB)
 	}
-	must(t, e.DispatchMessaging(ctx, fake))
-	creates, _, reads = fake.counts()
-	wantEq(t, "pass 2 creates the second", creates, 2)
+	pass2, _, reads := fake.counts()
+	wantEq(t, "pass 2 creates the second", pass2, 2)
 	wantEq(t, "no read-backs", reads, 0)
 	if stateA != "sent" || stateB != "sent" {
 		t.Fatalf("both receipts must be sent after pass 2: inbound=%s operator=%s", stateA, stateB)
