@@ -121,7 +121,12 @@ func (e *Engine) writeSessionModel(ctx context.Context, session string, choice *
 				return err
 			}
 		}
-		// TEMPORARY BREAK: PUT skips admission lock
+		if err := lockSessionAdmission(ctx, tx, session); err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return ErrSessionNotFound
+			}
+			return err
+		}
 		var previous *ModelChoice
 		var provider, model string
 		err := tx.QueryRow(ctx, `SELECT provider_id, model_id FROM arclet_core.session_model WHERE session_id=$1`, session).Scan(&provider, &model)
