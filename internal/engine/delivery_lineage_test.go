@@ -771,8 +771,7 @@ func TestDeliveryLineageOrder3DedupeAndDisabled(t *testing.T) {
 func TestDeliveryLineageTwoPassMixedQueue(t *testing.T) {
 	ctx := context.Background()
 	e := newEngine(t, newDB(t), "lineage-twopass", fastLimits())
-	destination, ok := lineageDestination(t, e, true)
-	if !ok {
+	if _, ok := lineageDestination(t, e, true); !ok {
 		t.Fatal("delivery_destination missing")
 	}
 	// A schedule receipt with full committed lineage (order 1 helper).
