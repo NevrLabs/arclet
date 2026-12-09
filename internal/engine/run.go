@@ -395,6 +395,9 @@ func (d *messageDelivery) destinationBody() (string, error) {
 	var text string
 	switch {
 	case strings.HasPrefix(d.origin, "schedule:") && d.answer != 0:
+		if strings.TrimSpace(d.answerText) == "" {
+			return "", errors.New("empty answer delivery body")
+		}
 		text = d.answerText
 	case strings.HasPrefix(d.origin, "schedule:"):
 		idText := strings.TrimPrefix(d.origin, "schedule:")
@@ -412,6 +415,9 @@ func (d *messageDelivery) destinationBody() (string, error) {
 		}
 		text = fmt.Sprintf("schedule %d occurrence %d failed: restart_limit", id, unix)
 	case d.origin == "operator" && d.answer != 0:
+		if strings.TrimSpace(d.answerText) == "" {
+			return "", errors.New("empty answer delivery body")
+		}
 		text = d.answerText
 	case d.origin == "operator":
 		parts, err := deliveryOpKeyParts(d.reply.OpKey)
