@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/NevrLabs/arclet/internal/secrets"
 )
 
 func TestEditorDeclarationSameLeaseRetry(t *testing.T) {
@@ -70,8 +72,14 @@ func TestEditorDeclarationSameLeaseRetry(t *testing.T) {
 func TestEditorDeclarationLostAfterEstimateContinuesOrdinary(t *testing.T) {
 	ctx := t.Context()
 	e := newEngine(t, newDB(t), "worker", fastLimits())
+	// The re-encoded request is built from unprojected messages, so it must be
+	// projected again before it leaves: a stored value in the prompt proves it.
+	const canary = "fixture-hidden-value"
+	origin, err := secrets.ParseProviderOrigin("https://example.com", false)
+	must(t, err)
+	must(t, secrets.Set(ctx, e.Pool, make([]byte, 32), "fixture", origin, []byte(canary)))
 	must(t, e.CreateSession(ctx, "s"))
-	root, err := e.SubmitTurn(ctx, "s", "r", "post-receipt custody fixture", "")
+	root, err := e.SubmitTurn(ctx, "s", "r", "post-receipt custody fixture "+canary, "")
 	must(t, err)
 	lease, err := e.Acquire(ctx, "s")
 	must(t, err)
@@ -105,6 +113,11 @@ func TestEditorDeclarationLostAfterEstimateContinuesOrdinary(t *testing.T) {
 	for _, tool := range model.reqs[0].Tools {
 		if tool.Function.Name == editorToolName {
 			t.Fatal("post-receipt custody loss still sent the editor declaration")
+		}
+	}
+	for _, m := range model.reqs[0].Messages {
+		if strings.Contains(m.Content, canary) {
+			t.Fatal("post-receipt re-projection sent a stored value to the provider")
 		}
 	}
 	wantJSON(t, e, root, `{"text":"finished"}`)
