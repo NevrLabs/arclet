@@ -681,6 +681,7 @@ func TestDeliveryLineageResendUpdatesExactlyOneReceipt(t *testing.T) {
 	resend := lineageInsertOperator(t, e, destination, lineageOpKey(t, "resend", original), root, entry)
 	fake := &lineageTransport{}
 	must(t, e.DispatchMessaging(ctx, fake))
+	var reason string
 	state, _, sends, _ := lineageReceiptState(t, e, resend)
 	wantEq(t, "resend state", state, "sent")
 	wantEq(t, "resend send spend", sends, 1)
