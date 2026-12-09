@@ -26,16 +26,21 @@ const (
 )
 
 func lineageDestination(t *testing.T, e *Engine, enabled bool) (int64, bool) {
+	return lineageDestinationNamed(t, e, enabled, "main")
+}
+
+func lineageDestinationNamed(t *testing.T, e *Engine, enabled bool, name string) (int64, bool) {
 	t.Helper()
 	if !q[bool](t, e, `SELECT to_regclass('arclet_core.delivery_destination') IS NOT NULL`) {
 		return 0, false
 	}
-	must(t, e.CreateSession(context.Background(), "alert-main"))
+	anchor := "alert-" + name
+	must(t, e.CreateSession(context.Background(), anchor))
 	var id int64
 	must(t, e.Pool.QueryRow(context.Background(), `INSERT INTO arclet_core.delivery_destination
 		(name, channel, bot_id, tenant_id, conversation_id, service_url, peer_id, secret_name, session_id, enabled)
-		VALUES ('main', 'teams', $1, $2, $3, 'https://smba.trafficmanager.net/', $4, 'teams-main', 'alert-main', $5)
-		RETURNING id`, lineageApp, lineageTenant, lineageConversation, lineagePeer, enabled).Scan(&id))
+		VALUES ($6, 'teams', $1, $2, $3, 'https://smba.trafficmanager.net/', $4, 'teams-'+$6, $7, $5)
+		RETURNING id`, lineageApp, lineageTenant, lineageConversation, lineagePeer, enabled, name, anchor).Scan(&id))
 	return id, true
 }
 
@@ -727,7 +732,7 @@ func TestDeliveryLineageOrder3DedupeAndDisabled(t *testing.T) {
 	})
 
 	t.Run("disabled destination queues once then route_disabled", func(t *testing.T) {
-		destination, ok := lineageDestination(t, e, false)
+		destination, ok := lineageDestinationNamed(t, e, false, "order3-disabled")
 		if !ok {
 			t.Fatal("delivery_destination missing")
 		}
@@ -770,42 +775,34 @@ func TestDeliveryLineageTwoPassMixedQueue(t *testing.T) {
 	if !ok {
 		t.Fatal("delivery_destination missing")
 	}
-	// An inbound receipt with full lineage: admission + answer commit.
-	must(t, e.CreateSession(ctx, "lineage-twopass-in"))
-	e.Model = recordingModel(t, []testMessage{{"user", "twopass prompt"}}, "twopass answer")
-	inboundRoot, inserted, err := e.SubmitTurnOnce(ctx, "lineage-twopass-in", "msg-"+lineageMessage, "twopass prompt", "")
-	must(t, err)
-	wantEq(t, "inbound admission inserted", inserted, true)
-	lease, err := e.Acquire(ctx, "lineage-twopass-in")
-	must(t, err)
-	must(t, lease.Drive(ctx))
-	must(t, lease.Release(ctx))
-	var inboundID int64
+	// A schedule receipt with full committed lineage (order 1 helper).
+	schedRoot, schedEntry := lineageScheduleAnswer(t, e, "lineage-twopass-sched", "twopass schedule prompt", "twopass schedule answer", true)
+	var schedID int64
 	must(t, e.Pool.QueryRow(ctx, `SELECT id FROM arclet_core.delivery_receipt
-		WHERE root_task_id=$1 AND origin='inbound'`, inboundRoot).Scan(&inboundID))
+		WHERE root_task_id=$1 AND answer_entry_id=$2 AND origin LIKE 'schedule:%'`, schedRoot, schedEntry).Scan(&schedID))
 	// An operator receipt, seeded directly (S21a-3 owns the CLI).
-	operatorKey := lineageOpKey(t, "operator", destination, "twopass-nonce")
-	operatorID := lineageInsertOperator(t, e, destination, operatorKey, 0, 0)
-	// Deterministic order: inbound first (earlier next_due_at), operator second.
+	operatorDest, _ := lineageDestinationNamed(t, e, true, "twopass")
+	operatorKey := lineageOpKey(t, "operator", operatorDest, "twopass-nonce")
+	operatorID := lineageInsertOperator(t, e, operatorDest, operatorKey, 0, 0)
+	// Deterministic order: schedule first (earlier next_due_at), operator second.
 	if _, err := e.Pool.Exec(ctx, `UPDATE arclet_core.delivery_receipt SET next_due_at=statement_timestamp()
-		WHERE id IN ($1,$2)`, inboundID, operatorID); err != nil {
+		WHERE id IN ($1,$2)`, schedID, operatorID); err != nil {
 		t.Fatalf("order the queue: %v", err)
 	}
-
 	fake := &lineageTransport{ack: "28:teams-ack-1"}
 	must(t, e.DispatchMessaging(ctx, fake))
 	creates, _, _ := fake.counts()
 	wantEq(t, "pass 1 creates exactly one", creates, 1)
-	stateA, _, _, _ := lineageReceiptState(t, e, inboundID)
+	stateA, _, _, _ := lineageReceiptState(t, e, schedID)
 	stateB, _, _, _ := lineageReceiptState(t, e, operatorID)
 	sentA, sentB := stateA == "sent", stateB == "sent"
 	if sentA == sentB {
-		t.Fatalf("pass 1 must dispatch exactly one receipt: inbound sent=%t operator sent=%t", sentA, sentB)
+		t.Fatalf("pass 1 must dispatch exactly one receipt: schedule sent=%t operator sent=%t", sentA, sentB)
 	}
 	pass2, _, reads := fake.counts()
 	wantEq(t, "pass 2 creates the second", pass2, 2)
 	wantEq(t, "no read-backs", reads, 0)
 	if stateA != "sent" || stateB != "sent" {
-		t.Fatalf("both receipts must be sent after pass 2: inbound=%s operator=%s", stateA, stateB)
+		t.Fatalf("both receipts must be sent after pass 2: schedule=%s operator=%s", stateA, stateB)
 	}
 }
