@@ -165,7 +165,6 @@ func TestSessionReasoningPinSurvivesEffortChanges(t *testing.T) {
 	}
 	wantPinColumn(t, e, idC, "max_completion_tokens", "8192")
 	wantPinKeys(t, e, idC, 6)
-	}
 
 	lease, err := e.Acquire(ctx, "s")
 	must(t, err)
