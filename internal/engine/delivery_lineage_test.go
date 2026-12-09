@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -59,7 +60,7 @@ func lineageScheduleAnswer(t *testing.T, e *Engine, session, prompt, answer stri
 	must(t, e.Pool.QueryRow(ctx, `SELECT s.task_id,
 		(SELECT en.id FROM arclet_core.entry en WHERE en.task_id=s.task_id AND en.kind='answer')
 		FROM arclet_core.submission s WHERE s.session_id=$1 AND s.request_id LIKE 'sched-' || $2::text || '-%'`,
-		session, schedule).Scan(&root, &entry))
+		session, fmt.Sprint(schedule)).Scan(&root, &entry))
 	return root, entry
 }
 
