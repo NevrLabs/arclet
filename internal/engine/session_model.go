@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"slices"
 
 	"github.com/jackc/pgx/v5"
@@ -226,11 +227,43 @@ func putSessionModel(ctx context.Context, tx pgx.Tx, session string, choice Mode
 }
 
 type modelSelection struct {
-	Version    int    `json:"version"`
-	ProviderID string `json:"provider_id"`
-	ModelID    string `json:"model_id"`
-	Wire       string `json:"wire"`
-	Origin     string `json:"origin"`
+	Version             int    `json:"version"`
+	ProviderID          string `json:"provider_id"`
+	ModelID             string `json:"model_id"`
+	Wire                string `json:"wire"`
+	Origin              string `json:"origin"`
+	MaxCompletionTokens int    `json:"max_completion_tokens,omitempty"`
+	ReasoningEffort     string `json:"reasoning_effort,omitempty"`
+}
+
+// ReasoningPin is the verified per-turn reasoning request. The effort is empty
+// for the provider default; the cap is always explicit for a qualified pin.
+type ReasoningPin struct {
+	MaxCompletionTokens int
+	Effort              string
+}
+
+type modelReasoningKey struct{}
+
+// WithModelReasoning binds a verified pin to one model call context. The pin
+// is engine authority; it is never read from untrusted prompt JSON.
+func WithModelReasoning(ctx context.Context, pin ReasoningPin) context.Context {
+	return context.WithValue(ctx, modelReasoningKey{}, pin)
+}
+
+// ModelReasoning returns the verified pin bound by WithModelReasoning.
+func ModelReasoning(ctx context.Context) (ReasoningPin, bool) {
+	pin, ok := ctx.Value(modelReasoningKey{}).(ReasoningPin)
+	return pin, ok
+}
+
+type reasoningPinOpener struct {
+	opener Model
+	pin    ReasoningPin
+}
+
+func (o reasoningPinOpener) Open(ctx context.Context, input json.RawMessage) (io.ReadCloser, error) {
+	return o.opener.Open(WithModelReasoning(ctx, o.pin), input)
 }
 
 // Call only for a fresh turn, under the session admission lock.
@@ -243,6 +276,11 @@ func (e *Engine) freezeSessionModel(ctx context.Context, tx pgx.Tx, session stri
 	} else if err != nil {
 		return nil, 0, err
 	}
+	var effort string
+	err = tx.QueryRow(ctx, `SELECT effort FROM arclet_core.session_reasoning WHERE session_id=$1`, session).Scan(&effort)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return nil, 0, err
+	}
 	target, err := e.ModelRegistry.Lookup(choice)
 	if err != nil {
 		return nil, 0, err
@@ -250,7 +288,29 @@ func (e *Engine) freezeSessionModel(ctx context.Context, tx pgx.Tx, session stri
 	if target.Opener == nil || target.Wire == "" || target.Origin == "" || target.ContextTokens < MinContextTokens || target.ContextTokens > MaxContextTokens {
 		return nil, 0, errModelRegistryDisabled
 	}
-	return &modelSelection{1, choice.ProviderID, choice.ModelID, target.Wire, target.Origin}, target.ContextTokens, nil
+	selection := &modelSelection{
+		Version:    1,
+		ProviderID: choice.ProviderID,
+		ModelID:    choice.ModelID,
+		Wire:       target.Wire,
+		Origin:     target.Origin,
+	}
+	if target.Reasoning == nil {
+		if effort != "" {
+			return nil, 0, ErrReasoningUnsupported
+		}
+		return selection, target.ContextTokens, nil
+	}
+	if effort != "" && !slices.Contains(target.Reasoning.Efforts, effort) {
+		return nil, 0, ErrReasoningUnsupported
+	}
+	if target.Reasoning.MaxCompletionTokens < 1 || target.Reasoning.MaxCompletionTokens > MaxContextTokens {
+		return nil, 0, errModelRegistryDisabled
+	}
+	selection.Version = 2
+	selection.MaxCompletionTokens = target.Reasoning.MaxCompletionTokens
+	selection.ReasoningEffort = effort
+	return selection, target.ContextTokens, nil
 }
 
 // turnModel resolves only the root's durable pin, never the session setting.
@@ -270,17 +330,67 @@ func (e *Engine) turnModel(input json.RawMessage) (ModelTarget, error) {
 	if err != nil || target.Opener == nil || target.Wire != pin.Wire || target.Origin != pin.Origin {
 		return ModelTarget{}, ErrPinnedModelUnavailable
 	}
+	if pin.Version == 1 {
+		return target, nil
+	}
+	if target.Reasoning == nil || pin.MaxCompletionTokens < 1 || pin.MaxCompletionTokens > target.Reasoning.MaxCompletionTokens ||
+		pin.ReasoningEffort != "" && !slices.Contains(target.Reasoning.Efforts, pin.ReasoningEffort) {
+		return ModelTarget{}, ErrPinnedModelUnavailable
+	}
+	target.Opener = reasoningPinOpener{
+		opener: target.Opener,
+		pin: ReasoningPin{
+			MaxCompletionTokens: pin.MaxCompletionTokens,
+			Effort:              pin.ReasoningEffort,
+		},
+	}
 	return target, nil
 }
 
 func parseModelSelection(raw json.RawMessage) (modelSelection, bool) {
 	fields, ok := InputFields(raw)
 	var pin modelSelection
-	ok = ok && len(fields) == 5 && json.Unmarshal(fields["version"], &pin.Version) == nil && pin.Version == 1 &&
-		InputString(fields["provider_id"], &pin.ProviderID) && pin.ProviderID != "" &&
-		InputString(fields["model_id"], &pin.ModelID) && pin.ModelID != "" &&
-		InputString(fields["wire"], &pin.Wire) && pin.Wire != "" && InputString(fields["origin"], &pin.Origin) && pin.Origin != ""
-	return pin, ok
+	if !ok || json.Unmarshal(fields["version"], &pin.Version) != nil ||
+		!InputString(fields["provider_id"], &pin.ProviderID) || pin.ProviderID == "" ||
+		!InputString(fields["model_id"], &pin.ModelID) || pin.ModelID == "" ||
+		!InputString(fields["wire"], &pin.Wire) || pin.Wire == "" ||
+		!InputString(fields["origin"], &pin.Origin) || pin.Origin == "" {
+		return modelSelection{}, false
+	}
+	switch pin.Version {
+	case 1:
+		if len(fields) != 5 {
+			return modelSelection{}, false
+		}
+	case 2:
+		if len(fields) != 6 && len(fields) != 7 ||
+			json.Unmarshal(fields["max_completion_tokens"], &pin.MaxCompletionTokens) != nil ||
+			pin.MaxCompletionTokens < 1 || pin.MaxCompletionTokens > MaxContextTokens {
+			return modelSelection{}, false
+		}
+		rawEffort := fields["reasoning_effort"]
+		if len(fields) == 7 && rawEffort == nil {
+			return modelSelection{}, false
+		}
+		if rawEffort != nil && (!InputString(rawEffort, &pin.ReasoningEffort) || !validPinnedReasoningEffort(pin.ReasoningEffort)) {
+			return modelSelection{}, false
+		}
+	default:
+		return modelSelection{}, false
+	}
+	return pin, true
+}
+
+func validPinnedReasoningEffort(effort string) bool {
+	if effort == "" || effort == "default" || len(effort) > 16 {
+		return false
+	}
+	for i := range len(effort) {
+		if effort[i] < 'a' || effort[i] > 'z' {
+			return false
+		}
+	}
+	return true
 }
 
 // Named models are text-only until the registry carries per-model profiles.
