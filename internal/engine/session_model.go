@@ -263,7 +263,7 @@ type reasoningPinOpener struct {
 }
 
 func (o reasoningPinOpener) Open(ctx context.Context, input json.RawMessage) (io.ReadCloser, error) {
-	return o.opener.Open(ctx, input)
+	return o.opener.Open(WithModelReasoning(ctx, o.pin), input)
 }
 
 // Call only for a fresh turn, under the session admission lock.
@@ -301,7 +301,7 @@ func (e *Engine) freezeSessionModel(ctx context.Context, tx pgx.Tx, session stri
 		}
 		return selection, target.ContextTokens, nil
 	}
-	if false && effort != "" && !slices.Contains(target.Reasoning.Efforts, effort) {
+	if effort != "" && !slices.Contains(target.Reasoning.Efforts, effort) {
 		return nil, 0, ErrReasoningUnsupported
 	}
 	if target.Reasoning.MaxCompletionTokens < 1 || target.Reasoning.MaxCompletionTokens > MaxContextTokens {
@@ -333,7 +333,8 @@ func (e *Engine) turnModel(input json.RawMessage) (ModelTarget, error) {
 	if pin.Version == 1 {
 		return target, nil
 	}
-	if target.Reasoning == nil {
+	if target.Reasoning == nil || pin.MaxCompletionTokens < 1 || pin.MaxCompletionTokens > target.Reasoning.MaxCompletionTokens ||
+		pin.ReasoningEffort != "" && !slices.Contains(target.Reasoning.Efforts, pin.ReasoningEffort) {
 		return ModelTarget{}, ErrPinnedModelUnavailable
 	}
 	target.Opener = reasoningPinOpener{
