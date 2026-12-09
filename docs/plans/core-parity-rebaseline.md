@@ -1,10 +1,10 @@
 # Core parity re-baseline: replacing Hermes/Terminus as the daily agent (D5 v2)
 
-**Status:** v2 (2026-12-07), after a cross-family review (DeepSeek, GO-WITH-FIXES, R1 to R14, all applied). Author: Terminus (Anthropic family). **A short delta re-check by another family is owed before any build on a new row.** Docs and slicing only. Nothing here switches anything over; [switchover-runbook.md](switchover-runbook.md) stays a runbook.
+**Status:** v2 (2026-12-09), after a cross-family review (DeepSeek, GO-WITH-FIXES, R1 to R14, all applied). Author: Terminus (Anthropic family). A second-family delta re-check (GLM, GO-WITH-FIXES, N1 to N6) is applied in this revision; no further round is owed before a design slice starts. Docs and slicing only. Nothing here switches anything over; [switchover-runbook.md](switchover-runbook.md) stays a runbook.
 
 **Owner target (verbatim intent):** full Hermes core feature parity: replace Hermes/Terminus as the daily agent behind T3/ACP, messaging, cron and tools.
 
-**Supersedes** the *proposal* and *Terminus uses it?* columns of [hermes-parity-map.md](hermes-parity-map.md) (D5, 2026-11-20). That map stays as the source-path inventory; its `unknown` column was never evidence of non-use and its `drop` / `later` calls were made against a narrow inventory. Arclet status below is against the v0.21.0 tag (`597d641`) plus the docs-only delta to `origin/main` `a83ea81`, not the 2026-11-20 `integration/w1` snapshot.
+**Supersedes** the *proposal* and *Terminus uses it?* columns of [hermes-parity-map.md](hermes-parity-map.md) (D5, 2026-11-20). That map stays as the source-path inventory; its `unknown` column was never evidence of non-use and its `drop` / `later` calls were made against a narrow inventory. Arclet status below is against `origin/main` at v0.22.0 (`9ce8bb6`: the v0.21.0 tag `597d641`, the docs-only runbook, and S1/C1, the context meter, migration 0021), not the 2026-11-20 `integration/w1` snapshot.
 
 ## 1. The rule
 
@@ -16,13 +16,13 @@
 | O2 | Another system owns it today and Arclet should not duplicate it (T3 owns editor-side delegation and scheduling UI). |
 | O3 | Hermes-internal machinery with no operator-visible behavior (plugin ABI, hook ABI, credential pools). The *behavior* an operator sees is IN under another row. |
 | O4 | A scope boundary already written in the cutover inventory: replace the Terminus *agent*, not other Hermes profiles or the host ([terminus-parity-inventory.md:3](terminus-parity-inventory.md)). |
-| O5 | **Deferred past the first switch, not dropped.** A remote-registry or OAuth trust surface not needed to switch; revisit after the switch. Each O5 row is an owner decision (D6). |
+| O5 | **Deferred past the first switch, not dropped.** A trust surface (remote registry, OAuth) or a user-facing extra that is not needed to switch; revisit after the switch. Each O5 row is an owner decision (D6). |
 
 **IN does not mean on.** Terminal, code execution and browser are sensitive: designed fail closed, **OFF by default**, enabled only by an operator opt-in literal, each with its own sandbox design and independent review before a line of code (section 4).
 
 ## 2. Re-baselined rows
 
-Status key: **have** = shipped on v0.21.0; **partial**; **none**. Slice IDs refer to section 3.
+Status key: **have** = shipped through v0.22.0; **partial**; **none**. Slice IDs refer to section 3.
 
 ### 2.1 Agent loop and context
 
@@ -39,7 +39,7 @@ Status key: **have** = shipped on v0.21.0; **partial**; **none**. Slice IDs refe
 | Context compaction | later | IN | have (A6) | — |
 | **Idle compaction** | not listed | IN | none: compaction is size-triggered only | S10 |
 | **Prompt caching** | later (low) | IN, measured: provider-side cache hit rate first, client boundary control only on evidence | none | S11 |
-| Reasoning effort / `thought_level` | later | IN | partial: reviewed design, C1 meter in build, C2 select next | S1, S2 |
+| Reasoning effort / `thought_level` | later | IN | partial: reviewed design; C1 meter shipped (v0.22.0), C2 select next | S1, S2 |
 | Turn guards | later | IN | partial: tool-step cap have; response byte bound partial | S3 |
 | Model capability catalog | later | IN | have (`ARCLET_MODELS`, `ARCLET_MODEL_INPUT_PROFILE`) | — |
 | Mixture-of-agents | drop | OUT (O1) | n/a | — |
@@ -73,7 +73,7 @@ Status key: **have** = shipped on v0.21.0; **partial**; **none**. Slice IDs refe
 | **MCP client**: HTTP | not listed | IN | have (PR #24/#26) | — |
 | **MCP approval elicitation** | not listed | IN | none | S13b |
 | MCP OAuth | not listed | OUT (O5): bearer-secret HTTP servers only until the switch | n/a | — |
-| **Connectors** (`manage_connections`: Hermes' hosted app-connector gateway, `tools/connectors/`) | drop | IN, owner decision D5 (not the same as MCP sources, which Arclet already has) | none | S20 (design first) |
+| **Connectors** (`manage_connections`: Hermes' connector gateway, `tools/connectors/`: hosted Gmail/Notion-class accounts plus install/enable/authorize of catalog MCP servers) | drop | IN, owner decision D5 (not the same as MCP sources, which Arclet already has) | none | S20 (design first) |
 | Cron manage (model-visible) | keep | IN | have, default OFF (`ARCLET_SCHEDULE_TOOLS`) | — |
 | Messaging send | later | IN | partial: fake transport | S21-D, S21a, S22 |
 | Session search | later | IN | have (F6, F6b) | — |
@@ -100,7 +100,7 @@ Status key: **have** = shipped on v0.21.0; **partial**; **none**. Slice IDs refe
 | Capability | Old call | Decision | Arclet today | Slice |
 |---|---|---|---|---|
 | Session store, listing, search, import | keep | IN | have | — |
-| SOUL / personality | later | IN | partial: imported as an inert candidate; no live system-prompt source (`acp.go:711` refuses overrides) | S5b |
+| SOUL / personality | later | IN | partial: imported as an inert candidate; no live system-prompt source (`acp.go:712` refuses overrides) | S5b |
 | Profiles (multiple isolated homes) | later | OUT (O4): other profiles stay on Hermes ([terminus-parity-inventory.md:3](terminus-parity-inventory.md)) | n/a | — |
 | Secrets vault | keep | IN | have | — |
 | Session checkpoints / undo | drop | IN | partial: `workspace undo` reverts one journaled write; Hermes checkpoints snapshot the workspace per turn | S29 |
@@ -120,7 +120,7 @@ Status key: **have** = shipped on v0.21.0; **partial**; **none**. Slice IDs refe
 | Observability, doctor, status | later | IN | have (doctor/status); metrics export none | S27 |
 | Backups, restore drill | later | IN | have (C6) | — |
 
-**Counts:** 16 rows OUT, each with a cited reason (O1 owner list, O3 internal machinery, O4 inventory scope boundary, O5 deferred past the first switch); O2 is defined but no row currently relies on it. Every other old drop/later/unknown row is IN.
+**Counts:** 16 rows OUT, each with a cited reason (O1 owner list, O3 internal machinery, O4 inventory scope boundary, O5 deferred past the first switch); O2 is defined but no OUT row relies on it (it only explains why delegation stays IN with T3 keeping the editor side). Every other old drop/later/unknown row is IN.
 
 ## 3. Ordered backlog
 
@@ -130,7 +130,7 @@ Each slice is one builder session (about 400 changed lines, one PR); the sizes a
 
 | Slice | Item | Notes |
 |---|---|---|
-| S1 | F3/C1 ACP context meter | Built on Devin against the **current** tree: migration 0021 (the design text still says 0015, a stale pin; Devin re-derived it, and the design is amended in this change). Review GO-with-fixes closed by a fix lane; delta re-check pending. |
+| S1 | F3/C1 ACP context meter | **Shipped in v0.22.0** (PR #52, migration 0021; builder Devin, cross-family review GO-WITH-FIXES then delta re-check GO). The migration slot is 0021, not the design's stale 0015 (re-pin addendum in `context-reasoning-design.md`). |
 | S2 | F3/C2 reasoning select (`thought_level`) | After S1 merges (both touch `acp.go`); migration slot is the next free after 0021. |
 | S3 | A9 failover and turn guards | One route fails over to the next without duplicating admission; response byte bound. Short design first. |
 
@@ -141,7 +141,7 @@ Each slice is one builder session (about 400 changed lines, one PR); the sizes a
 | S28 | File `patch` tool (multi-hunk, V4A-style) on the existing journaled write path | design note + review (shares the pre-image/undo journal with `edit_file`) |
 | S4 | Skill view/manage/write tools (model-visible; write default OFF, approval-gated like memory write) | design + review |
 | S5a | Two-store memory (notes + user profile) | design + review (touches the memory bind) |
-| S5b | Live SOUL / system-prompt source (`acp.go:711` refuses overrides today) | design + review |
+| S5b | Live SOUL / system-prompt source (`acp.go:712` refuses overrides today) | design + review |
 | S6 | External memory provider seam (Honcho): recall plus write behind the same approval as standing memory | design + review; owner decision D2; after S5a |
 | S7 | Web search tool, one backend (DuckDuckGo, as Terminus runs `ddgs`) | reuse `web_fetch` SSRF bounds; owner decision D3 |
 | S8 | Vision analyze tool | none: the capability source is `ARCLET_MODEL_INPUT_PROFILE` (A10), not S2 |
@@ -200,7 +200,7 @@ The owner does not use Discord; alerts are Teams and email. [messaging-design.md
 - **Operational costs to answer in the design** (design prompts; vendor specifics not verified against Microsoft docs): a conversation reference must be bootstrapped before any inbound exists and stored durably (Hermes keeps it in an in-process cache keyed by `chat_id`, `adapter.py:373,612`, which a restart loses; do not copy that); tenant policy (sideloading, admin consent, single- vs multi-tenant); proactive-send 429 with `Retry-After` must map to retry-without-creating, not `refused`; the inbound webhook must ack quickly and process asynchronously; whether Arclet approval prompts are pushed to Teams (a new surface) or stay on ACP; and who terminates TLS for the public endpoint and logs rejected tokens.
 - **Fail closed:** one configured bot, one pre-approved tenant and allowed-user list, outbound to a stored conversation reference only first, no fan-out, off unless the operator sets the literal.
 
-Recommendation to the owner: approve Teams-first, email-second, with **outbound-only alerts first** (S21a: a client secret and one stored conversation, no public ingress) and inbound conversation (S21b) only after its ingress design is reviewed. The merged [switchover runbook](switchover-runbook.md) still names Discord as the candidate route; it needs a one-line pointer here when this change merges (review R14), and stays a runbook.
+Recommendation to the owner: approve Teams-first, email-second, with **outbound-only alerts first** (S21a: a client secret and one stored conversation, no public ingress) and inbound conversation (S21b) only after its ingress design is reviewed. The merged [switchover runbook](switchover-runbook.md) named Discord as the candidate route; a pointer to this decision was added to its route table in this change (review R14), and it stays a runbook.
 
 ### Rows needing an owner decision (report these only)
 
@@ -210,7 +210,7 @@ Recommendation to the owner: approve Teams-first, email-second, with **outbound-
 | D2 | Hermes `memory.provider: honcho` is configured on Terminus today. Carry a Honcho seam (S6) or migrate to Arclet's own memory and drop Honcho. | Carry a narrow seam; do not migrate data. Revisit when two-store memory (S5a) is live. |
 | D3 | Web search backend: DuckDuckGo (as `web.search_backend: ddgs` today) needs no key; a keyed backend is better quality. | DuckDuckGo first, no key, behind the existing web egress opt-in. |
 | D4 | Browser automation: IN as a fail-closed, OFF-by-default design. The owner may prefer to leave it on Hermes. | Design it (S18) so the decision is informed; do not build (S19) until the owner reads the design. |
-| D5 | **Connectors.** Hermes `manage_connections` is a hosted app-connector gateway (Gmail/Notion/Linear-class accounts executed through `connectors__*` tools), not MCP sources. Arclet already has MCP sources (`tools add`). Build a connector-gateway design (S20), or declare it OUT. | Treat as OUT unless the owner uses hosted connectors daily from Terminus; MCP sources already cover the same apps where a server exists. |
+| D5 | **Connectors.** Hermes `manage_connections` is a connector gateway: it authorizes hosted Gmail/Notion-class accounts that run through `connectors__*` tools, and it also installs/enables/authorizes catalog MCP servers (`tools/connectors/tool.py:54-61`). Arclet already has MCP sources (`tools add`), so the open question is the hosted-account half. Build a connector-gateway design (S20), or declare it OUT. | Treat as OUT unless the owner uses hosted connectors daily from Terminus; MCP sources already cover the same apps where a server exists. |
 | D6 | The O5 deferrals: skills-hub install, MCP OAuth, side questions. Deferred past the first switch, not dropped. | Accept the deferral; revisit each after the switch. |
 
 ## 5. Not done here
@@ -218,4 +218,4 @@ Recommendation to the owner: approve Teams-first, email-second, with **outbound-
 - No code, no flag, no live change, no cutover.
 - Hermes behavior beyond source and the Terminus `config.yaml` posture was not probed; "Terminus uses it" for tools not in the owner's list remains inferred from toolset definitions.
 - The Teams/lineage design, the three sandbox designs, S3 and the `patch` design do not exist yet; their slice descriptions are requirements, not designs.
-- Review: cross-family (DeepSeek, GO-WITH-FIXES, report `arclet-parity-review.md`, findings R1 to R14) applied in this revision; a short delta re-check by another family is still owed before any build on a "design + review" slice.
+- Review: cross-family DeepSeek GO-WITH-FIXES (R1 to R14) then GLM delta re-check GO-WITH-FIXES (N1 to N6), both applied. The reports live outside the repo at `/home/rpw/work/arclet-parity-review.md` and `/home/rpw/work/arclet-parity-recheck.md` (also `/home/rpw/work/arclet-ctxmeter-review.md`, `arclet-ctxmeter-recheck.md` for S1).

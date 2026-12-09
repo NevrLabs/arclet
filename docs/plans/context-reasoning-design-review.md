@@ -1,5 +1,7 @@
 # Design review — Arclet lane 5 / F3: context pressure and reasoning
 
+> **Re-pin banner (2026-12-09):** the migration slots (0015/0016), `range(1, 15)`/16/17 and `REPORT ... sha256` below describe the 2026-11-26 tree. C1 shipped as migration **0021** (v0.22.0); C2 takes the next free slot. See the re-pin addendum at the end of [context-reasoning-design.md](context-reasoning-design.md). The implementation review of C1 is outside the repo at `/home/rpw/work/arclet-ctxmeter-review.md` and `arclet-ctxmeter-recheck.md`.
+
 STATUS: COMPLETE
 
 Reviewer: GLM Flash (cross-family to the GPT design author) · 2026-11-26 · report-only; exactly one new file (`docs/plans/context-reasoning-design-review.md`). No builds, gate runs or network; read-only evidence plus this file.

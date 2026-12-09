@@ -53,7 +53,7 @@ Status key: **open** · **W1**/**W2** (in flight in that wave) · **done (W1)** 
 |---|---|---|---|
 | D1 | `arclet import hermes` dry-run/apply from an operator snapshot (sessions, messages, lineage, titles) | Rerun-idempotent; source untouched; imported sessions historical | done (W1): reviewed, fixes `384824e` |
 | D2 | Import definitions only: skills, MEMORY/USER/SOUL, provider/MCP/cron declarations as disabled | Nothing executes or connects on apply | **adopted 2026-11-25**: `arclet import definitions` (operator snapshot → inactive PG candidates, migration 0010; provider/MCP/cron as disabled metadata; no secret values) + offline `arclet memory activate ID`; skills install manually. Review GO `c7be5c38`, GREEN `2bf2a930` 13/0/0, sweep `d4c8594a` 468/4/0; n-2 skill-dir cap (64) adopted 2026-11-25, review GO `f3ba1956`, sweep `ef630b72` 473/4/0 |
-| D3 | Cross-session memory (MEMORY/USER equivalent), skill catalog + selection | Model-visible memory tool with bounds; selected skill reaches session | **memory slice 1 adopted 2026-11-25** (default-OFF approval-gated tool, 0008, `arclet memory adopt`; review GO `d6a1e2bb`, sweep `62a7859c` 468/4/0); **skill catalog + per-session selection adopted 2026-11-25** (CLI `arclet skill` + ACP `arclet_skill` config option, PG-pinned skill bytes per root, ARCLET_SKILL fallback, migration 0009; review GO `skill-catalog-impl-review.md`, GREEN `a2439d85` 15/0/0, sweep `4819554f` 468/4/0). Real T3 picker qualification pending (external) |
+| D3 | Cross-session memory (MEMORY/USER equivalent), skill catalog + selection | Model-visible memory tool with bounds; selected skill reaches session | **memory slice 1 adopted 2026-11-25** (default-OFF approval-gated tool, 0008, `arclet memory adopt`; review GO `d6a1e2bb`, sweep `62a7859c` 468/4/0); **skill catalog + per-session selection adopted 2026-11-25** (CLI `arclet skill` + ACP `arclet_skill` config option, PG-pinned skill bytes per root, ARCLET_SKILL fallback, migration 0009; review GO `skill-catalog-impl-review.md`, GREEN `a2439d85` 15/0/0, sweep `4819554f` 468/4/0). Real T3 picker qualification pending (external) **Next steps absorbed into S4 + S5a/S5b ([core-parity-rebaseline.md](core-parity-rebaseline.md)); track there.** |
 | D4 | MCP client (Arclet consumes MCP servers as tools) | One stdio MCP server's read tool usable; lifecycle bounded | **done 2026-11-25**: opt-in `ARCLET_MCP_STDIO`, one server, allowlisted safe tools only. GREEN `mcp-green-v3-1.log` 75/0/0; sweep `mcp-full-retry2.log` 468/4/0; delta review GO (`mcp-impl-delta-review.md`) |
 | D5 | Hermes parity inventory: every Hermes capability mapped to keep/defer/drop | Operator-reviewable table | done (W1): [hermes-parity-map.md](hermes-parity-map.md) |
 | D6 | Cutover runbook: route-by-route switch and rollback | Rehearsed on isolated destinations | open (late) |
@@ -90,7 +90,7 @@ Decided in [core-parity-rebaseline.md](core-parity-rebaseline.md) (IN/OUT per ro
 
 | ID | Item | Tier | Status |
 |---|---|---|---|
-| S1 | F3/C1 ACP context meter | 0 | built (Devin), review fixes applied, delta re-check pending |
+| S1 | F3/C1 ACP context meter | 0 | **done (v0.22.0)**, migration 0021 |
 | S2 | F3/C2 reasoning select | 0 | after S1 |
 | S3 | A9 failover + response bound (D first) | 0 | open |
 | S28 | File `patch` tool on the journaled write path | 1 | open |
@@ -102,8 +102,8 @@ Decided in [core-parity-rebaseline.md](core-parity-rebaseline.md) (IN/OUT per ro
 | S9 | Model-generated session titles | 1 | open |
 | S13a / S13b | Clarify tool / MCP approval elicitation | 1 | open |
 | S21-D / S21a / S21b | Delivery-lineage design / Teams outbound alerts / Teams inbound (B6 first channel changed from Discord) | 1 | open, owner decision D1 |
-| S22 | Email alert channel | 1 | after S21 |
-| S10-S12, S20, S23a/b, S24-S27, S29 | Idle compaction, prompt-cache measurement, Responses tools, connectors state, ACP hosted mode, session export, config file, self-update, metrics | 2 | open |
+| S22 | Email alert channel | 1 | after S21a |
+| S10-S12, S20, S23a/b, S24-S27, S29 | Idle compaction, prompt-cache measurement, Responses tools, connectors (owner decision D5), ACP hosted mode / stdio relay, session export, config file, self-update, metrics, turn-boundary checkpoints | 2 | open |
 | S14-S19 | Background processes, code execution, browser/computer use: each D then build, OFF by default | 3 | open (S19 needs owner decision D4) |
 
 ## Integration rules
