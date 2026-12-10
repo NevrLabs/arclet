@@ -39,7 +39,7 @@ func lineageDestinationNamed(t *testing.T, e *Engine, enabled bool, name string)
 	var id int64
 	must(t, e.Pool.QueryRow(context.Background(), `INSERT INTO arclet_core.delivery_destination
 		(name, channel, bot_id, tenant_id, conversation_id, service_url, peer_id, secret_name, session_id, enabled)
-		VALUES ($6, 'teams', $1, $2, $3, 'https://smba.trafficmanager.net/', $4, 'teams-'+$6, $7, $5)
+		VALUES ($6::text, 'teams', $1, $2, $3, 'https://smba.trafficmanager.net/', $4, 'teams-'||$6::text, $7, $5)
 		RETURNING id`, lineageApp, lineageTenant, lineageConversation, lineagePeer, enabled, name, anchor).Scan(&id))
 	return id, true
 }
