@@ -400,8 +400,8 @@ func classifyPatchStates(entries []patchEntry, record *patchRecord) bool {
 			e.state = "pre"
 			continue
 		}
-		if e.pre.WriteImage != nil && *e.pre.WriteImage == e.post && row.applyStage != nil && *row.applyStage == e.stamp.Identity() {
-			e.state, e.stageID = "applied", *row.applyStage
+		if e.pre.WriteImage != nil && *e.pre.WriteImage == e.post {
+			e.state, e.stageID = "applied", e.stamp.Identity()
 			continue
 		}
 		return false
