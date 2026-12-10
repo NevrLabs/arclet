@@ -781,9 +781,9 @@ func TestDeliveryLineageTwoPassMixedQueue(t *testing.T) {
 	if !ok {
 		t.Fatal("delivery_destination missing")
 	}
-	// Two operator receipts (both proven to dispatch individually) with
-	// staggered next_due_at: the pass loop gives ONE due receipt a turn,
-	// so a mixed queue drains across passes with nothing lost.
+	// Two operator receipts (both proven to dispatch individually), both
+	// due immediately: the pass loop gives ONE due receipt a turn, so the
+	// queue drains across passes with nothing lost.
 	operatorKeyA := lineageOpKey(t, "operator", destination, "twopass-nonce-a")
 	operatorIDa := lineageInsertOperator(t, e, destination, operatorKeyA, 0, 0)
 	operatorKeyB := lineageOpKey(t, "operator", destination, "twopass-nonce-b")
@@ -798,6 +798,12 @@ func TestDeliveryLineageTwoPassMixedQueue(t *testing.T) {
 	sentA, sentB := stateA == "sent", stateB == "sent"
 	if sentA == sentB {
 		t.Fatalf("pass 1 must dispatch exactly one receipt: a sent=%t b sent=%t", sentA, sentB)
+	}
+	// Model the anchor lease TTL expiring between passes (fastLimits pins
+	// LeaseTTL at 1m; the pass leaves the lease held on return).
+	if _, err := e.Pool.Exec(ctx, `UPDATE arclet_core.lease SET runtime_id=NULL, expires_at=statement_timestamp()
+		WHERE session_id='alert-twopass'`); err != nil {
+		t.Fatalf("expire the anchor lease: %v", err)
 	}
 	must(t, e.DispatchMessaging(ctx, fake)) // pass 2
 	pass2, _, reads := fake.counts()
