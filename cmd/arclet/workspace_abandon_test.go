@@ -55,7 +55,12 @@ func TestWorkspaceAbandon(t *testing.T) {
 		t.Fatalf("running-task refusal disposition = %q, want pending", disposition)
 	}
 
-	stepMust(t, execWorkspaceSQL(f, `UPDATE arclet_core.task SET state='done' WHERE id=$1`, child))
+	stepMust(t, execWorkspaceSQL(f, `UPDATE arclet_core.task SET state='done', result='{"cancelled":true}' WHERE id=$1`, child))
+	// A pending journal row blocks the target while it exists.
+	f.prompt(p, 4, session, "edit", false)
+	if result := f.result(session, "write_file"); !strings.Contains(result, "workspace_write_in_progress") {
+		t.Fatalf("pre-abandon write was not blocked by the pending journal: %s", result)
+	}
 	var out strings.Builder
 	abandonErr := run(f.ctx, []string{"workspace", "abandon", key}, nil, &out)
 	wantOutput := "abandoned " + key + ": clears the block, not the effect; files already renamed stay as they are\n"
@@ -63,6 +68,18 @@ func TestWorkspaceAbandon(t *testing.T) {
 		t.Fatalf("workspace abandon output = %q, want %q", out.String(), wantOutput)
 	}
 	stepMust(t, abandonErr)
+	assertUntouched()
+	// faulted admission shares the done path: reset, re-abandon as faulted,
+	// then restore the abandoned state the rest of the test expects.
+	stepMust(t, execWorkspaceSQL(f, `UPDATE arclet_core.workspace_undo
+		SET disposition='pending', apply_stage=NULL, post_stamp=NULL, settled_at=NULL
+		WHERE op_key=$1`, key))
+	stepMust(t, execWorkspaceSQL(f, `UPDATE arclet_core.task SET state='faulted' WHERE id=$1`, child))
+	var faulted strings.Builder
+	stepMust(t, run(f.ctx, []string{"workspace", "abandon", key}, nil, &faulted))
+	if faulted.String() != wantOutput {
+		t.Fatalf("faulted abandon output = %q, want %q", faulted.String(), wantOutput)
+	}
 	assertUntouched()
 	var settled, evidence, nullStages bool
 	stepMust(t, f.db.QueryRow(f.ctx, `SELECT disposition, settled_at IS NOT NULL, pre_bytes IS NOT NULL,
@@ -87,6 +104,15 @@ func TestWorkspaceAbandon(t *testing.T) {
 	res, _ := workspaceRPC(p, 20, "session/load", session, f.a)
 	if res.Error != nil {
 		t.Fatalf("could not reload abandoned session: %+v", res.Error)
+	}
+	f.prompt(p, 20, session, "edit fresh", false)
+	if result := f.result(session, "write_file"); result != `{"status": "written"}` {
+		t.Fatalf("fresh abandoned row still blocked writes: %s", result)
+	}
+	var fresh int
+	stepMust(t, f.db.QueryRow(f.ctx, `SELECT count(*) FROM arclet_core.workspace_undo WHERE op_key=$1`, key).Scan(&fresh))
+	if fresh != 1 {
+		t.Fatalf("fresh abandoned row pruned early = %d, want 1", fresh)
 	}
 	stepMust(t, execWorkspaceSQL(f, `UPDATE arclet_core.workspace_undo
 		SET settled_at=clock_timestamp() - interval '31 days' WHERE op_key=$1`, key))

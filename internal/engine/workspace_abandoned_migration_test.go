@@ -1,0 +1,96 @@
+package engine
+
+// Order S28b0-1: migration 0024 applied to a POPULATED workspace_undo table
+// leaves every pre-existing row intact and enforces the new CHECK.
+import (
+	"context"
+	"strings"
+	"testing"
+
+	"github.com/jackc/pgx/v5"
+)
+
+func TestWorkspaceAbandonedMigrationKeepsRows(t *testing.T) {
+	ctx := context.Background()
+	pool, err := Connect(ctx, newEmptyDB(t), fastLimits())
+	must(t, err)
+	defer pool.Close()
+	// Pre-0024 schema: migrations 0..22 (0000..0023).
+	must(t, pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
+		for i := range 23 {
+			data := migrationBytes(i)
+			if _, err := tx.Exec(ctx, string(data), pgx.QueryExecModeSimpleProtocol); err != nil {
+				return err
+			}
+			if i == 0 {
+				if _, err := tx.Exec(ctx, createLedger); err != nil {
+					return err
+				}
+			}
+			if _, err := tx.Exec(ctx, `INSERT INTO arclet_core.schema_version VALUES ($1,$2)`, i+1, callDigest(string(data))); err != nil {
+				return err
+			}
+		}
+		return nil
+	}))
+	var taskID int64
+	must(t, pool.QueryRow(ctx, `INSERT INTO arclet_core.session(id) VALUES ('abandon-mig');
+		INSERT INTO arclet_core.lease(session_id) VALUES ('abandon-mig');
+		INSERT INTO arclet_core.task(session_id,kind,state) VALUES ('abandon-mig','tool','done') RETURNING id`).Scan(&taskID))
+	sha := strings.Repeat("a", 64)
+	scope := strings.Repeat("b", 64)
+	type row struct {
+		key, disposition, settled, stages string
+	}
+	rows := []row{
+		{"abandon-mig:p1", "pending", "NULL", "NULL"},
+		{"abandon-mig:a1", "applied", "now()", "'st:1'"},
+		{"abandon-mig:r1", "restoring", "NULL", "'st:2'"},
+		{"abandon-mig:d1", "restored", "now()", "'st:3'"},
+	}
+	for _, r := range rows {
+		must(t, pool.Exec(ctx, `INSERT INTO arclet_core.intent(task_id,tool,tool_version,replay,args,op_key)
+			VALUES ($1,'write_file',1,'unsafe','{}'::jsonb,$2)`, taskID, r.key))
+		must(t, pool.Exec(ctx, `INSERT INTO arclet_core.workspace_undo
+			(op_key,install_scope,root_scope,path,pre_absent,post_sha256,apply_stage,post_stamp,settled_at,disposition)
+			VALUES ($2,$3,'abandon-mig-root','same.txt',true,$1,
+			CASE WHEN $4::text IS NULL THEN NULL ELSE $4::text END,
+			CASE WHEN $4::text IS NULL THEN NULL ELSE 'st:post:'||$4::text END,
+			CASE WHEN $5::text = 'now()' THEN clock_timestamp() ELSE NULL END,
+			$6)`, sha, r.key, scope, nullIfEmpty(r.stages), r.settled, r.disposition))
+	}
+	// Apply 0024 on the populated table.
+	data := migrationBytes(23)
+	must(t, pool.Exec(ctx, string(data), pgx.QueryExecModeSimpleProtocol))
+	must(t, pool.Exec(ctx, `INSERT INTO arclet_core.schema_version VALUES (24,$1)`, callDigest(data)))
+	var count int
+	must(t, pool.QueryRow(ctx, `SELECT count(*) FROM arclet_core.workspace_undo`).Scan(&count))
+	if count != len(rows) {
+		t.Fatalf("migration 0024 lost rows: %d remain, want %d", count, len(rows))
+	}
+	for _, r := range rows {
+		var got string
+		must(t, pool.QueryRow(ctx, `SELECT disposition FROM arclet_core.workspace_undo WHERE op_key=$1`, r.key).Scan(&got))
+		if got != r.disposition {
+			t.Fatalf("row %s disposition = %q, want %q", r.key, got, r.disposition)
+		}
+	}
+	// The new CHECK admits abandoned-with-settlement and refuses abandoned-without.
+	must(t, pool.Exec(ctx, `INSERT INTO arclet_core.intent(task_id,tool,tool_version,replay,args,op_key)
+		VALUES ($1,'write_file',1,'unsafe','{}'::jsonb,'abandon-mig:ab1')`, taskID))
+	must(t, pool.Exec(ctx, `INSERT INTO arclet_core.workspace_undo
+		(op_key,install_scope,root_scope,path,pre_absent,post_sha256,settled_at,disposition)
+		VALUES ('abandon-mig:ab1',$1,'abandon-mig-root','other.txt',true,$2,now(),'abandoned')`, scope, sha))
+	if _, err := pool.Exec(ctx, `INSERT INTO arclet_core.workspace_undo
+		(op_key,install_scope,root_scope,path,pre_absent,post_sha256,disposition)
+		VALUES ('abandon-mig:ab2',$1,'abandon-mig-root','other2.txt',true,$2,'abandoned')`, scope, sha); err == nil {
+		t.Fatal("abandoned row without settled_at was admitted by the new CHECK")
+	}
+}
+
+func nullIfEmpty(s string) any {
+	if s == "" {
+		return nil
+	}
+	return s
+}
