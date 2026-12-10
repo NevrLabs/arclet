@@ -242,7 +242,7 @@ func (c *Client) sendActivity(ctx context.Context, destination Destination, repl
 	if err != nil {
 		return engine.MessageCreateResult{}, errSendUnconfirmed
 	}
-	endpoint := destination.ServiceURL + "v3/conversations/" + destination.ConversationID + "/activities"
+	endpoint := "https://" + tokenHost + "/v3/conversations/" + destination.ConversationID + "/activities"
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(payload))
 	if err != nil {
 		return engine.MessageCreateResult{}, errSendUnconfirmed
