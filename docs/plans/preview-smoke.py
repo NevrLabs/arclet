@@ -577,7 +577,7 @@ def doctor_upgrade(binary, env, db, query, snapshot_schema):
     ledger = 'SELECT * FROM arclet_core.schema_version ORDER BY version'
 
     def populated_rows():
-        rows = query('''SELECT jsonb_build_array(to_jsonb(s) - 'parent_id' - 'workspace_binding' - 'approval_mode', l, to_jsonb(t) - 'created_at', a, sc)
+        rows = query('''SELECT jsonb_build_array(to_jsonb(s) - 'parent_id' - 'workspace_binding' - 'approval_mode', l, to_jsonb(t) - 'created_at', a, to_jsonb(sc) - 'destination_id')
             FROM arclet_core.session s JOIN arclet_core.lease l ON l.session_id=s.id
             JOIN arclet_core.task t ON t.session_id=s.id
             LEFT JOIN arclet_core.attempt a ON a.task_id=t.id
@@ -594,7 +594,7 @@ def doctor_upgrade(binary, env, db, query, snapshot_schema):
     assert len(before[1].splitlines()) == 4 and len(before[2][0].splitlines()) == 2
     hint = 'run arclet migrate --plan, then arclet migrate'
     migration_dir = Path(__file__).resolve().parents[2] / 'internal/engine/migrations'
-    pending = ['0005_task_created_at.sql', '0006_messaging.sql', '0007_context_event.sql', '0008_memory.sql', '0009_skill_selection.sql', '0010_definition_candidates.sql', '0011_session_search.sql', '0012_secret_origin.sql', '0013_session_model.sql', '0014_workspace_undo.sql', '0015_tool_source.sql', '0016_session_tool_rule.sql', '0017_session_children.sql', '0018_session_workspace.sql', '0019_session_approval_mode.sql', '0020_intent_approval_attribution.sql', '0021_context_estimate.sql', '0022_session_reasoning.sql']
+    pending = ['0005_task_created_at.sql', '0006_messaging.sql', '0007_context_event.sql', '0008_memory.sql', '0009_skill_selection.sql', '0010_definition_candidates.sql', '0011_session_search.sql', '0012_secret_origin.sql', '0013_session_model.sql', '0014_workspace_undo.sql', '0015_tool_source.sql', '0016_session_tool_rule.sql', '0017_session_children.sql', '0018_session_workspace.sql', '0019_session_approval_mode.sql', '0020_intent_approval_attribution.sql', '0021_context_estimate.sql', '0022_session_reasoning.sql', '0023_delivery_lineage.sql']
     expected_plan = ['apply ' + name for name in pending]
     plan, stderr = cli('migrate', '--plan')
     assert plan.splitlines() == expected_plan and not stderr, 'v4 plan did not list exactly the pending migrations'
@@ -841,7 +841,7 @@ def migration_smoke(binary, home, pg, connection, dsn, query, mode=None):
             JOIN arclet_core.submission u ON u.task_id=t.id JOIN arclet_core.entry e ON e.session_id=s.id
             JOIN arclet_core.outbox o ON o.entry_id=e.id"""
         before = query(rows, legacy)
-        current_version = 22
+        current_version = 23
         current_versions = ','.join(map(str, range(1, current_version + 1)))
         plan = run(legacy, 'migrate', '--plan')
         assert all(f'{i:04}' in plan for i in range(1, current_version + 1))

@@ -83,7 +83,7 @@ func (e *Engine) reportChildTurn(ctx context.Context, tx pgx.Tx, session string,
 		return err
 	}
 	_, _, err = e.submitTx(ctx, sp, parent, "child:"+session+":"+request, TurnKind,
-		mustJSON(turnInput{prompt, e.Skill}), mustJSON(prompt), nil, false)
+		mustJSON(turnInput{prompt, e.Skill}), mustJSON(prompt), nil, false, false)
 	if err == nil {
 		return sp.Commit(ctx)
 	}
@@ -255,7 +255,7 @@ func (e *Engine) submitChild(ctx context.Context, caller, digest, name string, a
 		if err := checkOwnChild(ctx, tx, caller, child); err != nil {
 			return err
 		}
-		_, _, err := e.submitTx(ctx, tx, child, request, TurnKind, mustJSON(turnInput{args.Prompt, e.Skill}), mustJSON(args), nil, true)
+		_, _, err := e.submitTx(ctx, tx, child, request, TurnKind, mustJSON(turnInput{args.Prompt, e.Skill}), mustJSON(args), nil, true, false)
 		return err
 	})
 	switch err {
