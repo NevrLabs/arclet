@@ -354,14 +354,15 @@ func TestPatchEngineCrashReconcile(t *testing.T) {
 // S28b1-2, conflict state: a third image under a pending journal stops the
 // reconcile with workspace_conflict, no compensation write, journal pending.
 func TestPatchEngineCrashConflict(t *testing.T) {
-	for _, mode := range []string{"third_bytes", "same_bytes_new_inode"} {
+	for _, mode := range []string{"third_bytes", "same_bytes_new_inode", "post_bytes_new_inode"} {
 		t.Run(mode, func(t *testing.T) {
 			ctx := t.Context()
 			driveCtx, loseDrive := context.WithCancelCause(ctx)
 			defer loseDrive(nil)
 			lost := errors.New("injected loss of patch attempt")
 			h := newPatchHarness(t, patchArgs(t, patchFixture), func(_ context.Context, event, _ string) error {
-				if event == "intent_ack" {
+				if event == "intent_ack" && mode != "post_bytes_new_inode" ||
+					event == "renamed" && mode == "post_bytes_new_inode" && h.renames == 1 {
 					loseDrive(lost)
 					return lost
 				}
@@ -373,19 +374,28 @@ func TestPatchEngineCrashConflict(t *testing.T) {
 			if err := h.drive(t, driveCtx); !errors.Is(err, lost) {
 				t.Fatalf("injected loss = %v, want the lost drive error", err)
 			}
-			if mode == "third_bytes" {
+			switch mode {
+			case "third_bytes":
 				must(t, os.WriteFile(fileB, []byte("third-party\n"), 0600))
-			} else {
+			case "same_bytes_new_inode":
 				tmp := fileB + ".third"
 				must(t, os.WriteFile(tmp, []byte("b-before\n"), 0600))
 				must(t, os.Rename(tmp, fileB))
+			case "post_bytes_new_inode":
+				// The renamed file carries the post bytes under a foreign
+				// inode: equal bytes are not our rename without the recorded
+				// stage identity.
+				tmp := fileA + ".third"
+				must(t, os.WriteFile(tmp, []byte("a-after\n"), 0600))
+				must(t, os.Chmod(tmp, 0600))
+				must(t, os.Rename(tmp, fileA))
 			}
 			must(t, h.redrive(t, nil))
 			wantJSON(t, h.e, h.childID, `{"error":"workspace_conflict","interrupted":true}`)
 			wantEq(t, "journal stays pending", q[string](t, h.e,
 				`SELECT disposition FROM arclet_core.workspace_patch`), "pending")
-			wantEq(t, "no renames", h.renames, 0)
-			wantEq(t, "a untouched", readFile(t, fileA), "a-before\n")
+			wantEq(t, "no further renames", h.renames, map[string]int{"third_bytes": 0, "same_bytes_new_inode": 0, "post_bytes_new_inode": 1}[mode])
+			wantEq(t, "a untouched", readFile(t, fileA), map[string]string{"third_bytes": "a-before\n", "same_bytes_new_inode": "a-before\n", "post_bytes_new_inode": "a-after\n"}[mode])
 			wantEq(t, "c untouched", func() string {
 				if _, err := os.Stat(fileC); !os.IsNotExist(err) {
 					t.Fatalf("c.txt exists after a conflicted reconcile: %v", err)
