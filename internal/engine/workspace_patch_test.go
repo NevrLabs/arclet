@@ -360,7 +360,8 @@ func TestPatchEngineCrashConflict(t *testing.T) {
 			driveCtx, loseDrive := context.WithCancelCause(ctx)
 			defer loseDrive(nil)
 			lost := errors.New("injected loss of patch attempt")
-			h := newPatchHarness(t, patchArgs(t, patchFixture), func(_ context.Context, event, _ string) error {
+			var h *patchHarness
+			h = newPatchHarness(t, patchArgs(t, patchFixture), func(_ context.Context, event, _ string) error {
 				if event == "intent_ack" && mode != "post_bytes_new_inode" ||
 					event == "renamed" && mode == "post_bytes_new_inode" && h.renames == 1 {
 					loseDrive(lost)
