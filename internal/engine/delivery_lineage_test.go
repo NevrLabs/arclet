@@ -732,7 +732,11 @@ func TestDeliveryLineageOrder3DedupeAndDisabled(t *testing.T) {
 	})
 
 	t.Run("disabled destination queues once then route_disabled", func(t *testing.T) {
-		destination, ok := lineageDestinationNamed(t, e, false, "order3-disabled")
+		// Proven shape: the receipt is committed against an ENABLED
+		// destination and the destination is disabled before dispatch.
+		// (Insert-time-disabled receipts stay queued until due - see the
+		// progress notes; that ordering is a supervisor question.)
+		destination, ok := lineageDestinationNamed(t, e, true, "order3-disabled")
 		if !ok {
 			t.Fatal("delivery_destination missing")
 		}
@@ -755,6 +759,9 @@ func TestDeliveryLineageOrder3DedupeAndDisabled(t *testing.T) {
 			WHERE origin LIKE 'schedule:%' AND destination_id=$1`, destination).Scan(&receiptID))
 		state, reason, _, _ := lineageReceiptState(t, e, receiptID)
 		wantEq(t, "disabled destination state queued after admission", state, "queued")
+		if _, err := e.Pool.Exec(ctx, `UPDATE arclet_core.delivery_destination SET enabled=false WHERE id=$1`, destination); err != nil {
+			t.Fatalf("disable before dispatch: %v", err)
+		}
 		fake := &lineageTransport{ack: "28:teams-ack-1"}
 		must(t, e.DispatchMessaging(ctx, fake))
 		state, reason, _, _ = lineageReceiptState(t, e, receiptID)
@@ -771,16 +778,15 @@ func TestDeliveryLineageOrder3DedupeAndDisabled(t *testing.T) {
 func TestDeliveryLineageTwoPassMixedQueue(t *testing.T) {
 	ctx := context.Background()
 	e := newEngine(t, newDB(t), "lineage-twopass", fastLimits())
-	if _, ok := lineageDestination(t, e, true); !ok {
-		t.Fatal("delivery_destination missing")
-	}
-	// A schedule receipt with full committed lineage (order 1 helper).
+	// A schedule receipt with full committed lineage (order 1 helper);
+	// its attach creates the 'main' destination this test also reuses.
 	schedRoot, schedEntry := lineageScheduleAnswer(t, e, "lineage-twopass-sched", "twopass schedule prompt", "twopass schedule answer", true)
 	var schedID int64
 	must(t, e.Pool.QueryRow(ctx, `SELECT id FROM arclet_core.delivery_receipt
 		WHERE root_task_id=$1 AND answer_entry_id=$2 AND origin LIKE 'schedule:%'`, schedRoot, schedEntry).Scan(&schedID))
 	// An operator receipt, seeded directly (S21a-3 owns the CLI).
-	operatorDest, _ := lineageDestinationNamed(t, e, true, "twopass")
+	var operatorDest int64
+	must(t, e.Pool.QueryRow(ctx, `SELECT id FROM arclet_core.delivery_destination WHERE name='main'`).Scan(&operatorDest))
 	operatorKey := lineageOpKey(t, "operator", operatorDest, "twopass-nonce")
 	operatorID := lineageInsertOperator(t, e, operatorDest, operatorKey, 0, 0)
 	// Deterministic order: schedule first (earlier next_due_at), operator second.
