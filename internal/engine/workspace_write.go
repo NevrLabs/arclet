@@ -322,7 +322,7 @@ func (l *Lease) workspaceFenceCore(ctx context.Context, tx pgx.Tx, t *task, in t
 	if !current || ctx.Err() != nil || l.ctx.Err() != nil {
 		return ErrFenced
 	}
-	tool, known, mcp, binding, closeRoot := l.e.sessionTool(ctx, tx, l.Session, in.Tool)
+	tool, known, mcp, binding, closeRoot := l.e.sessionWriteTool(ctx, tx, l.Session, in.Tool)
 	closeRoot()
 	if !known || mcp || binding.Scope != planScope || !matchesToolOffer(planAuthority, writeAuthority(tool)) || l.draining.Load() {
 		return ErrFenced
