@@ -345,7 +345,7 @@ func (l *Lease) workspaceFenceCore(ctx context.Context, tx pgx.Tx, t *task, in t
 		}
 		return nil
 	}
-	if planFormat != workspace.WriteFormat || !equalWriteJSON(cp, t.cp) || bind == nil || *bind != plan.Bind() {
+	if planFormat != workspace.WriteFormat || !equalWriteJSON(cp, t.cp) || bind == nil || *bind != planBind {
 		return ErrFenced
 	}
 	descriptor := committedApproval(cp, l.Session, *t.parent, t.id, t.phase, bind, deadline)

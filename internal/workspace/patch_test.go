@@ -3,8 +3,11 @@ package workspace
 // S28 pure-core table tests (design §4–§5, §7.2): grammar edges, the four
 // chosen dialect refusals, limits, matching, and the domain-separated bind.
 import (
+	"fmt"
 	"strings"
 	"testing"
+
+	"github.com/NevrLabs/arclet/internal/strictjson"
 )
 
 func parseOK(t *testing.T, text string) []PatchOp {
@@ -151,7 +154,7 @@ func TestPatchMatcher(t *testing.T) {
 	// Same interval.
 	mustRefuse("*** Begin Patch\n*** Update File: a.txt\n@@\n-x\n+y\n@@\n-x\n+z\n*** End Patch\n", "x\n", "patch_hunk_overlap", 1, 2)
 	// Adjacent, non-overlapping hunks are fine.
-	_, post, r := planOne(t, "*** Begin Patch\n*** Update File: a.txt\n@@\n-a\n+A\n@@\n-b\n+B\n*** End Patch\n", "a\nb\n")
+	_, post, r = planOne(t, "*** Begin Patch\n*** Update File: a.txt\n@@\n-a\n+A\n@@\n-b\n+B\n*** End Patch\n", "a\nb\n")
 	if r != nil || post != "A\nB\n" {
 		t.Fatalf("adjacent hunks: post=%q r=%v", post, r)
 	}
