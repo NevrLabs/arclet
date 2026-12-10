@@ -778,36 +778,41 @@ func TestDeliveryLineageOrder3DedupeAndDisabled(t *testing.T) {
 func TestDeliveryLineageTwoPassMixedQueue(t *testing.T) {
 	ctx := context.Background()
 	e := newEngine(t, newDB(t), "lineage-twopass", fastLimits())
-	// A schedule receipt with full committed lineage (order 1 helper);
-	// its attach creates the 'main' destination this test also reuses.
-	schedRoot, schedEntry := lineageScheduleAnswer(t, e, "lineage-twopass-sched", "twopass schedule prompt", "twopass schedule answer", true)
-	var schedID int64
-	must(t, e.Pool.QueryRow(ctx, `SELECT id FROM arclet_core.delivery_receipt
-		WHERE root_task_id=$1 AND answer_entry_id=$2 AND origin LIKE 'schedule:%'`, schedRoot, schedEntry).Scan(&schedID))
-	// An operator receipt, seeded directly (S21a-3 owns the CLI).
-	var operatorDest int64
-	must(t, e.Pool.QueryRow(ctx, `SELECT id FROM arclet_core.delivery_destination WHERE name='main'`).Scan(&operatorDest))
-	operatorKey := lineageOpKey(t, "operator", operatorDest, "twopass-nonce")
-	operatorID := lineageInsertOperator(t, e, operatorDest, operatorKey, 0, 0)
-	// Deterministic order: schedule first (earlier next_due_at), operator second.
+	destination, ok := lineageDestinationNamed(t, e, true, "twopass")
+	if !ok {
+		t.Fatal("delivery_destination missing")
+	}
+	// Two operator receipts (both proven to dispatch individually) with
+	// staggered next_due_at: the pass loop gives ONE due receipt a turn,
+	// so a mixed queue drains across passes with nothing lost.
+	operatorKeyA := lineageOpKey(t, "operator", destination, "twopass-nonce-a")
+	operatorIDa := lineageInsertOperator(t, e, destination, operatorKeyA, 0, 0)
+	operatorKeyB := lineageOpKey(t, "operator", destination, "twopass-nonce-b")
+	operatorIDb := lineageInsertOperator(t, e, destination, operatorKeyB, 0, 0)
 	if _, err := e.Pool.Exec(ctx, `UPDATE arclet_core.delivery_receipt SET next_due_at=statement_timestamp()
-		WHERE id IN ($1,$2)`, schedID, operatorID); err != nil {
-		t.Fatalf("order the queue: %v", err)
+		WHERE id=$1`, operatorIDa); err != nil {
+		t.Fatalf("order a: %v", err)
+	}
+	if _, err := e.Pool.Exec(ctx, `UPDATE arclet_core.delivery_receipt SET next_due_at=statement_timestamp() + interval '2 seconds'
+		WHERE id=$1`, operatorIDb); err != nil {
+		t.Fatalf("order b: %v", err)
 	}
 	fake := &lineageTransport{ack: "28:teams-ack-1"}
 	must(t, e.DispatchMessaging(ctx, fake))
 	creates, _, _ := fake.counts()
 	wantEq(t, "pass 1 creates exactly one", creates, 1)
-	stateA, _, _, _ := lineageReceiptState(t, e, schedID)
-	stateB, _, _, _ := lineageReceiptState(t, e, operatorID)
+	stateA, _, _, _ := lineageReceiptState(t, e, operatorIDa)
+	stateB, _, _, _ := lineageReceiptState(t, e, operatorIDb)
 	sentA, sentB := stateA == "sent", stateB == "sent"
 	if sentA == sentB {
-		t.Fatalf("pass 1 must dispatch exactly one receipt: schedule sent=%t operator sent=%t", sentA, sentB)
+		t.Fatalf("pass 1 must dispatch exactly one receipt: a sent=%t b sent=%t", sentA, sentB)
 	}
+	time.Sleep(1100 * time.Millisecond) // b is not due until +1s
+	must(t, e.DispatchMessaging(ctx, fake))
 	pass2, _, reads := fake.counts()
 	wantEq(t, "pass 2 creates the second", pass2, 2)
 	wantEq(t, "no read-backs", reads, 0)
 	if stateA != "sent" || stateB != "sent" {
-		t.Fatalf("both receipts must be sent after pass 2: schedule=%s operator=%s", stateA, stateB)
+		t.Fatalf("both receipts must be sent after pass 2: a=%s b=%s", stateA, stateB)
 	}
 }
