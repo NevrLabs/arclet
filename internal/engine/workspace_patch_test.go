@@ -164,12 +164,18 @@ func readFile(t *testing.T, path string) string {
 	return string(data)
 }
 
+func patchIntentCount(t *testing.T, e *Engine) int {
+	t.Helper()
+	return q[int](t, e, `SELECT count(*) FROM arclet_core.intent WHERE tool='patch' AND workspace_order IS NOT NULL`)
+}
+
 // The S28b1-1 order: one approved auto patch over three files (two updates,
 // one add) commits one intent, one header row, three file rows, three renames,
 // and lands applied with the post stamps written only at settlement.
 func TestPatchEngineApplyJournal(t *testing.T) {
 	var settledStampsChecked bool
-	h := newPatchHarness(t, patchArgs(t, patchFixture), func(_ context.Context, event, _ string) error {
+	var h *patchHarness
+	h = newPatchHarness(t, patchArgs(t, patchFixture), func(_ context.Context, event, _ string) error {
 		if event == "renamed" && !settledStampsChecked {
 			settledStampsChecked = true
 			wantEq(t, "post stamps before settlement", q[int](t, h.e,
