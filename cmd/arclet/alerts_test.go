@@ -352,19 +352,25 @@ func TestAlertsGatewaySwitchAndStartupValidation(t *testing.T) {
 	_, err = pool.Exec(context.Background(), `UPDATE arclet_core.delivery_destination SET enabled=true`)
 	stepMust(t, err)
 
-	t.Run("off suppresses explicit transport", func(t *testing.T) {
+	t.Run("off builds no transport", func(t *testing.T) {
 		unsetEnv(t, "ARCLET_TEAMS_ALERTS")
+		oldFactory := newTeamsAlertsTransport
+		defer func() { newTeamsAlertsTransport = oldFactory }()
+		calls := 0
+		newTeamsAlertsTransport = func(ctx context.Context, e *engine.Engine, home string) (engine.MessagingTransport, error) {
+			calls++
+			return oldFactory(ctx, e, home)
+		}
 		ctx, cancel := context.WithCancel(context.Background())
 		done := make(chan error, 1)
-		fake := &b6Fake{}
-		go func() { done <- serveGateway(ctx, gatewayEngine(), modelCatalog{}, false, fake) }()
-		time.Sleep(400 * time.Millisecond)
+		go func() { done <- serveGateway(ctx, gatewayEngine(), modelCatalog{}, false) }()
+		time.Sleep(300 * time.Millisecond)
 		cancel()
 		if err := <-done; err != nil {
 			t.Fatalf("serve off: %v", err)
 		}
-		if len(fake.observed("create")) != 0 {
-			t.Fatal("switch off dispatched a create")
+		if calls != 0 {
+			t.Fatalf("switch off built %d Teams transports", calls)
 		}
 	})
 
