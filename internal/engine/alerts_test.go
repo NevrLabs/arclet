@@ -54,7 +54,7 @@ func TestAlertDiagnosticLogRefusedClass(t *testing.T) {
 	defer log.SetOutput(old)
 	must(t, e.DispatchMessaging(ctx, fake))
 	line := logs.String()
-	want := fmt.Sprintf("teams_alert event=create receipt=%d destination=%d status_class=refused", id, destination)
+	want := fmt.Sprintf("teams_alert event=create receipt=%d destination=%d status_class=no-create-refused", id, destination)
 	if !strings.Contains(line, want) {
 		t.Fatalf("diagnostic log = %q, want %q", line, want)
 	}
@@ -71,13 +71,14 @@ func TestAlertAddRollsBackAnchorWhenDestinationInsertFails(t *testing.T) {
 		PeerID:         "29:rollback-peer",
 		SecretName:     "rollback-secret",
 	}
-	// Pre-insert a destination with the same name so the destination INSERT
-	// fails inside the transaction, after the anchor session insert.
-	if _, err := e.Pool.Exec(ctx, `INSERT INTO arclet_core.delivery_destination
-		(name, channel, bot_id, tenant_id, conversation_id, service_url, peer_id, secret_name, session_id, enabled)
-		VALUES ('rollback', 'teams', $1, $2, $3, $4, $5, $6, 'rollback-other', false)`,
-		input.BotID, input.TenantID, input.ConversationID, input.ServiceURL, input.PeerID, input.SecretName); err != nil {
-		t.Fatalf("seed duplicate destination: %v", err)
+	// Seed a destination with the same name, then drop only its anchor
+	// session, so the add's destination INSERT fails inside the
+	// transaction after its own anchor session insert succeeded.
+	if _, err := e.AddAlertDestination(ctx, input); err != nil {
+		t.Fatalf("seed destination: %v", err)
+	}
+	if _, err := e.Pool.Exec(ctx, `DELETE FROM arclet_core.session WHERE id='alert-rollback'`); err != nil {
+		t.Fatalf("drop the seeded anchor: %v", err)
 	}
 	if _, err := e.AddAlertDestination(ctx, input); err == nil {
 		t.Fatal("duplicate-name add must fail")
