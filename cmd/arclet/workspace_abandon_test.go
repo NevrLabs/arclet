@@ -91,7 +91,7 @@ func TestWorkspaceAbandon(t *testing.T) {
 	stepMust(t, execWorkspaceSQL(f, `UPDATE arclet_core.workspace_undo
 		SET settled_at=clock_timestamp() - interval '31 days' WHERE op_key=$1`, key))
 	f.prompt(p, 21, session, "edit again", false)
-	if result := f.result(session, "write_file"); !strings.Contains(result, `"status":"written"`) {
+	if result := f.result(session, "write_file"); result != `{"status": "written"}` {
 		t.Fatalf("write after abandon did not clear the overlap block: %s", result)
 	}
 	var rows int
