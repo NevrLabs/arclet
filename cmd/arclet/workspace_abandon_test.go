@@ -67,6 +67,8 @@ func TestWorkspaceAbandon(t *testing.T) {
 	if result := f.result(session, "write_file"); !strings.Contains(result, "workspace_write_in_progress") {
 		t.Fatalf("pending journal row did not block the write: %s", result)
 	}
+	// abandon is an exclusive-lock CLI verb: the gateway must be down.
+	stop()
 
 	var out strings.Builder
 	abandonErr := run(f.ctx, []string{"workspace", "abandon", key}, nil, &out)
@@ -110,6 +112,12 @@ func TestWorkspaceAbandon(t *testing.T) {
 		t.Fatalf("undo refusal disposition = %q, want abandoned", disposition)
 	}
 
+	client, stop = f.start()
+	p = connectACPPeer(t, f.ctx, client)
+	res, _ = workspaceRPC(p, 40, "session/load", session, f.a)
+	if res.Error != nil {
+		t.Fatalf("could not reload abandoned session: %+v", res.Error)
+	}
 	f.prompt(p, 32, session, "edit again", false)
 	if result := f.result(session, "write_file"); result != `{"status": "written"}` {
 		t.Fatalf("fresh abandoned row still blocked writes: %s", result)
