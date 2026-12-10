@@ -70,11 +70,13 @@ func TestWorkspaceAbandon(t *testing.T) {
 
 	var out strings.Builder
 	abandonErr := run(f.ctx, []string{"workspace", "abandon", key}, nil, &out)
+	if abandonErr != nil {
+		t.Fatalf("workspace abandon: %v", abandonErr)
+	}
 	wantOutput := "abandoned " + key + ": clears the block, not the effect; files already renamed stay as they are\n"
 	if out.String() != wantOutput {
 		t.Fatalf("workspace abandon output = %q, want %q", out.String(), wantOutput)
 	}
-	stepMust(t, abandonErr)
 	assertUntouched()
 	// faulted admission shares the done path: reset, re-abandon as faulted,
 	// then restore the abandoned state the rest of the test expects.
@@ -83,7 +85,9 @@ func TestWorkspaceAbandon(t *testing.T) {
 		WHERE op_key=$1`, key))
 	stepMust(t, execWorkspaceSQL(f, `UPDATE arclet_core.task SET state='faulted' WHERE id=$1`, child))
 	var faulted strings.Builder
-	stepMust(t, run(f.ctx, []string{"workspace", "abandon", key}, nil, &faulted))
+	if err := run(f.ctx, []string{"workspace", "abandon", key}, nil, &faulted); err != nil {
+		t.Fatalf("faulted workspace abandon: %v", err)
+	}
 	if faulted.String() != wantOutput {
 		t.Fatalf("faulted abandon output = %q, want %q", faulted.String(), wantOutput)
 	}
