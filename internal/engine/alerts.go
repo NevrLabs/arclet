@@ -197,8 +197,6 @@ func (e *Engine) RemoveAlertDestination(ctx context.Context, name string) error 
 			args []any
 		}{
 			{`DELETE FROM arclet_core.delivery_destination WHERE id=$1`, []any{id}},
-			{`DELETE FROM arclet_core.lease WHERE session_id=$1`, []any{session}},
-			{`DELETE FROM arclet_core.session WHERE id=$1`, []any{session}},
 		} {
 			tag, err := tx.Exec(ctx, statement.sql, statement.args...)
 			if err != nil {
