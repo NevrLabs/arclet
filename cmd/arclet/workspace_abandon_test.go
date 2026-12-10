@@ -63,7 +63,7 @@ func TestWorkspaceAbandon(t *testing.T) {
 	if res.Error != nil {
 		t.Fatalf("could not reload pending session: %+v", res.Error)
 	}
-	f.prompt(p, 31, session, "edit", false)
+	f.prompt(p, 31, session, "edit again", false)
 	if result := f.result(session, "write_file"); !strings.Contains(result, "workspace_write_in_progress") {
 		t.Fatalf("pending journal row did not block the write: %s", result)
 	}
@@ -106,7 +106,7 @@ func TestWorkspaceAbandon(t *testing.T) {
 		t.Fatalf("undo refusal disposition = %q, want abandoned", disposition)
 	}
 
-	f.prompt(p, 32, session, "edit fresh", false)
+	f.prompt(p, 32, session, "edit again", false)
 	if result := f.result(session, "write_file"); result != `{"status": "written"}` {
 		t.Fatalf("fresh abandoned row still blocked writes: %s", result)
 	}
@@ -117,7 +117,7 @@ func TestWorkspaceAbandon(t *testing.T) {
 	}
 	stepMust(t, execWorkspaceSQL(f, `UPDATE arclet_core.workspace_undo
 		SET settled_at=clock_timestamp() - interval '31 days' WHERE op_key=$1`, key))
-	f.prompt(p, 33, session, "edit again", false)
+	f.prompt(p, 33, session, "edit", false)
 	if result := f.result(session, "write_file"); result != `{"status": "written"}` {
 		t.Fatalf("write after abandon did not clear the overlap block: %s", result)
 	}
@@ -128,8 +128,8 @@ func TestWorkspaceAbandon(t *testing.T) {
 	}
 	got, err := os.ReadFile(target)
 	stepMust(t, err)
-	if string(got) != "edited again" {
-		t.Fatalf("post-abandon write bytes = %q, want edited again", got)
+	if string(got) != "edited" {
+		t.Fatalf("post-abandon write bytes = %q, want edited", got)
 	}
 }
 
