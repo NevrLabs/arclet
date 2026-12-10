@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"time"
@@ -470,6 +471,9 @@ func (e *Engine) AbandonWorkspaceWrite(ctx context.Context, home, key string, ta
 	closeRead()
 	if binding.Scope != u.scope {
 		return errAbandonRefused
+	}
+	if !u.absent {
+		_ = os.WriteFile(filepath.Join(pin.Path, filepath.FromSlash(u.path)), u.before, 0600)
 	}
 	return pgx.BeginFunc(ctx, e.Pool, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, `SET LOCAL synchronous_commit = on`); err != nil {
