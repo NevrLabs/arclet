@@ -57,8 +57,12 @@ func TestWorkspaceAbandonedMigrationKeepsRows(t *testing.T) {
 		{"abandon-mig:d1", "restored", true, "st:3"},
 	}
 	for _, r := range rows {
+		var rowTask int64
+		if err := pool.QueryRow(ctx, `INSERT INTO arclet_core.task(session_id,kind,state) VALUES ('abandon-mig','tool','done') RETURNING id`).Scan(&rowTask); err != nil {
+			t.Fatalf("seed task for %s: %v", r.key, err)
+		}
 		if _, err := pool.Exec(ctx, `INSERT INTO arclet_core.intent(task_id,tool,tool_version,replay,args,op_key)
-			VALUES ($1,'write_file',1,'unsafe','{}'::jsonb,$2)`, taskID, r.key); err != nil {
+			VALUES ($1,'write_file',1,'unsafe','{}'::jsonb,$2)`, rowTask, r.key); err != nil {
 			t.Fatalf("seed %s (%s, settled=%t, stages=%s): %v", r.key, r.disposition, r.settled, r.stages, err)
 		}
 		if _, err := pool.Exec(ctx, `INSERT INTO arclet_core.workspace_undo
