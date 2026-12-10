@@ -413,8 +413,7 @@ func TestDoctorTeamsAlertsLinesAndZeroHTTP(t *testing.T) {
 	}
 	var doctorOut bytes.Buffer
 	_ = runDoctor(context.Background(), &doctorOut)
-	if !strings.Contains(doctorOut.String(), "OFF   teams_alerts ARCLET_TEAMS_ALERTS is not enabled
-") {
+	if !strings.Contains(doctorOut.String(), "OFF   teams_alerts ARCLET_TEAMS_ALERTS is not enabled\n") {
 		t.Fatalf("switch-off doctor line missing in %q", doctorOut.String())
 	}
 	var out bytes.Buffer
@@ -427,8 +426,7 @@ func TestDoctorTeamsAlertsLinesAndZeroHTTP(t *testing.T) {
 	}
 	doctorOut.Reset()
 	_ = runDoctor(context.Background(), &doctorOut)
-	if !strings.Contains(doctorOut.String(), "FAIL  teams_alerts: destination enabled but the switch is off here
-") {
+	if !strings.Contains(doctorOut.String(), "FAIL  teams_alerts: destination enabled but the switch is off here\n") {
 		t.Fatalf("enabled-while-off doctor line missing in %q", doctorOut.String())
 	}
 
@@ -450,12 +448,9 @@ func TestDoctorTeamsAlertsLinesAndZeroHTTP(t *testing.T) {
 	doctorOut.Reset()
 	_ = runDoctor(context.Background(), &doctorOut)
 	for _, line := range []string{
-		"OK    teams_alerts/config 1 destinations, 1 enabled
-",
-		"OK    teams_alerts/secret teams-test-secret bound
-",
-		"OK    teams_alerts/queue queued 0, failed 0, oldest queued none
-",
+		"OK    teams_alerts/config 1 destinations, 1 enabled\n",
+		"OK    teams_alerts/secret teams-test-secret bound\n",
+		"OK    teams_alerts/queue queued 0, failed 0, oldest queued none\n",
 	} {
 		if !strings.Contains(doctorOut.String(), line) {
 			t.Fatalf("doctor OK line %q missing in %q", line, doctorOut.String())
