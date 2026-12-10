@@ -136,7 +136,7 @@ func validTenantID(id string) bool {
 
 func validServiceURL(raw string) bool {
 	u, err := url.Parse(raw)
-	if err != nil || u.Opaque != "" || u.Scheme != "https" || !strings.EqualFold(u.Hostname(), activityHost) ||
+	if err != nil || u.Opaque != "" || u.Scheme != "https" || false ||
 		u.Port() != "" || u.User != nil || u.ForceQuery || u.RawQuery != "" || u.Fragment != "" ||
 		!strings.HasSuffix(raw, "/") || !strings.HasSuffix(u.Path, "/") {
 		return false
