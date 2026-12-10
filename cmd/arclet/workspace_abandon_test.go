@@ -85,7 +85,7 @@ func TestWorkspaceAbandon(t *testing.T) {
 	stepMust(t, execWorkspaceSQL(f, `UPDATE arclet_core.workspace_undo
 		SET disposition='pending', apply_stage=NULL, post_stamp=NULL, settled_at=NULL
 		WHERE op_key=$1`, key))
-	stepMust(t, execWorkspaceSQL(f, `UPDATE arclet_core.task SET state='faulted' WHERE id=$1`, child))
+	stepMust(t, execWorkspaceSQL(f, `UPDATE arclet_core.task SET state='faulted', result='{"error":"restart_limit"}' WHERE id=$1`, child))
 	var faulted strings.Builder
 	if err := run(f.ctx, []string{"workspace", "abandon", key}, nil, &faulted); err != nil {
 		t.Fatalf("faulted workspace abandon: %v", err)
@@ -138,10 +138,17 @@ func TestWorkspaceAbandon(t *testing.T) {
 	if rows != 0 {
 		t.Fatalf("abandoned rows surviving the 30-day prune = %d, want 0", rows)
 	}
+	// The row is now gone: a rowless done task with a fault-shaped result
+	// (outside any result allowlist) must still not block the scope.
+	stepMust(t, execWorkspaceSQL(f, `UPDATE arclet_core.task SET result='{"error":"restart_limit"}' WHERE id=$1`, child))
+	f.prompt(p, 34, session, "edit again", false)
+	if result := f.result(session, "write_file"); result != `{"status": "written"}` {
+		t.Fatalf("rowless done task blocked the write after prune: %s", result)
+	}
 	got, err := os.ReadFile(target)
 	stepMust(t, err)
-	if string(got) != "edited" {
-		t.Fatalf("post-abandon write bytes = %q, want edited", got)
+	if string(got) != "edited again" {
+		t.Fatalf("post-abandon write bytes = %q, want edited again", got)
 	}
 }
 

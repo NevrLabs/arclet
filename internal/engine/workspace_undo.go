@@ -92,10 +92,8 @@ func workspaceWriteOverlap(ctx context.Context, q contextQuery, id int64, plan w
 	args := workspaceOverlapArgs(id, plan)
 	err = q.QueryRow(ctx, `SELECT EXISTS (SELECT FROM arclet_core.intent i JOIN arclet_core.task t ON t.id=i.task_id
         WHERE t.id<>$1 AND i.tool IN ('write_file','edit_file') AND i.args#>>'{plan,format}'='workspace-write/v1'
-        AND ((i.args#>>'{plan,scope}'=$2 AND t.state NOT IN ('done','faulted'))
-            OR (((i.args#>>'{plan,scope}'=$2 AND lower(i.args#>>'{plan,path}')=lower($6)) OR `+sameWorkspaceTarget+`)
-            AND NOT (t.result @> '{"status":"written"}'::jsonb OR t.result @> '{"cancelled":true}'::jsonb
-			OR t.result @> '{"discarded":true}'::jsonb OR t.result @> '{"interrupted":true}'::jsonb))))`, args...).Scan(&found)
+        AND t.state NOT IN ('done','faulted')
+        AND (i.args#>>'{plan,scope}'=$2 OR lower(i.args#>>'{plan,path}')=lower($6) OR `+sameWorkspaceTarget+`)`, args...).Scan(&found)
 	if err != nil || found {
 		return
 	}
@@ -109,8 +107,7 @@ func workspaceWriteOverlap(ctx context.Context, q contextQuery, id int64, plan w
 	err = q.QueryRow(ctx, `SELECT EXISTS (SELECT FROM arclet_core.intent i JOIN arclet_core.task t ON t.id=i.task_id
         LEFT JOIN arclet_core.workspace_undo u USING (op_key) WHERE `+relatedAuto+`
         AND (u.disposition IN ('pending','restoring') OR
-            (u.op_key IS NULL AND (t.state <> 'done' OR NOT (t.result @> '{"status":"written"}'::jsonb OR t.result @> '{"cancelled":true}'::jsonb
-			OR t.result @> '{"discarded":true}'::jsonb OR t.result @> '{"interrupted":true}'::jsonb)))))`, args[:5]...).Scan(&found)
+            (u.op_key IS NULL AND t.state <> 'done'))`, args[:5]...).Scan(&found)
 	return
 }
 
