@@ -88,9 +88,9 @@ func TestAlertsAddConversationIDWarning(t *testing.T) {
 	if err != nil {
 		t.Fatalf("alerts add --conversation-id: %v", err)
 	}
-	warning := "alerts will go wherever this conversation id points; run `alerts test` to check it"
-	if !strings.Contains(out.String(), warning) {
-		t.Fatalf("alerts add --conversation-id warning = %q, want %q", out.String(), warning)
+	want := "added alert destination main (disabled)\nalerts will go wherever this conversation id points; run `alerts test` to check it\n"
+	if out.String() != want {
+		t.Fatalf("alerts add --conversation-id output = %q, want exactly %q", out.String(), want)
 	}
 	if got := alertCount(t, `SELECT count(*)::int FROM arclet_core.delivery_destination WHERE name='main' AND enabled=false`); got != 1 {
 		t.Fatalf("disabled destination rows = %d, want 1", got)
