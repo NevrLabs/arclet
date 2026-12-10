@@ -63,13 +63,29 @@ type PatchOp struct {
 	Line  int      // 1-based patch text line of the section marker
 }
 
+type PatchBody struct {
+	Kind byte // ' ', '-', '+'
+	Text string
+}
+
 type PatchHunk struct {
-	Anchor  string
-	Context []string
-	Minus   []string
-	Plus    []string
-	Index   int // 1-based index across the whole patch
-	Line    int // 1-based patch text line of the @@ header
+	Anchor string
+	Body   []PatchBody // hunk body lines in patch text order (§5.1.1)
+	Index  int         // 1-based index across the whole patch
+	Line   int         // 1-based patch text line of the @@ header
+}
+
+// searchReplace returns S and R in the hunk's own line order.
+func (h *PatchHunk) searchReplace() (search, replace []string) {
+	for _, b := range h.Body {
+		if b.Kind != '+' {
+			search = append(search, b.Text)
+		}
+		if b.Kind != '-' {
+			replace = append(replace, b.Text)
+		}
+	}
+	return
 }
 
 // ParsePatch implements the exact §4 grammar; every deviation is one closed
@@ -105,16 +121,28 @@ func ParsePatch(text string) ([]PatchOp, *PatchRefusal) {
 			if h == nil {
 				return &PatchRefusal{Code: "patch_syntax", File: op.File, Line: op.Line + 1}
 			}
-			if len(h.Context) == 0 && len(h.Minus) == 0 && len(h.Plus) == 0 {
+			var context, minus, plus int
+			for _, b := range h.Body {
+				switch b.Kind {
+				case ' ':
+					context++
+				case '-':
+					minus++
+				default:
+					plus++
+				}
+			}
+			if len(h.Body) == 0 {
 				return &PatchRefusal{Code: "patch_syntax", File: op.File, Hunk: h.Index, Line: h.Line}
 			}
-			if len(h.Minus) == 0 && len(h.Plus) == 0 {
+			if minus == 0 && plus == 0 {
 				return &PatchRefusal{Code: "patch_hunk_noop", File: op.File, Hunk: h.Index}
 			}
-			if len(h.Context) == 0 && len(h.Minus) == 0 {
+			if context == 0 && minus == 0 {
 				return &PatchRefusal{Code: "patch_hunk_no_context", File: op.File, Hunk: h.Index}
 			}
-			if slices.Equal(h.Minus, h.Plus) {
+			search, replace := h.searchReplace()
+			if slices.Equal(search, replace) {
 				return &PatchRefusal{Code: "patch_hunk_noop", File: op.File, Hunk: h.Index}
 			}
 		} else if len(op.Add) == 0 {
@@ -159,7 +187,7 @@ func ParsePatch(text string) ([]PatchOp, *PatchRefusal) {
 			if strings.HasPrefix(line, "@@ ") {
 				anchor = strings.TrimSuffix(line[3:], " @@")
 				if anchor == "" || anchor == "@@" {
-					return nil, &PatchRefusal{Code: "patch_syntax", Line: n}
+					return nil, &PatchRefusal{Code: "patch_syntax", File: len(ops), Line: n}
 				}
 			}
 			hunks++
@@ -183,14 +211,7 @@ func ParsePatch(text string) ([]PatchOp, *PatchRefusal) {
 			if h == nil {
 				return nil, &PatchRefusal{Code: "patch_syntax", File: cur + 1, Line: n}
 			}
-			switch line[0] {
-			case ' ':
-				h.Context = append(h.Context, line[1:])
-			case '-':
-				h.Minus = append(h.Minus, line[1:])
-			default:
-				h.Plus = append(h.Plus, line[1:])
-			}
+			h.Body = append(h.Body, PatchBody{Kind: line[0], Text: line[1:]})
 		default:
 			return nil, &PatchRefusal{Code: "patch_syntax", File: len(ops), Line: n}
 		}
@@ -364,8 +385,7 @@ func matchUpdate(op PatchOp, in PatchEntryInput, idx int) (string, PatchEntryPla
 	hunkPlans := make([]PatchPlanHunk, 0, len(op.Hunks))
 	for hi := range op.Hunks {
 		h := &op.Hunks[hi]
-		search := append(append([]string{}, h.Context...), h.Minus...)
-		replace := append(append([]string{}, h.Context...), h.Plus...)
+		search, replace := h.searchReplace()
 		from := 0
 		if h.Anchor != "" {
 			var at []int
