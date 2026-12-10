@@ -77,6 +77,9 @@ func TestAlertAddRollsBackAnchorWhenDestinationInsertFails(t *testing.T) {
 	if _, err := e.AddAlertDestination(ctx, input); err != nil {
 		t.Fatalf("seed destination: %v", err)
 	}
+	if _, err := e.Pool.Exec(ctx, `DELETE FROM arclet_core.lease WHERE session_id='alert-rollback'`); err != nil {
+		t.Fatalf("drop the seeded anchor lease: %v", err)
+	}
 	if _, err := e.Pool.Exec(ctx, `DELETE FROM arclet_core.session WHERE id='alert-rollback'`); err != nil {
 		t.Fatalf("drop the seeded anchor: %v", err)
 	}
