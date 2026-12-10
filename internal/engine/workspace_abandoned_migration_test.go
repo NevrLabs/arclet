@@ -51,8 +51,8 @@ func TestWorkspaceAbandonedMigrationKeepsRows(t *testing.T) {
 	for _, r := range rows {
 		if _, err := pool.Exec(ctx, `INSERT INTO arclet_core.intent(task_id,tool,tool_version,replay,args,op_key)
 			VALUES ($1,'write_file',1,'unsafe','{}'::jsonb,$2)`, taskID, r.key); err != nil {
-		t.Fatalf("seed/migration exec: %v", err)
-	}
+			t.Fatalf("seed/migration exec: %v", err)
+		}
 		if _, err := pool.Exec(ctx, `INSERT INTO arclet_core.workspace_undo
 			(op_key,install_scope,root_scope,path,pre_absent,post_sha256,apply_stage,post_stamp,settled_at,disposition)
 			VALUES ($2,$3,'abandon-mig-root','same.txt',true,$1,
@@ -60,8 +60,8 @@ func TestWorkspaceAbandonedMigrationKeepsRows(t *testing.T) {
 			CASE WHEN $4::text IS NULL THEN NULL ELSE 'st:post:'||$4::text END,
 			CASE WHEN $5::text = 'now()' THEN clock_timestamp() ELSE NULL END,
 			$6)`, sha, r.key, scope, nullIfEmpty(r.stages), r.settled, r.disposition); err != nil {
-		t.Fatalf("seed/migration exec: %v", err)
-	}
+			t.Fatalf("seed/migration exec: %v", err)
+		}
 	}
 	// Apply 0024 on the populated table.
 	data := migrationBytes(23)
