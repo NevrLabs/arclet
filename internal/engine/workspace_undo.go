@@ -107,7 +107,7 @@ func workspaceWriteOverlap(ctx context.Context, q contextQuery, id int64, plan w
 	err = q.QueryRow(ctx, `SELECT EXISTS (SELECT FROM arclet_core.intent i JOIN arclet_core.task t ON t.id=i.task_id
         LEFT JOIN arclet_core.workspace_undo u USING (op_key) WHERE `+relatedAuto+`
         AND (u.disposition IN ('pending','restoring') OR
-            (u.op_key IS NULL AND t.state <> 'done')))`, args[:5]...).Scan(&found)
+            (u.op_key IS NULL AND t.state NOT IN ('done','faulted'))))`, args[:5]...).Scan(&found)
 	return
 }
 
