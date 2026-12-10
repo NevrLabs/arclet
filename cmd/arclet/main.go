@@ -803,9 +803,21 @@ func serveGateway(ctx context.Context, e *engine.Engine, catalog modelCatalog, b
 	default:
 		return errors.New("expected at most one messaging transport")
 	}
+	alertsEnabled, err := teamsAlertsSwitch()
+	if err != nil {
+		return err
+	}
 	path, err := socketPath(true)
 	if err != nil {
 		return err
+	}
+	if !alertsEnabled {
+		transport = nil
+	} else if transport == nil {
+		transport, err = newTeamsAlertsTransport(ctx, e, filepath.Dir(path))
+		if err != nil {
+			return err
+		}
 	}
 	var skill string
 	if name := os.Getenv("ARCLET_SKILL"); name != "" {

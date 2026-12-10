@@ -463,6 +463,7 @@ func TestStatusPrint(t *testing.T) {
 		RunningAttempts:  1,
 		EnabledSchedules: 2,
 		NextSchedule:     "2026-11-21T10:00:00Z",
+		Alerts:           "queued 0, failed 0",
 	}
 	printStatus(&out, rep)
 	want := strings.Join([]string{
@@ -473,6 +474,7 @@ func TestStatusPrint(t *testing.T) {
 		"ready age  45s",
 		"attempts   1 running",
 		"schedules  2 enabled, next 2026-11-21T10:00:00Z",
+		"alerts     queued 0, failed 0",
 		"",
 	}, "\n")
 	if out.String() != want {

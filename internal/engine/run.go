@@ -545,6 +545,9 @@ func (l *Lease) dispatchMessage(ctx context.Context, transport MessagingTranspor
 	var retry time.Duration
 	if claim.state == "queued" {
 		res, err := transport.CreateReply(call, claim.reply)
+		if target.origin != "inbound" {
+			logAlertCreate(claim.receipt, target.destination, res, err)
+		}
 		if err == nil && call.Err() == nil && time.Now().Before(ioDeadline) {
 			switch {
 			case !res.NoCreate && res.RetryAfter == 0 && claim.matches(res.Message):
