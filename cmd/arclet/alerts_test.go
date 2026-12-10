@@ -344,8 +344,10 @@ func TestAlertsGatewaySwitchAndStartupValidation(t *testing.T) {
 	seedAlertsSecret(t, home)
 	addAlertFixture(t, "main")
 	pool := alertsPool(t)
-	e := &engine.Engine{Pool: pool, Runtime: newID(), Lim: engine.DefaultLimits, Tools: map[string]engine.Tool{}}
-	id, _, err := e.QueueAlertTest(context.Background(), "main", "gateway")
+	gatewayEngine := func() *engine.Engine {
+		return &engine.Engine{Pool: pool, Runtime: newID(), Lim: engine.DefaultLimits, Tools: map[string]engine.Tool{}}
+	}
+	id, _, err := gatewayEngine().QueueAlertTest(context.Background(), "main", "gateway")
 	stepMust(t, err)
 	_, err = pool.Exec(context.Background(), `UPDATE arclet_core.delivery_destination SET enabled=true`)
 	stepMust(t, err)
@@ -355,7 +357,7 @@ func TestAlertsGatewaySwitchAndStartupValidation(t *testing.T) {
 		ctx, cancel := context.WithCancel(context.Background())
 		done := make(chan error, 1)
 		fake := &b6Fake{}
-		go func() { done <- serveGateway(ctx, e, modelCatalog{}, false, fake) }()
+		go func() { done <- serveGateway(ctx, gatewayEngine(), modelCatalog{}, false, fake) }()
 		time.Sleep(400 * time.Millisecond)
 		cancel()
 		if err := <-done; err != nil {
@@ -371,7 +373,7 @@ func TestAlertsGatewaySwitchAndStartupValidation(t *testing.T) {
 		ctx, cancel := context.WithCancel(context.Background())
 		done := make(chan error, 1)
 		fake := &b6Fake{}
-		go func() { done <- serveGateway(ctx, e, modelCatalog{}, false, fake) }()
+		go func() { done <- serveGateway(ctx, gatewayEngine(), modelCatalog{}, false, fake) }()
 		stepWait(t, "alert dispatch", func() bool { return len(fake.observed("create")) == 1 })
 		cancel()
 		if err := <-done; err != nil {
@@ -386,7 +388,7 @@ func TestAlertsGatewaySwitchAndStartupValidation(t *testing.T) {
 		t.Setenv("ARCLET_TEAMS_ALERTS", "1")
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
-		if err := serveGateway(ctx, e, modelCatalog{}, false); err == nil || !strings.Contains(err.Error(), "enabled destination is invalid") {
+		if err := serveGateway(ctx, gatewayEngine(), modelCatalog{}, false); err == nil || !strings.Contains(err.Error(), "enabled destination is invalid") {
 			t.Fatalf("invalid enabled destination startup error = %v", err)
 		}
 	})
