@@ -46,27 +46,29 @@ func TestWorkspaceAbandonedMigrationKeepsRows(t *testing.T) {
 	sha := strings.Repeat("a", 64)
 	scope := strings.Repeat("b", 64)
 	type row struct {
-		key, disposition, settled, stages string
+		key, disposition string
+		settled          bool
+		stages           string
 	}
 	rows := []row{
-		{"abandon-mig:p1", "pending", "NULL", "NULL"},
-		{"abandon-mig:a1", "applied", "now()", "'st:1'"},
-		{"abandon-mig:r1", "restoring", "NULL", "'st:2'"},
-		{"abandon-mig:d1", "restored", "now()", "'st:3'"},
+		{"abandon-mig:p1", "pending", false, ""},
+		{"abandon-mig:a1", "applied", true, "st:1"},
+		{"abandon-mig:r1", "restoring", false, "st:2"},
+		{"abandon-mig:d1", "restored", true, "st:3"},
 	}
 	for _, r := range rows {
 		if _, err := pool.Exec(ctx, `INSERT INTO arclet_core.intent(task_id,tool,tool_version,replay,args,op_key)
 			VALUES ($1,'write_file',1,'unsafe','{}'::jsonb,$2)`, taskID, r.key); err != nil {
-			t.Fatalf("seed/migration exec: %v", err)
+			t.Fatalf("seed %s (%s, settled=%s, stages=%s): %v", r.key, r.disposition, r.settled, r.stages, err)
 		}
 		if _, err := pool.Exec(ctx, `INSERT INTO arclet_core.workspace_undo
 			(op_key,install_scope,root_scope,path,pre_absent,post_sha256,apply_stage,post_stamp,settled_at,disposition)
 			VALUES ($2,$3,'abandon-mig-root','same.txt',true,$1,
 			CASE WHEN $4::text IS NULL THEN NULL ELSE $4::text END,
 			CASE WHEN $4::text IS NULL THEN NULL ELSE 'st:post:'||$4::text END,
-			CASE WHEN $5::text = 'now()' THEN clock_timestamp() ELSE NULL END,
+			CASE WHEN $5::boolean THEN clock_timestamp() ELSE NULL END,
 			$6)`, sha, r.key, scope, nullIfEmpty(r.stages), r.settled, r.disposition); err != nil {
-			t.Fatalf("seed/migration exec: %v", err)
+			t.Fatalf("seed %s (%s, settled=%s, stages=%s): %v", r.key, r.disposition, r.settled, r.stages, err)
 		}
 	}
 	// Apply 0024 on the populated table.
@@ -75,7 +77,7 @@ func TestWorkspaceAbandonedMigrationKeepsRows(t *testing.T) {
 		t.Fatalf("apply migration 0024: %v", err)
 	}
 	if _, err := pool.Exec(ctx, `INSERT INTO arclet_core.schema_version VALUES (24,$1)`, callDigest(string(data))); err != nil {
-		t.Fatalf("seed/migration exec: %v", err)
+		t.Fatalf("record migration 0024: %v", err)
 	}
 	var count int
 	must(t, pool.QueryRow(ctx, `SELECT count(*) FROM arclet_core.workspace_undo`).Scan(&count))
@@ -92,12 +94,12 @@ func TestWorkspaceAbandonedMigrationKeepsRows(t *testing.T) {
 	// The new CHECK admits abandoned-with-settlement and refuses abandoned-without.
 	if _, err := pool.Exec(ctx, `INSERT INTO arclet_core.intent(task_id,tool,tool_version,replay,args,op_key)
 		VALUES ($1,'write_file',1,'unsafe','{}'::jsonb,'abandon-mig:ab1')`, taskID); err != nil {
-		t.Fatalf("seed/migration exec: %v", err)
+		t.Fatalf("seed abandoned-admit intent: %v", err)
 	}
 	if _, err := pool.Exec(ctx, `INSERT INTO arclet_core.workspace_undo
 		(op_key,install_scope,root_scope,path,pre_absent,post_sha256,settled_at,disposition)
 		VALUES ('abandon-mig:ab1',$1,'abandon-mig-root','other.txt',true,$2,now(),'abandoned')`, scope, sha); err != nil {
-		t.Fatalf("seed/migration exec: %v", err)
+		t.Fatalf("seed abandoned row: %v", err)
 	}
 	if _, err := pool.Exec(ctx, `INSERT INTO arclet_core.workspace_undo
 		(op_key,install_scope,root_scope,path,pre_absent,post_sha256,disposition)
