@@ -382,6 +382,15 @@ func TestAlertsGatewaySwitchAndStartupValidation(t *testing.T) {
 		_ = id
 	})
 
+	t.Run("literal two refuses startup", func(t *testing.T) {
+		t.Setenv("ARCLET_TEAMS_ALERTS", "2")
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		if err := serveGateway(ctx, gatewayEngine(), modelCatalog{}, false); err == nil || !strings.Contains(err.Error(), "ARCLET_TEAMS_ALERTS must be 0 or 1") {
+			t.Fatalf("ARCLET_TEAMS_ALERTS=2 startup error = %v", err)
+		}
+	})
+
 	t.Run("invalid enabled destination refuses startup", func(t *testing.T) {
 		_, err := pool.Exec(context.Background(), `UPDATE arclet_core.delivery_destination SET service_url='https://evil.example/'`)
 		stepMust(t, err)
@@ -402,6 +411,12 @@ func TestDoctorTeamsAlertsLinesAndZeroHTTP(t *testing.T) {
 	if c := findCheck(t, checks, "teams_alerts"); c.err != errRunTestsOff || c.info != "ARCLET_TEAMS_ALERTS is not enabled" {
 		t.Fatalf("switch-off doctor check = %+v", c)
 	}
+	var doctorOut bytes.Buffer
+	_ = runDoctor(context.Background(), &doctorOut)
+	if !strings.Contains(doctorOut.String(), "OFF   teams_alerts ARCLET_TEAMS_ALERTS is not enabled
+") {
+		t.Fatalf("switch-off doctor line missing in %q", doctorOut.String())
+	}
 	var out bytes.Buffer
 	if err := runAlerts(context.Background(), []string{"enable", "main"}, &out); err != nil {
 		t.Fatalf("enable: %v", err)
@@ -409,6 +424,12 @@ func TestDoctorTeamsAlertsLinesAndZeroHTTP(t *testing.T) {
 	checks = doctorChecks(context.Background())
 	if c := findCheck(t, checks, "teams_alerts"); c.err == nil || c.err.Error() != "destination enabled but the switch is off here" {
 		t.Fatalf("enabled-while-off doctor check = %+v", c)
+	}
+	doctorOut.Reset()
+	_ = runDoctor(context.Background(), &doctorOut)
+	if !strings.Contains(doctorOut.String(), "FAIL  teams_alerts: destination enabled but the switch is off here
+") {
+		t.Fatalf("enabled-while-off doctor line missing in %q", doctorOut.String())
 	}
 
 	t.Setenv("ARCLET_TEAMS_ALERTS", "1")
@@ -425,6 +446,20 @@ func TestDoctorTeamsAlertsLinesAndZeroHTTP(t *testing.T) {
 	}
 	if c := findCheck(t, checks, "teams_alerts/queue"); c.err != nil {
 		t.Fatalf("queue check = %+v", c)
+	}
+	doctorOut.Reset()
+	_ = runDoctor(context.Background(), &doctorOut)
+	for _, line := range []string{
+		"OK    teams_alerts/config 1 destinations, 1 enabled
+",
+		"OK    teams_alerts/secret teams-test-secret bound
+",
+		"OK    teams_alerts/queue queued 0, failed 0, oldest queued none
+",
+	} {
+		if !strings.Contains(doctorOut.String(), line) {
+			t.Fatalf("doctor OK line %q missing in %q", line, doctorOut.String())
+		}
 	}
 	out.Reset()
 	if err := runAlerts(context.Background(), []string{"list"}, &out); err != nil {
