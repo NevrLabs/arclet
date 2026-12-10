@@ -14,12 +14,12 @@ func TestWorkspaceAbandon(t *testing.T) {
 	p := connectACPPeer(t, f.ctx, client)
 	session := f.open(p, 2, f.a).Result.SessionID
 	f.prompt(p, 3, session, "edit", false)
-	var key string
+	var key, applyStage, postStamp string
 	var child int64
-	stepMust(t, f.db.QueryRow(f.ctx, `SELECT u.op_key, i.task_id
+	stepMust(t, f.db.QueryRow(f.ctx, `SELECT u.op_key, i.task_id, u.apply_stage, u.post_stamp
 		FROM arclet_core.workspace_undo u JOIN arclet_core.intent i USING (op_key)
 		JOIN arclet_core.task c ON c.id=i.task_id
-		WHERE c.session_id=$1 AND u.disposition='applied'`, session).Scan(&key, &child))
+		WHERE c.session_id=$1 AND u.disposition='applied'`, session).Scan(&key, &child, &applyStage, &postStamp))
 	stop()
 
 	target := filepath.Join(f.a, "same.txt")
@@ -72,6 +72,7 @@ func TestWorkspaceAbandon(t *testing.T) {
 		t.Fatalf("abandoned row = disposition %q settled %t evidence %t null stages %t", disposition, settled, evidence, nullStages)
 	}
 
+	stepMust(t, execWorkspaceSQL(f, `UPDATE arclet_core.workspace_undo SET apply_stage=$2, post_stamp=$3 WHERE op_key=$1`, key, applyStage, postStamp))
 	if err := run(f.ctx, []string{"workspace", "undo", key}, nil, io.Discard); err == nil {
 		t.Fatal("undo of an abandoned workspace write succeeded")
 	}
