@@ -259,7 +259,7 @@ func (l *Lease) runWorkspacePatch(ctx context.Context, t *task, in toolInput, re
 	if conflictState {
 		return l.finishWorkspaceWrite(ctx, t, in, conflict)
 	}
-	if refusal != nil {
+	if refusal != nil && replay {
 		return l.finishWorkspaceWrite(ctx, t, in, patchOutcome(refusal))
 	}
 	var plan workspace.PatchPlan
