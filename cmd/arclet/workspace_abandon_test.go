@@ -56,11 +56,18 @@ func TestWorkspaceAbandon(t *testing.T) {
 	}
 
 	stepMust(t, execWorkspaceSQL(f, `UPDATE arclet_core.task SET state='done', result='{"cancelled":true}' WHERE id=$1`, child))
-	// A pending journal row blocks the target while it exists.
-	f.prompt(p, 4, session, "edit", false)
-	if result := f.result(session, "write_file"); !strings.Contains(result, "workspace_write_in_progress") {
-		t.Fatalf("pre-abandon write was not blocked by the pending journal: %s", result)
+	// The pending journal row blocks the target through the live gateway.
+	client, stop = f.start()
+	p = connectACPPeer(t, f.ctx, client)
+	res, _ := workspaceRPC(p, 30, "session/load", session, f.a)
+	if res.Error != nil {
+		t.Fatalf("could not reload pending session: %+v", res.Error)
 	}
+	f.prompt(p, 31, session, "edit while pending", false)
+	if result := f.result(session, "write_file"); !strings.Contains(result, "workspace_write_in_progress") {
+		t.Fatalf("pending journal row did not block the write: %s", result)
+	}
+
 	var out strings.Builder
 	abandonErr := run(f.ctx, []string{"workspace", "abandon", key}, nil, &out)
 	wantOutput := "abandoned " + key + ": clears the block, not the effect; files already renamed stay as they are\n"
@@ -99,13 +106,7 @@ func TestWorkspaceAbandon(t *testing.T) {
 		t.Fatalf("undo refusal disposition = %q, want abandoned", disposition)
 	}
 
-	client, stop = f.start()
-	p = connectACPPeer(t, f.ctx, client)
-	res, _ := workspaceRPC(p, 20, "session/load", session, f.a)
-	if res.Error != nil {
-		t.Fatalf("could not reload abandoned session: %+v", res.Error)
-	}
-	f.prompt(p, 20, session, "edit fresh", false)
+	f.prompt(p, 32, session, "edit fresh", false)
 	if result := f.result(session, "write_file"); result != `{"status": "written"}` {
 		t.Fatalf("fresh abandoned row still blocked writes: %s", result)
 	}
@@ -116,7 +117,7 @@ func TestWorkspaceAbandon(t *testing.T) {
 	}
 	stepMust(t, execWorkspaceSQL(f, `UPDATE arclet_core.workspace_undo
 		SET settled_at=clock_timestamp() - interval '31 days' WHERE op_key=$1`, key))
-	f.prompt(p, 21, session, "edit again", false)
+	f.prompt(p, 33, session, "edit again", false)
 	if result := f.result(session, "write_file"); result != `{"status": "written"}` {
 		t.Fatalf("write after abandon did not clear the overlap block: %s", result)
 	}
