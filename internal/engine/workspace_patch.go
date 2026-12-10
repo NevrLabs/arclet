@@ -520,7 +520,7 @@ func (l *Lease) journalPatch(ctx context.Context, t *task, in toolInput, plan wo
 		if err := pruneJournal(query, tx, install); err != nil {
 			return err
 		}
-		room, err := journalRoom(query, tx, install, patchPreBytes(entries))
+		room, err := journalRoom(query, tx, install, int64(1+len(entries)), patchPreBytes(entries))
 		if err != nil {
 			return err
 		}
@@ -590,17 +590,19 @@ func pruneJournal(ctx context.Context, tx pgx.Tx, install string) error {
 }
 
 // journalRoom applies the 1024-row / 64 MiB install budget across BOTH
-// journal shapes (§7.6: the patch tables count, 1 + N rows per patch), the
-// same both-directions shape the overlap extension takes in S28b-2.
-func journalRoom(ctx context.Context, tx pgx.Tx, install string, extra int64) (bool, error) {
+// journal shapes (§7.6: the patch tables count, 1 + N rows per patch). The
+// single-file caller passes extraRows=1, whose boundary (existing+1 <= 1024)
+// is exactly the historical existing < 1024.
+func journalRoom(ctx context.Context, tx pgx.Tx, install string, extraRows, extraBytes int64) (bool, error) {
 	var room bool
 	err := tx.QueryRow(ctx, `SELECT
 		  (SELECT count(*) FROM arclet_core.workspace_undo WHERE install_scope=$1)
-		+ (SELECT count(*) FROM arclet_core.workspace_patch WHERE install_scope=$1) < 1024
+		+ (SELECT count(*) FROM arclet_core.workspace_patch WHERE install_scope=$1)
+		+ $2 <= 1024
 		AND (SELECT coalesce(sum(octet_length(pre_bytes)),0) FROM arclet_core.workspace_undo WHERE install_scope=$1)
 		  + (SELECT coalesce(sum(octet_length(f.pre_bytes)),0) FROM arclet_core.workspace_patch_file f
 			JOIN arclet_core.workspace_patch p USING (op_key) WHERE p.install_scope=$1)
-		  + $2::bigint <= 67108864`, install, extra).Scan(&room)
+		  + $3::bigint <= 67108864`, install, extraRows, extraBytes).Scan(&room)
 	return room, err
 }
 

@@ -212,7 +212,7 @@ func (l *Lease) journalWrite(ctx context.Context, t *task, in toolInput, plan wo
 		if err := pruneJournal(query, tx, u.install); err != nil {
 			return err
 		}
-		room, err := journalRoom(query, tx, u.install, int64(len(u.before)))
+		room, err := journalRoom(query, tx, u.install, 1, int64(len(u.before)))
 		if err != nil {
 			return err
 		}
