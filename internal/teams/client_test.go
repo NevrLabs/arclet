@@ -298,7 +298,7 @@ func newNetworkFixture(t *testing.T, tokenHandler, activityHandler http.HandlerF
 		tokenServer:    tokenServer,
 		activityServer: activityServer,
 		pki:            pki,
-		ports:          map[string]string{
+		ports: map[string]string{
 			tokenHost:    serverPort(t, tokenServer),
 			activityHost: serverPort(t, activityServer),
 		},
