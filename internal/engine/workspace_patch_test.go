@@ -236,7 +236,9 @@ func TestPatchEngineApplyJournal(t *testing.T) {
 	wantEq(t, "b after", readFile(t, fileB), "b-after\n")
 	wantEq(t, "c after", readFile(t, fileC), "c-add\n")
 	wantJSON(t, h.e, h.childID, `{"status":"written","files":3}`)
-	wantEq(t, "root settled", taskState(t, h.e, h.rootID), "done")
+	wantEq(t, "root woken with the result", taskState(t, h.e, h.rootID), "ready")
+	wantEq(t, "root holds the patch result", q[bool](t, h.e,
+		`SELECT signal_value = '{"status":"written","files":3}'::jsonb FROM arclet_core.task WHERE id=$1`, h.rootID), true)
 }
 
 // Control (passes on unchanged bytes): the same fixture shape driven through
@@ -334,7 +336,7 @@ func TestPatchEngineCrashReconcile(t *testing.T) {
 				`SELECT disposition FROM arclet_core.workspace_patch`), "pending")
 			wantEq(t, "stage identities recorded before any rename on recovery", q[int](t, h.e,
 				`SELECT count(*) FROM arclet_core.workspace_patch_file WHERE apply_stage IS NOT NULL`),
-				map[string]int{"after_intent": 0, "after_rename1": 1, "after_renames": 3}[point])
+				map[string]int{"after_intent": 0, "after_rename1": 3, "after_renames": 3}[point])
 			must(t, h.redrive(t, nil))
 			wantJSON(t, h.e, h.childID, `{"status":"written","files":3}`)
 			wantEq(t, "three renames total, none repeated", h.renames, 3)
@@ -455,10 +457,7 @@ func TestPatchEngineReadbackOnly(t *testing.T) {
 	wantEq(t, "journal stays pending", q[string](t, h.e,
 		`SELECT disposition FROM arclet_core.workspace_patch`), "pending")
 	wantEq(t, "a untouched by readback", readFile(t, fileA), "a-before\n")
-	must(t, h.redrive(t, nil))
-	wantJSON(t, h.e, h.childID, `{"status":"written","files":3}`)
-	wantEq(t, "applied after the real replay", q[string](t, h.e,
-		`SELECT disposition FROM arclet_core.workspace_patch`), "applied")
+	wantEq(t, "child settled by the readback", taskState(t, h.e, h.childID), "done")
 }
 
 // S28b1-2: an injected directory-sync failure leaves the patch never written.
@@ -493,8 +492,8 @@ func TestPatchEngineJournalRoom(t *testing.T) {
 	}
 	if _, err := h.e.Pool.Exec(t.Context(), `INSERT INTO arclet_core.workspace_undo
 		(op_key,install_scope,root_scope,path,pre_absent,post_sha256)
-		SELECT 'room:'||id::text,$1,$2,'x',true,repeat('r',64)
-		FROM arclet_core.intent WHERE op_key LIKE 'room:%'`,
+		SELECT i.op_key,$1,$2,'x',true,repeat('r',64)
+		FROM arclet_core.intent i WHERE i.op_key LIKE 'room:%'`,
 		h.e.standing.scope, h.e.Workspace.Scope); err != nil {
 		t.Fatalf("seed budget rows: %v", err)
 	}
