@@ -240,7 +240,7 @@ func TestDecodePatchArgs(t *testing.T) {
 	if _, code, _ := DecodePatchArgs(`{"patch":1}`); code != "workspace_invalid_args" {
 		t.Fatalf("wrong type = %s", code)
 	}
-	big := `{"patch":"` + strings.Repeat("x", MaxToolArguments) + `"}`
+	big := `{"patch":"` + strings.Repeat("x", strictjson.MaxToolArguments) + `"}`
 	if _, code, hint := DecodePatchArgs(big); code != "patch_too_large" || hint != "split" {
 		t.Fatalf("encoded cap = %s %s", code, hint)
 	}
@@ -255,7 +255,7 @@ func TestDecodePatchArgs(t *testing.T) {
 	}
 	// Decoded cap binds under the encoded ceiling.
 	plain := `{"patch":"` + strings.Repeat("x", PatchTextLimit+4) + `"}`
-	if len(plain) >= MaxToolArguments {
+	if len(plain) >= strictjson.MaxToolArguments {
 		t.Fatal("fixture must stay under the encoded ceiling")
 	}
 	if _, code, hint := DecodePatchArgs(plain); code != "patch_too_large" || hint != "split" {
