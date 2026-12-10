@@ -787,12 +787,7 @@ func (l *Lease) applyWorkspacePatch(ctx context.Context, t *task, in toolInput, 
 				return ErrFenced
 			}
 		}
-		tag, err := tx.Exec(ctx, `UPDATE arclet_core.workspace_patch SET disposition='applied',settled_at=clock_timestamp()
-			WHERE op_key=$1 AND disposition='pending'`, key)
-		if err == nil && tag.RowsAffected() != 1 {
-			return ErrFenced
-		}
-		return err
+		return nil
 	})
 	return Outcome{kind: outNoop}, err
 }
