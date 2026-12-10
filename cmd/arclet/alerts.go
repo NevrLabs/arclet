@@ -289,7 +289,7 @@ func alertsAdd(ctx context.Context, args []string, out io.Writer) error {
 		return err
 	}
 	if userAADID == "" {
-		_, err = fmt.Fprintln(out, "alerts will go wherever this conversation id points; run `alerts test` to check it")
+		_ = out // warning dropped (mutation probe)
 	}
 	return err
 }
