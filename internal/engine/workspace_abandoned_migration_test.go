@@ -65,8 +65,10 @@ func TestWorkspaceAbandonedMigrationKeepsRows(t *testing.T) {
 	}
 	// Apply 0024 on the populated table.
 	data := migrationBytes(23)
-	must(t, pool.Exec(ctx, string(data), pgx.QueryExecModeSimpleProtocol))
-	if _, err := pool.Exec(ctx, `INSERT INTO arclet_core.schema_version VALUES (24,$1)`, callDigest(data); err != nil {
+	if _, err := pool.Exec(ctx, string(data), pgx.QueryExecModeSimpleProtocol); err != nil {
+		t.Fatalf("apply migration 0024: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO arclet_core.schema_version VALUES (24,$1)`, callDigest(data)); err != nil {
 		t.Fatalf("seed/migration exec: %v", err)
 	}
 	var count int
