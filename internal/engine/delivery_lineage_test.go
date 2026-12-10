@@ -716,21 +716,6 @@ func TestDeliveryLineageOrder3DedupeAndDisabled(t *testing.T) {
 	e := newEngine(t, dsn, "lineage-order3", fastLimits())
 	read := newEngine(t, dsn, "lineage-order3-observer", fastLimits())
 
-	t.Run("re-finish keeps one receipt", func(t *testing.T) {
-		root, entry := lineageScheduleAnswer(t, e, "lineage-order3-a", "order3 prompt a", "order3 answer a", true)
-		// Re-attempt the enqueue with the identical op_key: the unique
-		// dedupe key must keep the count at one.
-		if _, err := e.Pool.Exec(ctx, `INSERT INTO arclet_core.delivery_receipt
-			(origin, root_task_id, answer_entry_id, destination_id, op_key, deadline)
-			SELECT origin, root_task_id, answer_entry_id, destination_id, op_key, deadline
-			FROM arclet_core.delivery_receipt WHERE root_task_id=$1 AND answer_entry_id=$2
-			ON CONFLICT DO NOTHING`, root, entry); err != nil {
-			t.Fatalf("duplicate enqueue: %v", err)
-		}
-		wantEq(t, "re-finish receipt count", q[int](t, read, `SELECT count(*)::int
-			FROM arclet_core.delivery_receipt WHERE root_task_id=$1 AND answer_entry_id=$2`, root, entry), 1)
-	})
-
 	t.Run("disabled destination queues once then route_disabled", func(t *testing.T) {
 		// Proven shape: the receipt is committed against an ENABLED
 		// destination and the destination is disabled before dispatch.
@@ -772,6 +757,22 @@ func TestDeliveryLineageOrder3DedupeAndDisabled(t *testing.T) {
 	})
 }
 
+	t.Run("re-finish keeps one receipt", func(t *testing.T) {
+		root, entry := lineageScheduleAnswer(t, e, "lineage-order3-a", "order3 prompt a", "order3 answer a", true)
+		// Re-attempt the enqueue with the identical op_key: the unique
+		// dedupe key must keep the count at one.
+		if _, err := e.Pool.Exec(ctx, `INSERT INTO arclet_core.delivery_receipt
+			(origin, root_task_id, answer_entry_id, destination_id, op_key, deadline)
+			SELECT origin, root_task_id, answer_entry_id, destination_id, op_key, deadline
+			FROM arclet_core.delivery_receipt WHERE root_task_id=$1 AND answer_entry_id=$2
+			ON CONFLICT DO NOTHING`, root, entry); err != nil {
+			t.Fatalf("duplicate enqueue: %v", err)
+		}
+		wantEq(t, "re-finish receipt count", q[int](t, read, `SELECT count(*)::int
+			FROM arclet_core.delivery_receipt WHERE root_task_id=$1 AND answer_entry_id=$2`, root, entry), 1)
+	})
+}
+
 // Review major 1 (option a): the pass loop gives ONE due receipt a turn
 // (engine contract), so a mixed queue dispatches across two passes with
 // nothing lost. Recorded as a supervisor question alongside.
@@ -807,7 +808,13 @@ func TestDeliveryLineageTwoPassMixedQueue(t *testing.T) {
 	if sentA == sentB {
 		t.Fatalf("pass 1 must dispatch exactly one receipt: a sent=%t b sent=%t", sentA, sentB)
 	}
-	time.Sleep(1100 * time.Millisecond) // b is not due until +1s
+	// b is not due until +1s, and pass 1 leaves the anchor lease held for
+	// LeaseTTL (1m in fastLimits): model the TTL expiring before pass 2.
+	time.Sleep(1100 * time.Millisecond)
+	if _, err := e.Pool.Exec(ctx, `UPDATE arclet_core.lease SET runtime_id=NULL, expires_at=statement_timestamp()
+		WHERE session_id='alert-twopass'`); err != nil {
+		t.Fatalf("expire the anchor lease: %v", err)
+	}
 	must(t, e.DispatchMessaging(ctx, fake))
 	pass2, _, reads := fake.counts()
 	wantEq(t, "pass 2 creates the second", pass2, 2)
