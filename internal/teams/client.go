@@ -70,6 +70,8 @@ type Client struct {
 	httpClient *http.Client
 }
 
+var _ engine.MessagingTransport = (*Client)(nil)
+
 func NewClient(lookup DestinationLookup, resolve SecretResolver) *Client {
 	return &Client{lookup: lookup, resolve: resolve, httpClient: newHTTPClient()}
 }

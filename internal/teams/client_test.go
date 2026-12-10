@@ -341,6 +341,20 @@ func successfulActivityHandler(w http.ResponseWriter, _ *http.Request) {
 	_, _ = io.WriteString(w, `{"id":"28:activity-1"}`)
 }
 
+func resetConnectionHandler(mark *atomic.Bool) http.HandlerFunc {
+	return func(w http.ResponseWriter, _ *http.Request) {
+		hijacker, ok := w.(http.Hijacker)
+		if !ok {
+			return
+		}
+		connection, _, err := hijacker.Hijack()
+		if err == nil {
+			mark.Store(true)
+			_ = connection.Close()
+		}
+	}
+}
+
 func staticLookup(destination Destination, err error) DestinationLookup {
 	return func(context.Context, string, string) (Destination, error) {
 		return destination, err
@@ -735,15 +749,6 @@ func TestTeamsTokenFailure(t *testing.T) {
 		{"malformed json", func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, `not-json`) }, false},
 		{"missing access token", func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, `{}`) }, false},
 		{"timeout", func(w http.ResponseWriter, req *http.Request) { <-req.Context().Done() }, true},
-		{"reset", func(w http.ResponseWriter, _ *http.Request) {
-			hijacker, ok := w.(http.Hijacker)
-			if ok {
-				connection, _, err := hijacker.Hijack()
-				if err == nil {
-					_ = connection.Close()
-				}
-			}
-		}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			fixture := newNetworkFixture(t, tc.handler, successfulActivityHandler)
@@ -763,6 +768,21 @@ func TestTeamsTokenFailure(t *testing.T) {
 			}
 		})
 	}
+	t.Run("reset", func(t *testing.T) {
+		var reset atomic.Bool
+		fixture := newNetworkFixture(t, resetConnectionHandler(&reset), successfulActivityHandler)
+		client := fixture.newClient(staticLookup(testDestination(), nil), staticResolver(testSecret, nil))
+		result, err := client.CreateReply(t.Context(), testReply())
+		if err != nil || !result.NoCreate || result.RetryAfter != tokenRetryAfter {
+			t.Fatal("token reset was not mapped to positive no-create")
+		}
+		if !reset.Load() {
+			t.Fatal("token reset fixture did not hijack and close the connection")
+		}
+		if fixture.activityLog.count() != 0 {
+			t.Fatal("token reset reached the activity host")
+		}
+	})
 }
 
 func TestTeamsActivityWriteUncertainties(t *testing.T) {
@@ -773,21 +793,9 @@ func TestTeamsActivityWriteUncertainties(t *testing.T) {
 		{"timeout", func(context.CancelFunc) http.HandlerFunc {
 			return func(w http.ResponseWriter, req *http.Request) { <-req.Context().Done() }
 		}},
-		{"reset", func(context.CancelFunc) http.HandlerFunc {
-			return func(w http.ResponseWriter, _ *http.Request) {
-				hijacker, ok := w.(http.Hijacker)
-				if ok {
-					connection, _, err := hijacker.Hijack()
-					if err == nil {
-						_ = connection.Close()
-					}
-				}
-			}
-		}},
 		{"cancel", func(cancel context.CancelFunc) http.HandlerFunc {
-			return func(w http.ResponseWriter, req *http.Request) {
+			return func(w http.ResponseWriter, _ *http.Request) {
 				cancel()
-				<-req.Context().Done()
 			}
 		}},
 	} {
@@ -816,6 +824,25 @@ func TestTeamsActivityWriteUncertainties(t *testing.T) {
 				t.Fatal("post-write uncertainty did not start from exactly one activity request")
 			}
 		})
+	}
+}
+
+func TestTeamsActivityResetUncertainty(t *testing.T) {
+	var reset atomic.Bool
+	fixture := newNetworkFixture(t, successfulTokenHandler, resetConnectionHandler(&reset))
+	client := fixture.newClient(staticLookup(testDestination(), nil), staticResolver(testSecret, nil))
+	result, err := client.CreateReply(t.Context(), testReply())
+	if err == nil {
+		t.Fatal("activity reset did not return an uncertainty error")
+	}
+	if result != (engine.MessageCreateResult{}) {
+		t.Fatal("activity reset returned a create result")
+	}
+	if !reset.Load() {
+		t.Fatal("activity reset fixture did not hijack and close the connection")
+	}
+	if errorLeaksSecretMaterial(err) {
+		t.Fatal("activity reset error carries forbidden material")
 	}
 }
 
