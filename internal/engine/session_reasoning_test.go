@@ -223,7 +223,7 @@ func TestSessionReasoningMigrationUpgrade(t *testing.T) {
 	}))
 	steps, err := Migrate(ctx, pool, false, nil)
 	must(t, err)
-	wantEq(t, "migration steps", strings.Join(steps, ","), "apply 0022_session_reasoning.sql,apply 0023_delivery_lineage.sql")
+	wantEq(t, "migration steps", strings.Join(steps, ","), "apply 0022_session_reasoning.sql,apply 0023_delivery_lineage.sql,apply 0024_workspace_abandoned.sql")
 	wantEq(t, "legacy model row", q[string](t, e, `SELECT provider_id || ':' || model_id FROM arclet_core.session_model WHERE session_id='reasoning-legacy'`), "test:qualified")
 	wantEq(t, "legacy history", q[string](t, e, `SELECT body->>'text' FROM arclet_core.entry WHERE session_id='reasoning-legacy'`), "keep")
 	wantEq(t, "current catalog", q[string](t, e, catalogSQL), currentCatalog)

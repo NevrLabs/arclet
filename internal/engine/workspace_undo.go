@@ -27,6 +27,7 @@ const (
 
 var errJournalUnavailable = errors.New("workspace undo journal unavailable before intent")
 var errUndoRefused = errors.New("workspace undo refused: missing, changed, superseded or unresolved operation")
+var errAbandonRefused = errors.New("workspace abandon refused: missing, running, settled or unresolved operation")
 
 func workspaceApprovalAttribution(ctx context.Context, tx pgx.Tx, id int64, plan workspace.WritePlan) (string, string, error) {
 	var session string
@@ -91,9 +92,8 @@ func workspaceWriteOverlap(ctx context.Context, q contextQuery, id int64, plan w
 	args := workspaceOverlapArgs(id, plan)
 	err = q.QueryRow(ctx, `SELECT EXISTS (SELECT FROM arclet_core.intent i JOIN arclet_core.task t ON t.id=i.task_id
         WHERE t.id<>$1 AND i.tool IN ('write_file','edit_file') AND i.args#>>'{plan,format}'='workspace-write/v1'
-        AND ((i.args#>>'{plan,scope}'=$2 AND t.state NOT IN ('done','faulted'))
-            OR (((i.args#>>'{plan,scope}'=$2 AND lower(i.args#>>'{plan,path}')=lower($6)) OR `+sameWorkspaceTarget+`)
-            AND t.result IS DISTINCT FROM '{"status":"written"}'::jsonb)))`, args...).Scan(&found)
+        AND t.state NOT IN ('done','faulted')
+        AND (i.args#>>'{plan,scope}'=$2 OR lower(i.args#>>'{plan,path}')=lower($6) OR `+sameWorkspaceTarget+`))`, args...).Scan(&found)
 	if err != nil || found {
 		return
 	}
@@ -107,7 +107,7 @@ func workspaceWriteOverlap(ctx context.Context, q contextQuery, id int64, plan w
 	err = q.QueryRow(ctx, `SELECT EXISTS (SELECT FROM arclet_core.intent i JOIN arclet_core.task t ON t.id=i.task_id
         LEFT JOIN arclet_core.workspace_undo u USING (op_key) WHERE `+relatedAuto+`
         AND (u.disposition IN ('pending','restoring') OR
-            (u.op_key IS NULL AND (t.state <> 'done' OR t.result IS DISTINCT FROM '{"status":"written"}'::jsonb))))`, args[:5]...).Scan(&found)
+            (u.op_key IS NULL AND t.state NOT IN ('done','faulted'))))`, args[:5]...).Scan(&found)
 	return
 }
 
@@ -207,7 +207,7 @@ func (l *Lease) journalWrite(ctx context.Context, t *task, in toolInput, plan wo
 			return ErrFenced
 		}
 		if _, err := tx.Exec(query, `DELETE FROM arclet_core.workspace_undo WHERE install_scope=$1
-            AND disposition IN ('applied','restored') AND settled_at < clock_timestamp() - interval '30 days'`, u.install); err != nil {
+            AND disposition IN ('applied','restored','abandoned') AND settled_at < clock_timestamp() - interval '30 days'`, u.install); err != nil {
 			return err
 		}
 		var room bool
@@ -429,6 +429,61 @@ func (e *Engine) UndoWorkspaceWrite(ctx context.Context, home, key string, taskI
 		return errUndoRefused
 	}
 	return e.restoreWorkspaceWrite(ctx, w, p, plan, u)
+}
+
+func (e *Engine) AbandonWorkspaceWrite(ctx context.Context, home, key string, taskID int64) error {
+	if !e.workspaceWriteEnabled() || !e.workspaceWriteLock.TryLock() {
+		return errAbandonRefused
+	}
+	defer e.workspaceWriteLock.Unlock()
+	install, err := standingMemoryScope(home)
+	if err != nil {
+		return errAbandonRefused
+	}
+	if _, _, err := readStandingMemory(ctx, e.Pool, install, ""); err != nil {
+		return errAbandonRefused
+	}
+	u, err := readAutoIntent(ctx, e.Pool, taskID)
+	if err != nil || u.key != key || u.install != install || u.disposition != "pending" {
+		return errAbandonRefused
+	}
+	var session, state string
+	if err := e.Pool.QueryRow(ctx, `SELECT session_id,state FROM arclet_core.task WHERE id=$1 AND kind='tool'`, taskID).Scan(&session, &state); err != nil ||
+		key != fmt.Sprintf("%s:%d", session, taskID) || state != "done" && state != "faulted" {
+		return errAbandonRefused
+	}
+	pin := e.Workspace.pin("default")
+	if u.rootPath != "" {
+		pin, err = workspacePin(ctx, e.Pool, session)
+		if err != nil || pin.Path != u.rootPath || pin.Scope != u.scope {
+			return errAbandonRefused
+		}
+	}
+	if u.rootPath != "" && pin.Mode == "default" && pin != e.Workspace.pin("default") {
+		pin.Mode = "cwd"
+	}
+	_, binding, closeRead, err := e.openWorkspace(pin)
+	if err != nil {
+		return errAbandonRefused
+	}
+	closeRead()
+	if binding.Scope != u.scope {
+		return errAbandonRefused
+	}
+	return pgx.BeginFunc(ctx, e.Pool, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `SET LOCAL synchronous_commit = on`); err != nil {
+			return err
+		}
+		tag, err := tx.Exec(ctx, `UPDATE arclet_core.workspace_undo u
+			SET disposition='abandoned',settled_at=clock_timestamp()
+			FROM arclet_core.intent i JOIN arclet_core.task t ON t.id=i.task_id
+			WHERE u.op_key=$1 AND i.op_key=u.op_key AND i.task_id=$2 AND t.id=$2
+			AND u.disposition='pending' AND t.state IN ('done','faulted')`, key, taskID)
+		if err == nil && tag.RowsAffected() != 1 {
+			return errAbandonRefused
+		}
+		return err
+	})
 }
 
 func (e *Engine) restoreWorkspaceWrite(ctx context.Context, w *workspaceWrites, p *os.File, plan workspace.WritePlan, u undoRecord) error {

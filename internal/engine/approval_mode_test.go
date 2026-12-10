@@ -356,7 +356,7 @@ FOR EACH ROW WHEN (NEW.tool='edit_file') EXECUTE FUNCTION arclet_core.reject_wor
 		if !legacy.columns {
 			t.Fatalf("approval attribution migration missing after steps %q", strings.Join(steps, ","))
 		}
-		wantEq(t, "migration step", strings.Join(steps, ","), "apply 0020_intent_approval_attribution.sql,apply 0021_context_estimate.sql,apply 0022_session_reasoning.sql,apply 0023_delivery_lineage.sql")
+		wantEq(t, "migration step", strings.Join(steps, ","), "apply 0020_intent_approval_attribution.sql,apply 0021_context_estimate.sql,apply 0022_session_reasoning.sql,apply 0023_delivery_lineage.sql,apply 0024_workspace_abandoned.sql")
 		if legacy.mode != nil || legacy.source != nil {
 			mode, source := attributionStrings(legacy)
 			t.Errorf("pre-upgrade intent attribution = mode %s source %s, want both NULL", mode, source)
