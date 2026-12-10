@@ -192,7 +192,7 @@ func ParsePatch(text string) ([]PatchOp, *PatchRefusal) {
 				h.Plus = append(h.Plus, line[1:])
 			}
 		default:
-			return nil, &PatchRefusal{Code: "patch_syntax", Line: n}
+			return nil, &PatchRefusal{Code: "patch_syntax", File: len(ops), Line: n}
 		}
 	}
 	if r := closeOp(); r != nil {

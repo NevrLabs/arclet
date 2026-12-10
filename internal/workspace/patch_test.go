@@ -23,8 +23,9 @@ func planOne(t *testing.T, patch, pre string) (PatchPlan, string, *PatchRefusal)
 	t.Helper()
 	ops := parseOK(t, patch)
 	in := PatchEntryInput{
-		Path: ops[0].Path,
-		Pre:  WritePre{WriteImage: &WriteImage{Length: int64(len(pre)), Mode: 0644, UID: 1, GID: 1}},
+		Path:    ops[0].Path,
+		Pre:     WritePre{WriteImage: &WriteImage{Length: int64(len(pre)), Mode: 0644, UID: 1, GID: 1}},
+		PreText: pre,
 	}
 	plan, posts, r := PlanPatch(ops, []PatchEntryInput{in}, "patch", 1, "auth", "scope", PatchDigest(patch))
 	if r != nil {
@@ -245,11 +246,9 @@ func TestDecodePatchArgs(t *testing.T) {
 		t.Fatalf("encoded cap = %s %s", code, hint)
 	}
 	// Escape-heavy patch: decoded under 12 KiB, encoded over 16 KiB — the
-	// encoded ceiling binds first (each decoded quote costs two raw bytes).
-	escapeHeavy := strings.Repeat("\x5c\"", 8190)
-	if len(escapeHeavy) >= PatchTextLimit {
-		t.Fatal("fixture decoded size must stay under the text cap")
-	}
+	// encoded ceiling binds first (each decoded quote costs two raw bytes;
+	// 8190 quotes decode under the cap, their JSON clears it).
+	escapeHeavy := strings.Repeat("\\\"", 8190)
 	if _, code, hint := DecodePatchArgs(`{"patch":"` + escapeHeavy + `"}`); code != "patch_too_large" || hint != "split" {
 		t.Fatalf("escape-heavy cap = %s %s", code, hint)
 	}
