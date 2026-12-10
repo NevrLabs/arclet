@@ -197,6 +197,8 @@ func doctorChecks(ctx context.Context) []check {
 		}
 	}
 
+	cs = append(cs, teamsAlertDoctorChecks(ctx, pool, key)...)
+
 	// Gateway: socket present and answering GET /sessions.
 	if home != "" {
 		add("gateway", "", gatewayCheck(path))
@@ -207,6 +209,66 @@ func doctorChecks(ctx context.Context) []check {
 	}
 	cs = append(cs, runTestsDoctorChecks(home, runTestsDB)...)
 	return append(cs, shellDoctorChecks(home, runTestsDB)...)
+}
+
+func teamsAlertDoctorChecks(ctx context.Context, pool *pgxpool.Pool, key []byte) []check {
+	on, err := teamsAlertsSwitch()
+	if err != nil {
+		return []check{{name: "teams_alerts", err: err}}
+	}
+	if !on {
+		enabled := false
+		if pool != nil {
+			_ = pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM arclet_core.delivery_destination WHERE enabled)`).Scan(&enabled)
+		}
+		if enabled {
+			return []check{{name: "teams_alerts", err: errors.New("destination enabled but the switch is off here")}}
+		}
+		return []check{{name: "teams_alerts", info: "ARCLET_TEAMS_ALERTS is not enabled", err: errRunTestsOff}}
+	}
+	if pool == nil {
+		return []check{
+			{name: "teams_alerts/config", err: errSkipped},
+			{name: "teams_alerts/secret", err: errSkipped},
+			{name: "teams_alerts/queue", err: errSkipped},
+		}
+	}
+	var total, enabled int
+	configErr := pool.QueryRow(ctx, `SELECT count(*)::int, count(*) FILTER (WHERE enabled)
+		FROM arclet_core.delivery_destination`).Scan(&total, &enabled)
+	var destination engine.AlertDestination
+	if configErr == nil && enabled == 1 {
+		destination, configErr = scanEnabledAlertDestination(pool.QueryRow(ctx, `SELECT id, name, bot_id, tenant_id, conversation_id, service_url, peer_id, secret_name, session_id, enabled
+			FROM arclet_core.delivery_destination WHERE enabled LIMIT 1`))
+	}
+	if configErr != nil {
+		configErr = errors.New("cannot inspect Teams alert destinations")
+	} else if enabled == 1 && !validAlertDestinationConfig(destination) {
+		configErr = errors.New("enabled Teams alert destination is invalid")
+	}
+	checks := []check{{name: "teams_alerts/config", info: fmt.Sprintf("%d destinations, %d enabled", total, enabled), err: configErr}}
+	switch {
+	case enabled == 0:
+		checks = append(checks, check{name: "teams_alerts/secret", info: "no enabled destination", err: errRunTestsOff})
+	case len(key) == 0:
+		checks = append(checks, check{name: "teams_alerts/secret", err: errSkipped})
+	default:
+		_, err := secrets.Resolve(ctx, pool, key, destination.SecretName, alertTokenURL(destination.TenantID), false)
+		checks = append(checks, check{name: "teams_alerts/secret", info: destination.SecretName + " bound", err: err})
+	}
+	var queued, failed int
+	var oldest float64
+	queuedErr := pool.QueryRow(ctx, `SELECT count(*)::int FROM arclet_core.delivery_receipt WHERE origin<>'inbound' AND state='queued'`).Scan(&queued)
+	failedErr := pool.QueryRow(ctx, `SELECT count(*)::int FROM arclet_core.delivery_receipt WHERE origin<>'inbound' AND state='failed'`).Scan(&failed)
+	oldestErr := pool.QueryRow(ctx, `SELECT coalesce(extract(epoch FROM clock_timestamp()-min(created_at)), -1)
+		FROM arclet_core.delivery_receipt WHERE origin<>'inbound' AND state='queued'`).Scan(&oldest)
+	queueErr := errors.Join(queuedErr, failedErr, oldestErr)
+	info := "oldest queued none"
+	if oldest >= 0 {
+		info = "oldest queued " + humanAge(oldest)
+	}
+	checks = append(checks, check{name: "teams_alerts/queue", info: fmt.Sprintf("queued %d, failed %d, %s", queued, failed, info), err: queueErr})
+	return checks
 }
 
 // encodingCheck provides the separate encoding diagnostic; A7 owns readiness.
@@ -275,6 +337,7 @@ type statusReport struct {
 	RunningAttempts  int            `json:"running_attempts"`
 	EnabledSchedules int            `json:"enabled_schedules"`
 	NextSchedule     string         `json:"next_schedule,omitempty"` // RFC3339, UTC
+	Alerts           string         `json:"alerts"`
 }
 
 var taskStates = [...]string{"ready", "running", "sleeping", "waiting", "done", "faulted"}
@@ -308,6 +371,14 @@ func writeStatus(w http.ResponseWriter, r *http.Request, e *engine.Engine, start
 		http.Error(w, "cannot read status", http.StatusServiceUnavailable)
 		return
 	}
+	var alertQueued, alertFailed int
+	if err := e.Pool.QueryRow(r.Context(), `SELECT
+		count(*) FILTER (WHERE state='queued'),
+		count(*) FILTER (WHERE state='failed')
+		FROM arclet_core.delivery_receipt WHERE origin<>'inbound'`).Scan(&alertQueued, &alertFailed); err != nil {
+		http.Error(w, "cannot read status", http.StatusServiceUnavailable)
+		return
+	}
 	rep := statusReport{
 		Runtime:          e.Runtime,
 		UptimeSeconds:    time.Since(start).Seconds(),
@@ -316,6 +387,7 @@ func writeStatus(w http.ResponseWriter, r *http.Request, e *engine.Engine, start
 		OldestReadySecs:  oldestReady,
 		RunningAttempts:  attempts,
 		EnabledSchedules: schedules,
+		Alerts:           fmt.Sprintf("queued %d, failed %d", alertQueued, alertFailed),
 	}
 	for i, state := range taskStates {
 		if counts[i] > 0 {
@@ -365,6 +437,7 @@ func printStatus(out io.Writer, rep statusReport) {
 		{"ready age", ready},
 		{"attempts", fmt.Sprintf("%d running", rep.RunningAttempts)},
 		{"schedules", schedules},
+		{"alerts", rep.Alerts},
 	} {
 		fmt.Fprintf(out, "%-10s %s\n", row[0], row[1])
 	}
