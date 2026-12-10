@@ -68,7 +68,7 @@ func main() {
 }
 
 func run(ctx context.Context, args []string, in io.Reader, out io.Writer) error {
-	usage := errors.New("usage: arclet init | migrate [--plan] | serve | doctor | status | version | secrets list | secrets set NAME --origin URL | secrets rebind NAME --origin URL | sessions [after] | chat [session] | history [session [request]] | " + searchUsage + " | tui [session] | cancel SESSION REQUEST | schedule add|list|pause|resume|rm | import hermes --from PATH [--apply] | import definitions --from DIR [--apply] | memory list|show ID|rm ID|adopt|activate ID | workspace undo OP-KEY | skill list|show SESSION|set SESSION NAME|clear SESSION|inherit SESSION | " + modelUsage + " | " + toolsUsage + " | backup --out DIR [--keep N] | restore-drill --from FILE | alerts add|list|enable|disable|remove|test|resend|attach|detach | acp | " + webUsage)
+	usage := errors.New("usage: arclet init | migrate [--plan] | serve | doctor | status | version | secrets list | secrets set NAME --origin URL | secrets rebind NAME --origin URL | sessions [after] | chat [session] | history [session [request]] | " + searchUsage + " | tui [session] | cancel SESSION REQUEST | schedule add|list|pause|resume|rm | import hermes --from PATH [--apply] | import definitions --from DIR [--apply] | memory list|show ID|rm ID|adopt|activate ID | workspace undo OP-KEY | workspace abandon OP-KEY | skill list|show SESSION|set SESSION NAME|clear SESSION|inherit SESSION | " + modelUsage + " | " + toolsUsage + " | backup --out DIR [--keep N] | restore-drill --from FILE | alerts add|list|enable|disable|remove|test|resend|attach|detach | acp | " + webUsage)
 	if len(args) > 0 && args[0] == "web" {
 		return runWeb(ctx, args[1:], out)
 	}
@@ -129,7 +129,7 @@ func run(ctx context.Context, args []string, in io.Reader, out io.Writer) error 
 		return runStandingMemory(ctx, args[1:], out)
 	}
 	if len(args) > 0 && args[0] == "workspace" {
-		return runWorkspaceUndo(ctx, args[1:])
+		return runWorkspaceUndo(ctx, args[1:], out)
 	}
 	if len(args) > 0 && args[0] == "backup" {
 		return runBackup(ctx, args[1:], out)

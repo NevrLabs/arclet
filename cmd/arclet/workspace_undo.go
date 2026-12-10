@@ -3,6 +3,8 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -12,9 +14,9 @@ import (
 	"github.com/NevrLabs/arclet/internal/engine"
 )
 
-func runWorkspaceUndo(ctx context.Context, args []string) error {
-	if len(args) != 2 || args[0] != "undo" {
-		return errors.New("usage: arclet workspace undo OP-KEY")
+func runWorkspaceUndo(ctx context.Context, args []string, out io.Writer) error {
+	if len(args) != 2 || args[0] != "undo" && args[0] != "abandon" {
+		return errors.New("usage: arclet workspace undo OP-KEY | workspace abandon OP-KEY")
 	}
 	if os.Getenv("ARCLET_WORKSPACE_WRITE") == "0" {
 		return errors.New("workspace undo requires workspace writes (ARCLET_WORKSPACE_WRITE=0)")
@@ -55,5 +57,12 @@ func runWorkspaceUndo(ctx context.Context, args []string) error {
 	if !enabled {
 		return errors.New("workspace undo requires workspace writes")
 	}
-	return e.UndoWorkspaceWrite(ctx, home, args[1], id)
+	if args[0] == "undo" {
+		return e.UndoWorkspaceWrite(ctx, home, args[1], id)
+	}
+	if err := e.AbandonWorkspaceWrite(ctx, home, args[1], id); err != nil {
+		return err
+	}
+	_, err = fmt.Fprintf(out, "abandoned %s: clears the block, not the effect; files already renamed stay as they are\n", args[1])
+	return err
 }
