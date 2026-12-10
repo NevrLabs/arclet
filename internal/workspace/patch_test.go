@@ -89,7 +89,7 @@ func TestParsePatchRefusals(t *testing.T) {
 		{"update_without_hunk", "*** Begin Patch\n*** Update File: a.txt\n*** Update File: b.txt\n@@\n-a\n+b\n*** End Patch\n", "patch_syntax", 1, 0},
 		{"duplicate_path", "*** Begin Patch\n*** Update File: a.txt\n@@\n-a\n+b\n*** Update File: A.TXT\n@@\n-a\n+b\n*** End Patch\n", "patch_duplicate_path", 2, 0},
 		{"parent_alias", "*** Begin Patch\n*** Add File: p\n+ x\n*** Add File: p/q\n+ y\n*** End Patch\n", "patch_duplicate_path", 2, 0},
-		{"too_many_files", buildNineFiles(), "patch_too_many_files", 0, 0},
+		{"too_many_files", "*** Begin Patch\n" + buildNineFiles() + "*** End Patch\n", "patch_too_many_files", 0, 0},
 		{"too_many_hunks", "*** Begin Patch\n*** Update File: a.txt\n" + strings.Repeat("@@\n-a\n+b\n", 33) + "*** End Patch\n", "patch_too_many_hunks", 0, 0},
 	} {
 		_, r := ParsePatch(tc.text)
@@ -210,7 +210,7 @@ func TestPatchAddEntry(t *testing.T) {
 }
 
 func TestPatchPlanBind(t *testing.T) {
-	plan, _, r := planOne(t, "*** Begin Patch\n*** Update File: a.txt\n@@\n-a\n+b\n*** End Patch\n", "a\n")
+	plan, _, r := planOne(t, "*** Begin Patch\n*** Update File: a.txt\n@@\n-a\n+A\n*** End Patch\n", "a\n")
 	if r != nil {
 		t.Fatalf("plan refused: %s", r.Code)
 	}
