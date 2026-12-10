@@ -788,14 +788,7 @@ func TestDeliveryLineageTwoPassMixedQueue(t *testing.T) {
 	operatorIDa := lineageInsertOperator(t, e, destination, operatorKeyA, 0, 0)
 	operatorKeyB := lineageOpKey(t, "operator", destination, "twopass-nonce-b")
 	operatorIDb := lineageInsertOperator(t, e, destination, operatorKeyB, 0, 0)
-	if _, err := e.Pool.Exec(ctx, `UPDATE arclet_core.delivery_receipt SET next_due_at=statement_timestamp()
-		WHERE id=$1`, operatorIDa); err != nil {
-		t.Fatalf("order a: %v", err)
-	}
-	if _, err := e.Pool.Exec(ctx, `UPDATE arclet_core.delivery_receipt SET next_due_at=statement_timestamp() + interval '2 seconds'
-		WHERE id=$1`, operatorIDb); err != nil {
-		t.Fatalf("order b: %v", err)
-	}
+	// Both due immediately; id order (a inserted first) makes pass 1 take a.
 	fake := &lineageTransport{ack: "28:teams-ack-1"}
 	must(t, e.DispatchMessaging(ctx, fake))
 	creates, _, _ := fake.counts()
@@ -806,14 +799,7 @@ func TestDeliveryLineageTwoPassMixedQueue(t *testing.T) {
 	if sentA == sentB {
 		t.Fatalf("pass 1 must dispatch exactly one receipt: a sent=%t b sent=%t", sentA, sentB)
 	}
-	// b is not due until +1s, and pass 1 leaves the anchor lease held for
-	// LeaseTTL (1m in fastLimits): model the TTL expiring before pass 2.
-	time.Sleep(1100 * time.Millisecond)
-	if _, err := e.Pool.Exec(ctx, `UPDATE arclet_core.lease SET runtime_id=NULL, expires_at=statement_timestamp()
-		WHERE session_id='alert-twopass'`); err != nil {
-		t.Fatalf("expire the anchor lease: %v", err)
-	}
-	must(t, e.DispatchMessaging(ctx, fake))
+	must(t, e.DispatchMessaging(ctx, fake)) // pass 2
 	pass2, _, reads := fake.counts()
 	wantEq(t, "pass 2 creates the second", pass2, 2)
 	wantEq(t, "no read-backs", reads, 0)
