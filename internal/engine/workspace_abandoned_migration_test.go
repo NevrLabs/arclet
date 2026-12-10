@@ -33,10 +33,16 @@ func TestWorkspaceAbandonedMigrationKeepsRows(t *testing.T) {
 		}
 		return nil
 	}))
+	if _, err := pool.Exec(ctx, `INSERT INTO arclet_core.session(id) VALUES ('abandon-mig')`); err != nil {
+		t.Fatalf("seed session: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO arclet_core.lease(session_id) VALUES ('abandon-mig')`); err != nil {
+		t.Fatalf("seed lease: %v", err)
+	}
 	var taskID int64
-	must(t, pool.QueryRow(ctx, `INSERT INTO arclet_core.session(id) VALUES ('abandon-mig');
-		INSERT INTO arclet_core.lease(session_id) VALUES ('abandon-mig');
-		INSERT INTO arclet_core.task(session_id,kind,state) VALUES ('abandon-mig','tool','done') RETURNING id`).Scan(&taskID))
+	if err := pool.QueryRow(ctx, `INSERT INTO arclet_core.task(session_id,kind,state) VALUES ('abandon-mig','tool','done') RETURNING id`).Scan(&taskID); err != nil {
+		t.Fatalf("seed task: %v", err)
+	}
 	sha := strings.Repeat("a", 64)
 	scope := strings.Repeat("b", 64)
 	type row struct {
