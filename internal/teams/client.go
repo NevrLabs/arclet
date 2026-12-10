@@ -84,10 +84,8 @@ func newHTTPClient() *http.Client {
 func configureHTTPClient(transport *http.Transport) *http.Client {
 	transport.Proxy = nil
 	return &http.Client{
-		Transport: transport,
-		CheckRedirect: func(*http.Request, []*http.Request) error {
-			return http.ErrUseLastResponse
-		},
+		Transport:     transport,
+		CheckRedirect: nil,
 	}
 }
 
