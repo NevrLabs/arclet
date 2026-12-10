@@ -492,7 +492,7 @@ func TestPatchEngineJournalRoom(t *testing.T) {
 	}
 	if _, err := h.e.Pool.Exec(t.Context(), `INSERT INTO arclet_core.workspace_undo
 		(op_key,install_scope,root_scope,path,pre_absent,post_sha256)
-		SELECT i.op_key,$1,$2,'x',true,repeat('r',64)
+		SELECT i.op_key,$1,$2,'x',true,repeat('a',64)
 		FROM arclet_core.intent i WHERE i.op_key LIKE 'room:%'`,
 		h.e.standing.scope, h.e.Workspace.Scope); err != nil {
 		t.Fatalf("seed budget rows: %v", err)

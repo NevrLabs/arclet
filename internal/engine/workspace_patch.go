@@ -648,20 +648,6 @@ func (l *Lease) applyWorkspacePatch(ctx context.Context, t *task, in toolInput, 
 			defer stage.Remove(e.p)
 		}
 		err := verify(func(ctx context.Context, tx pgx.Tx) error {
-			var n int
-			if err := tx.QueryRow(ctx, `SELECT count(*) FROM arclet_core.workspace_patch_file
-				WHERE op_key=$1 AND apply_stage IS NOT NULL`, key).Scan(&n); err != nil {
-				return err
-			}
-			want := 0
-			for i := range entries {
-				if entries[i].state == "applied" {
-					want++
-				}
-			}
-			if n != want {
-				return ErrFenced
-			}
 			if _, err := tx.Exec(ctx, `SET LOCAL synchronous_commit = on`); err != nil {
 				return err
 			}
