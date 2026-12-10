@@ -842,7 +842,7 @@ def migration_smoke(binary, home, pg, connection, dsn, query, mode=None):
             JOIN arclet_core.submission u ON u.task_id=t.id JOIN arclet_core.entry e ON e.session_id=s.id
             JOIN arclet_core.outbox o ON o.entry_id=e.id"""
         before = query(rows, legacy)
-        current_version = 23
+        current_version = 24
         current_versions = ','.join(map(str, range(1, current_version + 1)))
         plan = run(legacy, 'migrate', '--plan')
         assert all(f'{i:04}' in plan for i in range(1, current_version + 1))
