@@ -95,7 +95,7 @@ func workspaceWriteOverlap(ctx context.Context, q contextQuery, id int64, plan w
         AND ((i.args#>>'{plan,scope}'=$2 AND t.state NOT IN ('done','faulted'))
             OR (((i.args#>>'{plan,scope}'=$2 AND lower(i.args#>>'{plan,path}')=lower($6)) OR `+sameWorkspaceTarget+`)
             AND NOT (t.result @> '{"status":"written"}'::jsonb OR t.result @> '{"cancelled":true}'::jsonb
-			OR t.result @> '{"discarded":true}'::jsonb OR t.result @> '{"interrupted":true}'::jsonb)))))`, args...).Scan(&found)
+			OR t.result @> '{"discarded":true}'::jsonb OR t.result @> '{"interrupted":true}'::jsonb))))`, args...).Scan(&found)
 	if err != nil || found {
 		return
 	}
@@ -110,7 +110,7 @@ func workspaceWriteOverlap(ctx context.Context, q contextQuery, id int64, plan w
         LEFT JOIN arclet_core.workspace_undo u USING (op_key) WHERE `+relatedAuto+`
         AND (u.disposition IN ('pending','restoring') OR
             (u.op_key IS NULL AND (t.state <> 'done' OR NOT (t.result @> '{"status":"written"}'::jsonb OR t.result @> '{"cancelled":true}'::jsonb
-			OR t.result @> '{"discarded":true}'::jsonb OR t.result @> '{"interrupted":true}'::jsonb))))))`, args[:5]...).Scan(&found)
+			OR t.result @> '{"discarded":true}'::jsonb OR t.result @> '{"interrupted":true}'::jsonb)))))`, args[:5]...).Scan(&found)
 	return
 }
 
