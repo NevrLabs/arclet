@@ -650,14 +650,14 @@ func TestTeamsFreshTokenPerSend(t *testing.T) {
 
 func TestTeamsStatusMapping(t *testing.T) {
 	for _, tc := range []struct {
-		name        string
-		status      int
-		retryHeader string
-		body        string
+		name         string
+		status       int
+		retryHeader  string
+		body         string
 		wantNoCreate bool
-		wantRetry   time.Duration
-		wantErr     bool
-		wantSent    bool
+		wantRetry    time.Duration
+		wantErr      bool
+		wantSent     bool
 	}{
 		{"200 valid id", http.StatusOK, "", `{"id":"28:activity-200"}`, false, 0, false, true},
 		{"201 valid id", http.StatusCreated, "", `{"id":"28:activity-201"}`, false, 0, false, true},
