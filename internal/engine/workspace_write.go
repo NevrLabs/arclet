@@ -64,6 +64,11 @@ var errWorkspaceDenied = errors.New("workspace write denied by session policy")
 var errWorkspaceAsk = errors.New("workspace write requires review")
 
 func (l *Lease) runWorkspaceWrite(ctx context.Context, t *task, in toolInput, readbackOnly bool) error {
+	if workspace.IsPatch(in.Tool) {
+		// Internal hook until slice c registers the patch tool and widens
+		// the write classifier at every IsWrite site.
+		return l.runWorkspacePatch(ctx, t, in, readbackOnly)
+	}
 	if !l.e.workspaceWriteLock.TryLock() {
 		return l.finishWorkspaceWrite(ctx, t, in, writeError("workspace_lock_unavailable", true))
 	}
@@ -259,6 +264,19 @@ type workspaceIntent struct {
 // Lock lease (Commit) -> exact admitted waiting root -> running child. The
 // locked snapshots also prove the original offer, committed wake, and receipt.
 func (l *Lease) workspaceFence(ctx context.Context, tx pgx.Tx, t *task, in toolInput, plan workspace.WritePlan, alreadyApplied bool) error {
+	return l.workspaceFenceCore(ctx, tx, t, in, plan.Format, func(rootArgs, childArgs string) bool {
+		args, code := workspace.DecodeWriteArgs(in.Tool, rootArgs)
+		childArgsDecoded, childCode := workspace.DecodeWriteArgs(in.Tool, childArgs)
+		return code == "" && childCode == "" && args == childArgsDecoded
+	}, alreadyApplied)
+}
+
+// workspaceFenceCore is the format-shared fence body. The decode closure
+// compares the root's pending call arguments with the child's; planFormat
+// selects the auto-shaped phase checks (single-file auto and patch) versus
+// the approval-bind checks. A patch never reaches the approval arm in this
+// slice: it is refused ErrFenced there, fail closed.
+func (l *Lease) workspaceFenceCore(ctx context.Context, tx pgx.Tx, t *task, in toolInput, planFormat string, decode func(rootArgs, childArgs string) bool, alreadyApplied bool) error {
 	if t.parent == nil || t.kind != "tool" {
 		return ErrFenced
 	}
@@ -278,9 +296,7 @@ func (l *Lease) workspaceFence(ctx context.Context, tx pgx.Tx, t *task, in toolI
 		return ErrFenced
 	}
 	call := root.Pending[0]
-	args, code := workspace.DecodeWriteArgs(in.Tool, call.Function.Arguments)
-	childArgs, childCode := workspace.DecodeWriteArgs(in.Tool, string(in.Args))
-	if call.Function.Name != in.Tool || callDigest(call.ID) != in.Call || code != "" || childCode != "" || args != childArgs {
+	if call.Function.Name != in.Tool || callDigest(call.ID) != in.Call || !decode(call.Function.Arguments, string(in.Args)) {
 		return ErrFenced
 	}
 	var cp []byte
@@ -293,7 +309,7 @@ func (l *Lease) workspaceFence(ctx context.Context, tx pgx.Tx, t *task, in toolI
 			AND a.attempt_no=(SELECT max(attempt_no) FROM arclet_core.attempt WHERE task_id=t.id))
 		AND ($9 OR (phase=0 AND wait_signal IS NULL AND wait_result IS NULL AND signal_value IS NULL))
 		FROM arclet_core.task t WHERE t.id=$1 AND t.session_id=$2 AND t.parent_id=$3 AND t.kind='tool' FOR NO KEY UPDATE`,
-		t.id, l.Session, *t.parent, t.phase, t.input, t.attempt, l.e.Runtime, l.Gen, plan.Format == workspace.WriteFormat).Scan(&cp, &bind, &deadline, &current); err != nil {
+		t.id, l.Session, *t.parent, t.phase, t.input, t.attempt, l.e.Runtime, l.Gen, planFormat == workspace.WriteFormat).Scan(&cp, &bind, &deadline, &current); err != nil {
 		return err
 	}
 	if !current {
@@ -319,17 +335,17 @@ func (l *Lease) workspaceFence(ctx context.Context, tx pgx.Tx, t *task, in toolI
 		if decision == ToolDenied {
 			return errWorkspaceDenied
 		}
-		if decision == ToolAsk && plan.Format == autoWriteFormat {
+		if decision == ToolAsk && (planFormat == autoWriteFormat || planFormat == workspace.PatchFormat) {
 			return errWorkspaceAsk
 		}
 	}
-	if plan.Format == autoWriteFormat {
+	if planFormat == autoWriteFormat || planFormat == workspace.PatchFormat {
 		if t.phase != 0 || bind != nil || deadline != nil || string(cp) != "null" || string(t.cp) != "null" {
 			return ErrFenced
 		}
 		return nil
 	}
-	if plan.Format != workspace.WriteFormat || !equalWriteJSON(cp, t.cp) || bind == nil || *bind != plan.Bind() {
+	if planFormat != workspace.WriteFormat || !equalWriteJSON(cp, t.cp) || bind == nil || *bind != plan.Bind() {
 		return ErrFenced
 	}
 	descriptor := committedApproval(cp, l.Session, *t.parent, t.id, t.phase, bind, deadline)
@@ -482,7 +498,7 @@ func (l *Lease) resumeWorkspaceWrite(ctx context.Context, t *task, in toolInput,
 					reason = "workspace_write_in_progress"
 					return nil
 				}
-				return insertWorkspaceIntent(query, tx, t.id, plan, intent, key)
+				return insertWorkspaceIntent(query, tx, t.id, plan.Format, plan.Tool, plan.Version, intent, key)
 			}
 			if err := tx.QueryRow(query, `SELECT EXISTS (SELECT 1 FROM arclet_core.intent WHERE task_id=$1 AND tool=$2
 				AND tool_version=$3 AND replay='unsafe' AND args=$4::jsonb AND op_key=$5)`, t.id, in.Tool, plan.Version, intent, key).Scan(&found); err != nil {

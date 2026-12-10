@@ -7,6 +7,8 @@ package engine
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -137,6 +139,28 @@ func (h *patchHarness) redrive(t *testing.T, observe func(context.Context, strin
 	return h.drive(t, t.Context())
 }
 
+// redriveReadback drives the hook in readback-only mode on a fresh lease.
+func (h *patchHarness) redriveReadback(t *testing.T) error {
+	t.Helper()
+	l, err := h.e.Acquire(t.Context(), "s")
+	must(t, err)
+	h.lease = l
+	child, err := l.pick(t.Context())
+	must(t, err)
+	if child == nil || child.id != h.childID {
+		t.Fatal("patch child was not re-picked")
+	}
+	h.child = child
+	if err := json.Unmarshal(child.input, &h.in); err != nil {
+		t.Fatalf("decode child input: %v", err)
+	}
+	err = h.lease.runWorkspaceWrite(t.Context(), h.child, h.in, true)
+	if rerr := h.lease.Release(t.Context()); rerr != nil && err == nil {
+		err = rerr
+	}
+	return err
+}
+
 func (h *patchHarness) seed(t *testing.T, name, content string) string {
 	t.Helper()
 	target := filepath.Join(h.rootDir, name)
@@ -239,5 +263,294 @@ func TestPatchEngineControlEditFileAuto(t *testing.T) {
 	wantEq(t, "control renames", renamed, 1)
 	child := q[int64](t, e, `SELECT id FROM arclet_core.task WHERE parent_id=$1 AND kind='tool'`, id)
 	wantEq(t, "control joined intent and undo",
-		q[int](t, e, `SELECT count(*) FROM arclet_core.intent JOIN arclet_core.workspace_undo USING (op_key) WHERE i.task_id=$1`, child), 1)
+		q[int](t, e, `SELECT count(*) FROM arclet_core.intent JOIN arclet_core.workspace_undo USING (op_key)
+			WHERE arclet_core.intent.task_id=$1`, child), 1)
+}
+
+// S28b1-1, first clause: any entry-level failure refuses the WHOLE patch with
+// zero filesystem writes, zero intents, and zero staged temp files.
+func TestPatchEngineValidateRefusesBeforeWrite(t *testing.T) {
+	for _, tc := range []struct {
+		name, patch, want string
+		seedC             string
+	}{
+		{"hunk_miss_on_third_entry", "*** Begin Patch\n*** Update File: a.txt\n@@\n-a-before\n+a-after\n*** Add File: c.txt\n+c-add\n*** Update File: b.txt\n@@\n-wrong\n+fixed\n*** End Patch\n", `{"error":"patch_hunk_not_found","file":3,"hunk":2}`, ""},
+		{"target_exists_on_second_entry", "*** Begin Patch\n*** Update File: a.txt\n@@\n-a-before\n+a-after\n*** Add File: c.txt\n+c-add\n*** Update File: b.txt\n@@\n-b-before\n+b-after\n*** End Patch\n", `{"error":"patch_target_exists","file":2}`, "already\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newPatchHarness(t, patchArgs(t, tc.patch), nil)
+			fileA := h.seed(t, "a.txt", "a-before\n")
+			fileB := h.seed(t, "b.txt", "b-before\n")
+			fileC := h.seed(t, "c.txt", tc.seedC)
+			must(t, h.drive(t, t.Context()))
+			wantJSON(t, h.e, h.childID, tc.want)
+			wantEq(t, "a untouched", readFile(t, fileA), "a-before\n")
+			wantEq(t, "b untouched", readFile(t, fileB), "b-before\n")
+			if tc.seedC == "" {
+				if _, err := os.Stat(fileC); !os.IsNotExist(err) {
+					t.Fatalf("c.txt was created by a refused patch: %v", err)
+				}
+			} else {
+				wantEq(t, "c untouched", readFile(t, fileC), tc.seedC)
+			}
+			wantEq(t, "zero patch intents", patchIntentCount(t, h.e), 0)
+			wantEq(t, "zero patch rows", q[int](t, h.e, `SELECT count(*) FROM arclet_core.workspace_patch`), 0)
+			assertNoStageFiles(t, h.rootDir)
+		})
+	}
+}
+
+// S28b1-2: crash barriers. Each kill point converges under a fresh lease to
+// exactly three renames total, none repeated, with post-images rebuilt from
+// the immutable task input.
+func TestPatchEngineCrashReconcile(t *testing.T) {
+	for _, point := range []string{"after_intent", "after_rename1", "after_renames"} {
+		t.Run(point, func(t *testing.T) {
+			ctx := t.Context()
+			driveCtx, loseDrive := context.WithCancelCause(ctx)
+			defer loseDrive(nil)
+			lost := errors.New("injected loss of patch attempt")
+			killed := 0
+			var h *patchHarness
+			h = newPatchHarness(t, patchArgs(t, patchFixture), func(_ context.Context, event, _ string) error {
+				hit := event == "intent_ack" && point == "after_intent" ||
+					event == "before_dirsync" && point == "after_renames" ||
+					event == "renamed" && point == "after_rename1" && h.renames == 1
+				if hit && killed == 0 {
+					killed++
+					loseDrive(lost)
+					return lost
+				}
+				return nil
+			})
+			fileA := h.seed(t, "a.txt", "a-before\n")
+			fileB := h.seed(t, "b.txt", "b-before\n")
+			fileC := h.seed(t, "c.txt", "")
+			if err := h.drive(t, driveCtx); !errors.Is(err, lost) {
+				t.Fatalf("injected loss = %v, want the lost drive error", err)
+			}
+			wantEq(t, "renames at the crash point", h.renames, map[string]int{"after_intent": 0, "after_rename1": 1, "after_renames": 3}[point])
+			wantEq(t, "journal pending at the crash point", q[string](t, h.e,
+				`SELECT disposition FROM arclet_core.workspace_patch`), "pending")
+			wantEq(t, "stage identities recorded before any rename on recovery", q[int](t, h.e,
+				`SELECT count(*) FROM arclet_core.workspace_patch_file WHERE apply_stage IS NOT NULL`),
+				map[string]int{"after_intent": 0, "after_rename1": 1, "after_renames": 3}[point])
+			must(t, h.redrive(t, nil))
+			wantJSON(t, h.e, h.childID, `{"status":"written","files":3}`)
+			wantEq(t, "three renames total, none repeated", h.renames, 3)
+			wantEq(t, "applied after recovery", q[string](t, h.e,
+				`SELECT disposition FROM arclet_core.workspace_patch`), "applied")
+			wantEq(t, "crash count", crashes(t, h.e, h.childID), 1)
+			wantEq(t, "a recovered", readFile(t, fileA), "a-after\n")
+			wantEq(t, "b recovered", readFile(t, fileB), "b-after\n")
+			wantEq(t, "c recovered", readFile(t, fileC), "c-add\n")
+			assertNoStageFiles(t, h.rootDir)
+		})
+	}
+}
+
+// S28b1-2, conflict state: a third image under a pending journal stops the
+// reconcile with workspace_conflict, no compensation write, journal pending.
+func TestPatchEngineCrashConflict(t *testing.T) {
+	for _, mode := range []string{"third_bytes", "same_bytes_new_inode"} {
+		t.Run(mode, func(t *testing.T) {
+			ctx := t.Context()
+			driveCtx, loseDrive := context.WithCancelCause(ctx)
+			defer loseDrive(nil)
+			lost := errors.New("injected loss of patch attempt")
+			h := newPatchHarness(t, patchArgs(t, patchFixture), func(_ context.Context, event, _ string) error {
+				if event == "intent_ack" {
+					loseDrive(lost)
+					return lost
+				}
+				return nil
+			})
+			fileA := h.seed(t, "a.txt", "a-before\n")
+			fileB := h.seed(t, "b.txt", "b-before\n")
+			fileC := h.seed(t, "c.txt", "")
+			if err := h.drive(t, driveCtx); !errors.Is(err, lost) {
+				t.Fatalf("injected loss = %v, want the lost drive error", err)
+			}
+			if mode == "third_bytes" {
+				must(t, os.WriteFile(fileB, []byte("third-party\n"), 0600))
+			} else {
+				tmp := fileB + ".third"
+				must(t, os.WriteFile(tmp, []byte("b-before\n"), 0600))
+				must(t, os.Rename(tmp, fileB))
+			}
+			must(t, h.redrive(t, nil))
+			wantJSON(t, h.e, h.childID, `{"error":"workspace_conflict","interrupted":true}`)
+			wantEq(t, "journal stays pending", q[string](t, h.e,
+				`SELECT disposition FROM arclet_core.workspace_patch`), "pending")
+			wantEq(t, "no renames", h.renames, 0)
+			wantEq(t, "a untouched", readFile(t, fileA), "a-before\n")
+			wantEq(t, "c untouched", func() string {
+				if _, err := os.Stat(fileC); !os.IsNotExist(err) {
+					t.Fatalf("c.txt exists after a conflicted reconcile: %v", err)
+				}
+				return ""
+			}(), "")
+		})
+	}
+}
+
+// S28b1-2: a tampered task.input re-derives post-images that cannot equal the
+// plan digests; the reconcile refuses with workspace_conflict, no write.
+func TestPatchEngineTamperedInput(t *testing.T) {
+	ctx := t.Context()
+	driveCtx, loseDrive := context.WithCancelCause(ctx)
+	defer loseDrive(nil)
+	lost := errors.New("injected loss of patch attempt")
+	h := newPatchHarness(t, patchArgs(t, patchFixture), func(_ context.Context, event, _ string) error {
+		if event == "intent_ack" {
+			loseDrive(lost)
+			return lost
+		}
+		return nil
+	})
+	fileA := h.seed(t, "a.txt", "a-before\n")
+	h.seed(t, "b.txt", "b-before\n")
+	h.seed(t, "c.txt", "")
+	if err := h.drive(t, driveCtx); !errors.Is(err, lost) {
+		t.Fatalf("injected loss = %v, want the lost drive error", err)
+	}
+	tampered := patchArgs(t, strings.Replace(patchFixture, "a-after", "a-TAMPERED", 1))
+	if _, err := h.e.Pool.Exec(ctx, `UPDATE arclet_core.task SET input=jsonb_set(input,'{args}',$2::jsonb) WHERE id=$1`,
+		h.childID, string(tampered)); err != nil {
+		t.Fatalf("tamper task input: %v", err)
+	}
+	must(t, h.redrive(t, nil))
+	wantJSON(t, h.e, h.childID, `{"error":"workspace_conflict","interrupted":true}`)
+	wantEq(t, "journal stays pending", q[string](t, h.e,
+		`SELECT disposition FROM arclet_core.workspace_patch`), "pending")
+	wantEq(t, "no renames", h.renames, 0)
+	wantEq(t, "a untouched", readFile(t, fileA), "a-before\n")
+}
+
+// S28b1-2, readback: a readback-only drive verifies the committed intent,
+// never renames, and reports the interrupted marker; a real replay settles.
+func TestPatchEngineReadbackOnly(t *testing.T) {
+	ctx := t.Context()
+	driveCtx, loseDrive := context.WithCancelCause(ctx)
+	defer loseDrive(nil)
+	lost := errors.New("injected loss of patch attempt")
+	h := newPatchHarness(t, patchArgs(t, patchFixture), func(_ context.Context, event, _ string) error {
+		if event == "intent_ack" {
+			loseDrive(lost)
+			return lost
+		}
+		return nil
+	})
+	fileA := h.seed(t, "a.txt", "a-before\n")
+	h.seed(t, "b.txt", "b-before\n")
+	h.seed(t, "c.txt", "")
+	if err := h.drive(t, driveCtx); !errors.Is(err, lost) {
+		t.Fatalf("injected loss = %v, want the lost drive error", err)
+	}
+	if err := h.redriveReadback(t); err != nil {
+		t.Fatalf("readback drive: %v", err)
+	}
+	wantJSON(t, h.e, h.childID, interruptedResult)
+	wantEq(t, "no renames on readback", h.renames, 0)
+	wantEq(t, "journal stays pending", q[string](t, h.e,
+		`SELECT disposition FROM arclet_core.workspace_patch`), "pending")
+	wantEq(t, "a untouched by readback", readFile(t, fileA), "a-before\n")
+	must(t, h.redrive(t, nil))
+	wantJSON(t, h.e, h.childID, `{"status":"written","files":3}`)
+	wantEq(t, "applied after the real replay", q[string](t, h.e,
+		`SELECT disposition FROM arclet_core.workspace_patch`), "applied")
+}
+
+// S28b1-2: an injected directory-sync failure leaves the patch never written.
+func TestPatchEngineDirSyncFailure(t *testing.T) {
+	syncErr := errors.New("injected directory sync failure")
+	h := newPatchHarness(t, patchArgs(t, patchFixture), func(_ context.Context, event, _ string) error {
+		if event == "before_dirsync" {
+			return syncErr
+		}
+		return nil
+	})
+	h.seed(t, "a.txt", "a-before\n")
+	h.seed(t, "b.txt", "b-before\n")
+	h.seed(t, "c.txt", "")
+	must(t, h.drive(t, t.Context()))
+	wantJSON(t, h.e, h.childID, `{"error":"workspace_effect_unconfirmed","interrupted":true}`)
+	wantEq(t, "renames happened but never settled", h.renames, 3)
+	wantEq(t, "journal stays pending", q[string](t, h.e,
+		`SELECT disposition FROM arclet_core.workspace_patch`), "pending")
+}
+
+// §7.6, b-1 room extension: the patch counts 1 + N rows against the install
+// budget shared with the single-file journal; over budget refuses before any
+// intent.
+func TestPatchEngineJournalRoom(t *testing.T) {
+	h := newPatchHarness(t, patchArgs(t, patchFixture), nil)
+	if _, err := h.e.Pool.Exec(t.Context(), `WITH t AS (INSERT INTO arclet_core.task (session_id,kind,state)
+		SELECT 's','tool','done' FROM generate_series(1,1021) RETURNING id)
+		INSERT INTO arclet_core.intent (task_id,tool,tool_version,replay,args,op_key)
+		SELECT id,'write_file',1,'unsafe','{}'::jsonb,'room:'||id::text FROM t`); err != nil {
+		t.Fatalf("seed budget tasks: %v", err)
+	}
+	if _, err := h.e.Pool.Exec(t.Context(), `INSERT INTO arclet_core.workspace_undo
+		(op_key,install_scope,root_scope,path,pre_absent,post_sha256)
+		SELECT 'room:'||id::text,$1,$2,'x',true,repeat('r',64)
+		FROM arclet_core.intent WHERE op_key LIKE 'room:%'`,
+		h.e.standing.scope, h.e.Workspace.Scope); err != nil {
+		t.Fatalf("seed budget rows: %v", err)
+	}
+	h.seed(t, "a.txt", "a-before\n")
+	h.seed(t, "b.txt", "b-before\n")
+	h.seed(t, "c.txt", "")
+	must(t, h.drive(t, t.Context()))
+	wantJSON(t, h.e, h.childID, `{"error":"patch_journal_unavailable"}`)
+	wantEq(t, "zero patch intents", patchIntentCount(t, h.e), 0)
+	wantEq(t, "zero patch rows", q[int](t, h.e, `SELECT count(*) FROM arclet_core.workspace_patch`), 0)
+}
+
+// The disposition lifecycle and its CHECK shapes: pending -> applied lands at
+// settlement; restoring/restored/abandoned shapes are enforceable; the
+// settled-at rules hold.
+func TestPatchEngineDispositionLifecycle(t *testing.T) {
+	h := newPatchHarness(t, patchArgs(t, patchFixture), nil)
+	fileA := h.seed(t, "a.txt", "a-before\n")
+	h.seed(t, "b.txt", "b-before\n")
+	h.seed(t, "c.txt", "")
+	must(t, h.drive(t, t.Context()))
+	key := fmt.Sprintf("s:%d", h.childID)
+	header := func(disposition string, settled bool) error {
+		_, err := h.e.Pool.Exec(t.Context(), `UPDATE arclet_core.workspace_patch
+			SET disposition=$2, settled_at=CASE WHEN $3 THEN clock_timestamp() ELSE NULL END WHERE op_key=$1`, key, disposition, settled)
+		return err
+	}
+	if err := header("applied", true); err != nil {
+		t.Fatalf("applied shape refused: %v", err)
+	}
+	if err := header("restoring", false); err != nil {
+		t.Fatalf("restoring shape refused: %v", err)
+	}
+	if err := header("abandoned", false); err == nil {
+		t.Fatal("abandoned without settled_at must violate the header CHECK")
+	}
+	if err := header("abandoned", true); err != nil {
+		t.Fatalf("abandoned shape refused: %v", err)
+	}
+	if err := header("pending", true); err == nil {
+		t.Fatal("pending with settled_at must violate the header CHECK")
+	}
+	if err := header("applied", true); err != nil {
+		t.Fatalf("applied shape refused: %v", err)
+	}
+	if _, err := h.e.Pool.Exec(t.Context(), `UPDATE arclet_core.workspace_patch_file
+		SET post_stamp=NULL WHERE op_key=$1 AND kind='add'`, key); err != nil {
+		t.Fatalf("clearing a post stamp before settlement refused wrongly: %v", err)
+	}
+	if _, err := h.e.Pool.Exec(t.Context(), `UPDATE arclet_core.workspace_patch_file
+		SET post_stamp='stamp', apply_stage=NULL WHERE op_key=$1 AND kind='add'`, key); err == nil {
+		t.Fatal("post_stamp without apply_stage must violate the file CHECK")
+	}
+	if _, err := h.e.Pool.Exec(t.Context(), `UPDATE arclet_core.workspace_patch_file
+		SET restore_stage='stage' WHERE op_key=$1 AND kind='add'`, key); err == nil {
+		t.Fatal("restore_stage on an absent pre-image must violate the file CHECK")
+	}
+	wantEq(t, "file intact after the probes", readFile(t, fileA), "a-after\n")
 }

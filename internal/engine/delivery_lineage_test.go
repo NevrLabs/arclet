@@ -641,7 +641,7 @@ func TestDeliveryLineageMigrationOrder4(t *testing.T) {
 	beforeDeadline := q[string](t, &Engine{Pool: pool}, `SELECT deadline::text FROM arclet_core.delivery_receipt WHERE root_task_id=$1`, root)
 	steps, err := Migrate(ctx, pool, false, nil)
 	must(t, err)
-	wantEq(t, "lineage migration steps", strings.Join(steps, ","), "apply 0023_delivery_lineage.sql,apply 0024_workspace_abandoned.sql")
+	wantEq(t, "lineage migration steps", strings.Join(steps, ","), "apply 0023_delivery_lineage.sql,apply 0024_workspace_abandoned.sql,apply 0025_workspace_patch.sql")
 	observer := &Engine{Pool: pool}
 	wantEq(t, "upgraded origin", q[string](t, observer, `SELECT origin FROM arclet_core.delivery_receipt WHERE root_task_id=$1`, root), "inbound")
 	if q[int64](t, observer, `SELECT id FROM arclet_core.delivery_receipt WHERE root_task_id=$1`, root) == 0 {
