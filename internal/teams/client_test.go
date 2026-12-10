@@ -462,6 +462,24 @@ func TestTeamsTokenFlowAndSend(t *testing.T) {
 	if result.Message != want {
 		t.Fatal("send ACK observation mismatch")
 	}
+	t.Run("prefixed service_url keeps its path prefix", func(t *testing.T) {
+		// Production destinations carry a regional prefix on the service
+		// URL (design section 9 ungrounded item); the send must keep it.
+		prefixed := testDestination()
+		prefixed.ServiceURL = "https://smba.trafficmanager.net/emea/"
+		client := fixture.newClient(staticLookup(prefixed, nil), staticResolver(testSecret, nil))
+		result, err := client.CreateReply(t.Context(), testReply())
+		if err != nil {
+			t.Fatal("prefixed send returned an error")
+		}
+		if result.NoCreate {
+			t.Fatal("prefixed destination was refused")
+		}
+		facts := fixture.activityLog.all()
+		if len(facts) != 2 || facts[1].path != "/emea"+activityPath() {
+			t.Fatalf("prefixed service_url lost its path prefix: %v", facts)
+		}
+	})
 }
 
 func TestTeamsReadSeamsRefuse(t *testing.T) {
@@ -541,7 +559,8 @@ func TestTeamsAllowlistRefusalBeforeIO(t *testing.T) {
 		destination.ServiceURL = serviceURL
 		client := fixture.newClient(staticLookup(destination, nil), resolver)
 		result, err := client.CreateReply(t.Context(), testReply())
-		if err != nil || !result.NoCreate || result.RetryAfter != 0 || resolverCalls != 0 {
+		if err != nil || !result.NoCreate || result.RetryAfter != 0 || resolverCalls != 0 ||
+			result.Message != (engine.MessageObservation{}) {
 			t.Fatal("off-allowlist destination was not refused before credentialed I/O")
 		}
 	}
@@ -584,7 +603,8 @@ func TestTeamsDestinationValidationAndResolution(t *testing.T) {
 			}
 			client := fixture.newClient(staticLookup(destination, tc.lookupErr), resolver)
 			result, err := client.CreateReply(t.Context(), testReply())
-			if err != nil || !result.NoCreate || result.RetryAfter != 0 || resolverCalls != 0 {
+			if err != nil || !result.NoCreate || result.RetryAfter != 0 || resolverCalls != 0 ||
+				result.Message != (engine.MessageObservation{}) {
 				t.Fatal("invalid, unresolved or disabled destination was not refused before credentialed I/O")
 			}
 		})
@@ -595,7 +615,7 @@ func TestTeamsDestinationValidationAndResolution(t *testing.T) {
 
 	client := fixture.newClient(staticLookup(testDestination(), nil), staticResolver("", errors.New("unresolved")))
 	result, err := client.CreateReply(t.Context(), testReply())
-	if err != nil || !result.NoCreate || result.RetryAfter != 0 {
+	if err != nil || !result.NoCreate || result.RetryAfter != 0 || result.Message != (engine.MessageObservation{}) {
 		t.Fatal("unresolvable secret was not mapped to NoCreate without retry")
 	}
 	if fixture.tokenLog.count() != 0 || fixture.activityLog.count() != 0 {
