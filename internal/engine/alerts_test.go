@@ -73,10 +73,12 @@ func TestAlertAddRollsBackAnchorWhenDestinationInsertFails(t *testing.T) {
 	}
 	// Pre-insert a destination with the same name so the destination INSERT
 	// fails inside the transaction, after the anchor session insert.
-	must(t, e.Pool.Exec(ctx, `INSERT INTO arclet_core.delivery_destination
+	if _, err := e.Pool.Exec(ctx, `INSERT INTO arclet_core.delivery_destination
 		(name, channel, bot_id, tenant_id, conversation_id, service_url, peer_id, secret_name, session_id, enabled)
 		VALUES ('rollback', 'teams', $1, $2, $3, $4, $5, $6, 'rollback-other', false)`,
-		input.BotID, input.TenantID, input.ConversationID, input.ServiceURL, input.PeerID, input.SecretName))
+		input.BotID, input.TenantID, input.ConversationID, input.ServiceURL, input.PeerID, input.SecretName); err != nil {
+		t.Fatalf("seed duplicate destination: %v", err)
+	}
 	if _, err := e.AddAlertDestination(ctx, input); err == nil {
 		t.Fatal("duplicate-name add must fail")
 	}
