@@ -138,12 +138,13 @@ func TestWorkspaceAbandon(t *testing.T) {
 	if rows != 0 {
 		t.Fatalf("abandoned rows surviving the 30-day prune = %d, want 0", rows)
 	}
-	// The row is now gone: a rowless done task with a fault-shaped result
-	// (outside any result allowlist) must still not block the scope.
+	// The row is now gone: a rowless FAULTED task (the state the faulted
+	// re-abandon left behind) with the real fault result must still not
+	// block the scope - this is the regression for the faulted-expiry hole.
 	stepMust(t, execWorkspaceSQL(f, `UPDATE arclet_core.task SET result='{"error":"restart_limit"}' WHERE id=$1`, child))
 	f.prompt(p, 34, session, "edit again", false)
 	if result := f.result(session, "write_file"); result != `{"status": "written"}` {
-		t.Fatalf("rowless done task blocked the write after prune: %s", result)
+		t.Fatalf("rowless faulted task blocked the write after prune: %s", result)
 	}
 	got, err := os.ReadFile(target)
 	stepMust(t, err)
