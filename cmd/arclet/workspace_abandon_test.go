@@ -63,7 +63,7 @@ func TestWorkspaceAbandon(t *testing.T) {
 	if res.Error != nil {
 		t.Fatalf("could not reload pending session: %+v", res.Error)
 	}
-	f.prompt(p, 31, session, "edit while pending", false)
+	f.prompt(p, 31, session, "edit", false)
 	if result := f.result(session, "write_file"); !strings.Contains(result, "workspace_write_in_progress") {
 		t.Fatalf("pending journal row did not block the write: %s", result)
 	}
