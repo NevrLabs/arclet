@@ -444,11 +444,22 @@ func matchUpdate(op PatchOp, in PatchEntryInput, idx int) (string, PatchEntryPla
 			text += line + "\n"
 		}
 		pieces = append(pieces, piece{start: start, end: end, text: text})
+		var nContext, nMinus, nPlus int
+		for _, b := range h.Body {
+			switch b.Kind {
+			case ' ':
+				nContext++
+			case '-':
+				nMinus++
+			default:
+				nPlus++
+			}
+		}
 		hunkPlans = append(hunkPlans, PatchPlanHunk{
 			StartLine:     found + 1,
-			NContext:      len(h.Context),
-			NMinus:        len(h.Minus),
-			NPlus:         len(h.Plus),
+			NContext:      nContext,
+			NMinus:        nMinus,
+			NPlus:         nPlus,
 			SearchSHA256:  digest(strings.Join(search, "\n") + "\n"),
 			ReplaceSHA256: digest(strings.Join(replace, "\n") + "\n"),
 		})
