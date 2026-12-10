@@ -264,7 +264,7 @@ type workspaceIntent struct {
 // Lock lease (Commit) -> exact admitted waiting root -> running child. The
 // locked snapshots also prove the original offer, committed wake, and receipt.
 func (l *Lease) workspaceFence(ctx context.Context, tx pgx.Tx, t *task, in toolInput, plan workspace.WritePlan, alreadyApplied bool) error {
-	return l.workspaceFenceCore(ctx, tx, t, in, plan.Format, func(rootArgs, childArgs string) bool {
+	return l.workspaceFenceCore(ctx, tx, t, in, plan.Format, plan.Scope, plan.Authority, plan.Bind(), func(rootArgs, childArgs string) bool {
 		args, code := workspace.DecodeWriteArgs(in.Tool, rootArgs)
 		childArgsDecoded, childCode := workspace.DecodeWriteArgs(in.Tool, childArgs)
 		return code == "" && childCode == "" && args == childArgsDecoded
@@ -276,7 +276,7 @@ func (l *Lease) workspaceFence(ctx context.Context, tx pgx.Tx, t *task, in toolI
 // selects the auto-shaped phase checks (single-file auto and patch) versus
 // the approval-bind checks. A patch never reaches the approval arm in this
 // slice: it is refused ErrFenced there, fail closed.
-func (l *Lease) workspaceFenceCore(ctx context.Context, tx pgx.Tx, t *task, in toolInput, planFormat string, decode func(rootArgs, childArgs string) bool, alreadyApplied bool) error {
+func (l *Lease) workspaceFenceCore(ctx context.Context, tx pgx.Tx, t *task, in toolInput, planFormat, planScope, planAuthority, planBind string, decode func(rootArgs, childArgs string) bool, alreadyApplied bool) error {
 	if t.parent == nil || t.kind != "tool" {
 		return ErrFenced
 	}
@@ -324,7 +324,7 @@ func (l *Lease) workspaceFenceCore(ctx context.Context, tx pgx.Tx, t *task, in t
 	}
 	tool, known, mcp, binding, closeRoot := l.e.sessionTool(ctx, tx, l.Session, in.Tool)
 	closeRoot()
-	if !known || mcp || binding.Scope != plan.Scope || !matchesToolOffer(plan.Authority, writeAuthority(tool)) || l.draining.Load() {
+	if !known || mcp || binding.Scope != planScope || !matchesToolOffer(planAuthority, writeAuthority(tool)) || l.draining.Load() {
 		return ErrFenced
 	}
 	if !alreadyApplied {

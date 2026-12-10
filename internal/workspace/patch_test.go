@@ -170,7 +170,7 @@ func TestPatchMatcher(t *testing.T) {
 	}
 	// BOM, empty file, CRLF target.
 	bomPatch := "*** Begin Patch\n*** Update File: a.txt\n@@\n-a\n+b\n*** End Patch\n"
-	mustRefuse(bomPatch, "﻿a\n", "patch_file_bom", 1, 0)
+	mustRefuse(bomPatch, "\uFEFFa\n", "patch_file_bom", 1, 0)
 	mustRefuse(bomPatch, "", "patch_file_empty", 1, 0)
 	mustRefuse(bomPatch, "a\r\n", "patch_file_crlf", 1, 0)
 	// Over-long line masks not_found.
@@ -198,7 +198,7 @@ func TestPatchAddEntry(t *testing.T) {
 	if e.Pre.WriteImage != nil || e.Post.Mode != 0600 || e.Post.Length != 8 {
 		t.Fatalf("add entry = %+v", e)
 	}
-	ops = parseOK(t, "*** Begin Patch\n*** Add File: n.txt\n+﻿x\n*** End Patch\n")
+	ops = parseOK(t, "*** Begin Patch\n*** Add File: n.txt\n+\uFEFFx\n*** End Patch\n")
 	_, _, r = PlanPatch(ops, []PatchEntryInput{in}, "patch", 1, "auth", "scope", "0")
 	if r == nil || r.Code != "patch_file_bom" {
 		t.Fatalf("add BOM = %v, want patch_file_bom", r)

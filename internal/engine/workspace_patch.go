@@ -50,7 +50,7 @@ func (e *Engine) sessionWriteTool(ctx context.Context, q contextQuery, session, 
 		closeRead()
 		return Tool{}, false, false, WorkspaceBinding{}, noop
 	}
-	w, closeWriter, err := e.openWorkspaceWriter(binding)
+	_, closeWriter, err := e.openWorkspaceWriter(binding)
 	if err != nil {
 		closeRead()
 		return Tool{}, false, false, WorkspaceBinding{}, noop
@@ -227,7 +227,7 @@ func (l *Lease) runWorkspacePatch(ctx context.Context, t *task, in toolInput, re
 	}
 	defer lock.Close()
 	if l.draining.Load() {
-		return Outcome{kind: outNoop}, l.drainAttempt(ctx, t, nil)
+		return l.drainAttempt(ctx, t, nil)
 	}
 	record, replay, err := readPatchRecord(ctx, l.e.Pool, t.id)
 	if err != nil {
@@ -303,7 +303,7 @@ func (l *Lease) runWorkspacePatch(ctx context.Context, t *task, in toolInput, re
 		if !classifyPatchStates(entries, &record) || !rebuildPatchPosts(ops, inputs, entries) {
 			return l.finishWorkspaceWrite(ctx, t, in, conflict)
 		}
-		return l.applyWorkspacePatch(ctx, t, in, w, plan, entries, key, install, binding.Path, readbackOnly, closeRoot)
+		return l.finishApplyPatch(ctx, t, in, w, plan, entries, key, install, binding.Path, readbackOnly, closeRoot)
 	}
 	overlap, err := l.journalPatch(ctx, t, in, plan, entries, key, binding.Path)
 	switch {
@@ -319,7 +319,17 @@ func (l *Lease) runWorkspacePatch(ctx context.Context, t *task, in toolInput, re
 	if err := w.Event(ctx, "intent_ack", key); err != nil {
 		return err
 	}
-	return l.applyWorkspacePatch(ctx, t, in, w, plan, entries, key, install, binding.Path, false, closeRoot)
+	return l.finishApplyPatch(ctx, t, in, w, plan, entries, key, install, binding.Path, false, closeRoot)
+}
+
+// finishApplyPatch drives the apply loop and finishes the child with the
+// resulting outcome, mirroring runWorkspaceWrite's prepare/finish split.
+func (l *Lease) finishApplyPatch(ctx context.Context, t *task, in toolInput, w *workspaceWrites, plan workspace.PatchPlan, entries []patchEntry, key, install, rootPath string, readbackOnly bool, closeRoot func() error) error {
+	out, err := l.applyWorkspacePatch(ctx, t, in, w, plan, entries, key, install, rootPath, readbackOnly, closeRoot)
+	if err != nil {
+		return err
+	}
+	return l.finishWorkspaceWrite(ctx, t, in, out)
 }
 
 // classifyPatch opens each entry's parent (no-follow walk), takes a stamped
@@ -802,8 +812,8 @@ func (l *Lease) applyWorkspacePatch(ctx context.Context, t *task, in toolInput, 
 // workspacePatchFence is the patch arm of the lease fence: identical rows and
 // order, with the patch argument decode and the auto-shaped phase checks.
 func (l *Lease) workspacePatchFence(ctx context.Context, tx pgx.Tx, t *task, in toolInput, plan workspace.PatchPlan, alreadyApplied bool) error {
-	return l.workspaceFenceCore(ctx, tx, t, in, plan.Format, func(rootArgs, childArgs string) bool {
-		a, code := workspace.DecodePatchArgs(rootArgs)
+	return l.workspaceFenceCore(ctx, tx, t, in, plan.Format, plan.Scope, plan.Authority, "", func(rootArgs, childArgs string) bool {
+		a, code, _ := workspace.DecodePatchArgs(rootArgs)
 		b, childCode, _ := workspace.DecodePatchArgs(childArgs)
 		return code == "" && childCode == "" && a == b
 	}, alreadyApplied)

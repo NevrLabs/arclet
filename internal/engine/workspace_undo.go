@@ -222,7 +222,7 @@ func (l *Lease) journalWrite(ctx context.Context, t *task, in toolInput, plan wo
 		if err := insertWorkspaceIntent(query, tx, t.id, plan.Format, plan.Tool, plan.Version, mustJSON(plan), u.key); err != nil {
 			return err
 		}
-		_, err := tx.Exec(query, `INSERT INTO arclet_core.workspace_undo
+		_, err = tx.Exec(query, `INSERT INTO arclet_core.workspace_undo
             (op_key,install_scope,root_scope,path,pre_absent,pre_bytes,pre_mode,pre_uid,pre_gid,pre_stamp,post_sha256,root_path)
             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`, u.key, u.install, u.scope, u.path, u.absent, u.before, u.mode, u.uid, u.gid, u.preStamp, u.postHash, u.rootPath)
 		// A commit error is never a fallback signal. Recovery reads the intent first.
