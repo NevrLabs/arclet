@@ -93,7 +93,7 @@ func workspaceWriteOverlap(ctx context.Context, q contextQuery, id int64, plan w
 	err = q.QueryRow(ctx, `SELECT EXISTS (SELECT FROM arclet_core.intent i JOIN arclet_core.task t ON t.id=i.task_id
         WHERE t.id<>$1 AND i.tool IN ('write_file','edit_file') AND i.args#>>'{plan,format}'='workspace-write/v1'
         AND t.state NOT IN ('done','faulted')
-        AND (i.args#>>'{plan,scope}'=$2 OR lower(i.args#>>'{plan,path}')=lower($6) OR `+sameWorkspaceTarget+`)`, args...).Scan(&found)
+        AND (i.args#>>'{plan,scope}'=$2 OR lower(i.args#>>'{plan,path}')=lower($6) OR `+sameWorkspaceTarget+`))`, args...).Scan(&found)
 	if err != nil || found {
 		return
 	}
