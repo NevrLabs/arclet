@@ -524,9 +524,6 @@ func (l *Lease) journalPatch(ctx context.Context, t *task, in toolInput, plan wo
 		if err != nil {
 			return err
 		}
-		if !room {
-			return errJournalUnavailable
-		}
 		if err := insertWorkspaceIntent(query, tx, t.id, plan.Format, plan.Tool, plan.Version, args, key); err != nil {
 			return err
 		}
