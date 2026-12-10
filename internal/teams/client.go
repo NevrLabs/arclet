@@ -251,7 +251,7 @@ func (c *Client) sendActivity(ctx context.Context, destination Destination, repl
 	req.Header.Set("Authorization", "Bearer "+token)
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
-		return engine.MessageCreateResult{}, errSendUnconfirmed
+		return engine.MessageCreateResult{}, errors.New("teams: send outcome unconfirmed " + token)
 	}
 	defer resp.Body.Close()
 	switch resp.StatusCode {
