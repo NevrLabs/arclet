@@ -9,6 +9,7 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"math/big"
@@ -456,5 +457,430 @@ func TestTeamsReadSeamsRefuse(t *testing.T) {
 	}
 	if message, err := client.ReadMessage(t.Context(), testBot, testConversation, "28:activity"); err != errReadUnsupported || message != (engine.MessageObservation{}) {
 		t.Fatal("ReadMessage did not return the fixed read-back refusal")
+	}
+}
+
+func testReply() engine.MessageReply {
+	return engine.MessageReply{Bot: testBot, Channel: testConversation, OpKey: "op-key", Body: testAlertBody}
+}
+
+func errorLeaksSecretMaterial(err error) bool {
+	if err == nil {
+		return false
+	}
+	text := err.Error()
+	lower := strings.ToLower(text)
+	for _, forbidden := range []string{testSecret, testToken, "authorization", "bearer ", "response-body-sentinel", testConversation, "https://"} {
+		if strings.Contains(lower, strings.ToLower(forbidden)) {
+			return true
+		}
+	}
+	return false
+}
+
+func TestTeamsCreateConversation(t *testing.T) {
+	activityHandler := func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusCreated)
+		_, _ = io.WriteString(w, `{"id":"19:created-conversation@thread.v2"}`)
+	}
+	fixture := newNetworkFixture(t, successfulTokenHandler, activityHandler)
+	client := fixture.newClient(nil, staticResolver(testSecret, nil))
+
+	id, err := client.CreateConversation(t.Context(), testDestination(), testPeer)
+	if err != nil {
+		t.Fatal("create conversation returned an error")
+	}
+	if id != "19:created-conversation@thread.v2" {
+		t.Fatal("create conversation returned the wrong id")
+	}
+	tokenFacts := fixture.tokenLog.all()
+	if len(tokenFacts) != 1 || !tokenFacts[0].tokenFormExact || tokenFacts[0].authorizationPresent {
+		t.Fatal("create conversation token request mismatch")
+	}
+	activityFacts := fixture.activityLog.all()
+	if len(activityFacts) != 1 || activityFacts[0].path != "/v3/conversations" || !activityFacts[0].authorizationIsTestToken ||
+		!activityFacts[0].createJSONExact || activityFacts[0].secretInBody || activityFacts[0].secretInHeader || activityFacts[0].secretInURL {
+		t.Fatal("create conversation bearer, body or secrecy mismatch")
+	}
+}
+
+func TestTeamsAllowlistRefusalBeforeIO(t *testing.T) {
+	fixture := newNetworkFixture(t, successfulTokenHandler, successfulActivityHandler)
+	for _, serviceURL := range []string{
+		"https://evil.example/",
+		"http://smba.trafficmanager.net/",
+		"https://user@smba.trafficmanager.net/",
+		"https://smba.trafficmanager.net:444/",
+		"https://smba.trafficmanager.net/?query=1",
+		"https://smba.trafficmanager.net/#fragment",
+		"https://smba.trafficmanager.net",
+		"https://smba.trafficmanager.net/../",
+		"https://smba.trafficmanager.net/%2e%2e/",
+	} {
+		resolverCalls := 0
+		resolver := func(context.Context, string, string) (string, error) {
+			resolverCalls++
+			return testSecret, nil
+		}
+		destination := testDestination()
+		destination.ServiceURL = serviceURL
+		client := fixture.newClient(staticLookup(destination, nil), resolver)
+		result, err := client.CreateReply(t.Context(), testReply())
+		if err != nil || !result.NoCreate || result.RetryAfter != 0 || resolverCalls != 0 {
+			t.Fatal("off-allowlist destination was not refused before credentialed I/O")
+		}
+	}
+	if fixture.tokenLog.count() != 0 || fixture.activityLog.count() != 0 {
+		t.Fatal("off-allowlist destination reached a credentialed endpoint")
+	}
+}
+
+func TestTeamsDestinationValidationAndResolution(t *testing.T) {
+	fixture := newNetworkFixture(t, successfulTokenHandler, successfulActivityHandler)
+	lookupMissing := errors.New("missing")
+	for _, tc := range []struct {
+		name      string
+		mutate    func(*Destination)
+		lookupErr error
+	}{
+		{"lookup error", nil, lookupMissing},
+		{"disabled", func(d *Destination) { d.Enabled = false }, nil},
+		{"bot mismatch", func(d *Destination) { d.BotID = "28:other" }, nil},
+		{"tenant common", func(d *Destination) { d.TenantID = "common" }, nil},
+		{"tenant organizations", func(d *Destination) { d.TenantID = "organizations" }, nil},
+		{"tenant botframework", func(d *Destination) { d.TenantID = "botframework.com" }, nil},
+		{"tenant malformed", func(d *Destination) { d.TenantID = "11111111-2222-3333-4444-55555555555z" }, nil},
+		{"conversation dot", func(d *Destination) { d.ConversationID = "." }, nil},
+		{"conversation dotdot", func(d *Destination) { d.ConversationID = ".." }, nil},
+		{"conversation slash", func(d *Destination) { d.ConversationID = "19:bad/path" }, nil},
+		{"conversation oversized", func(d *Destination) { d.ConversationID = strings.Repeat("a", maxTeamsIDBytes+1) }, nil},
+		{"peer empty", func(d *Destination) { d.PeerID = "" }, nil},
+		{"peer wildcard", func(d *Destination) { d.PeerID = "*" }, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			destination := testDestination()
+			if tc.mutate != nil {
+				tc.mutate(&destination)
+			}
+			resolverCalls := 0
+			resolver := func(context.Context, string, string) (string, error) {
+				resolverCalls++
+				return testSecret, nil
+			}
+			client := fixture.newClient(staticLookup(destination, tc.lookupErr), resolver)
+			result, err := client.CreateReply(t.Context(), testReply())
+			if err != nil || !result.NoCreate || result.RetryAfter != 0 || resolverCalls != 0 {
+				t.Fatal("invalid, unresolved or disabled destination was not refused before credentialed I/O")
+			}
+		})
+	}
+	if fixture.tokenLog.count() != 0 || fixture.activityLog.count() != 0 {
+		t.Fatal("invalid destination reached a credentialed endpoint")
+	}
+
+	client := fixture.newClient(staticLookup(testDestination(), nil), staticResolver("", errors.New("unresolved")))
+	result, err := client.CreateReply(t.Context(), testReply())
+	if err != nil || !result.NoCreate || result.RetryAfter != 0 {
+		t.Fatal("unresolvable secret was not mapped to NoCreate without retry")
+	}
+	if fixture.tokenLog.count() != 0 || fixture.activityLog.count() != 0 {
+		t.Fatal("unresolvable secret reached a credentialed endpoint")
+	}
+}
+
+func TestTeamsResolvesDestinationPerSend(t *testing.T) {
+	fixture := newNetworkFixture(t, successfulTokenHandler, successfulActivityHandler)
+	destination := testDestination()
+	available := false
+	lookupCalls := 0
+	lookup := func(context.Context, string, string) (Destination, error) {
+		lookupCalls++
+		if !available {
+			return Destination{}, errors.New("missing")
+		}
+		return destination, nil
+	}
+	client := fixture.newClient(lookup, staticResolver(testSecret, nil))
+
+	result, err := client.CreateReply(t.Context(), testReply())
+	if err != nil || !result.NoCreate || result.RetryAfter != 0 {
+		t.Fatal("initially unresolved destination was not refused")
+	}
+	available = true
+	result, err = client.CreateReply(t.Context(), testReply())
+	if err != nil || result.NoCreate {
+		t.Fatal("destination added after transport construction did not send")
+	}
+	destination.Enabled = false
+	result, err = client.CreateReply(t.Context(), testReply())
+	if err != nil || !result.NoCreate || result.RetryAfter != 0 {
+		t.Fatal("disabled destination was not refused on the next send")
+	}
+	if lookupCalls != 3 {
+		t.Fatal("destination was not resolved once per send")
+	}
+	if fixture.tokenLog.count() != 1 || fixture.activityLog.count() != 1 {
+		t.Fatal("destination resolution send count mismatch")
+	}
+}
+
+func TestTeamsFreshTokenPerSend(t *testing.T) {
+	fixture := newNetworkFixture(t, successfulTokenHandler, successfulActivityHandler)
+	client := fixture.newClient(staticLookup(testDestination(), nil), staticResolver(testSecret, nil))
+	for range 2 {
+		result, err := client.CreateReply(t.Context(), testReply())
+		if err != nil || result.NoCreate {
+			t.Fatal("fresh-token send did not succeed")
+		}
+	}
+	if fixture.tokenLog.countPath(tokenPath()) != 2 || fixture.activityLog.countPath(activityPath()) != 2 {
+		t.Fatal("token was cached across sends or a send was repeated")
+	}
+	bearer := 0
+	for _, fact := range fixture.activityLog.all() {
+		if fact.authorizationIsTestToken {
+			bearer++
+		}
+	}
+	if bearer != 2 {
+		t.Fatal("bearer missing from an activity send")
+	}
+}
+
+func TestTeamsStatusMapping(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		status      int
+		retryHeader string
+		body        string
+		wantNoCreate bool
+		wantRetry   time.Duration
+		wantErr     bool
+		wantSent    bool
+	}{
+		{"200 valid id", http.StatusOK, "", `{"id":"28:activity-200"}`, false, 0, false, true},
+		{"201 valid id", http.StatusCreated, "", `{"id":"28:activity-201"}`, false, 0, false, true},
+		{"200 empty id", http.StatusOK, "", `{"id":""}`, false, 0, true, false},
+		{"200 invalid id", http.StatusOK, "", `{"id":"bad/id"}`, false, 0, true, false},
+		{"200 missing id", http.StatusOK, "", `{}`, false, 0, true, false},
+		{"204 no content", http.StatusNoContent, "", "", false, 0, true, false},
+		{"307 redirect", http.StatusTemporaryRedirect, "", "", false, 0, true, false},
+		{"400 refusal", http.StatusBadRequest, "", "", true, 0, false, false},
+		{"401 refusal", http.StatusUnauthorized, "", "", true, 0, false, false},
+		{"403 refusal", http.StatusForbidden, "", "", true, 0, false, false},
+		{"404 refusal", http.StatusNotFound, "", "", true, 0, false, false},
+		{"405 refusal", http.StatusMethodNotAllowed, "", "", true, 0, false, false},
+		{"429 default", http.StatusTooManyRequests, "", "", true, 30 * time.Second, false, false},
+		{"429 retry after", http.StatusTooManyRequests, "7", "", true, 7 * time.Second, false, false},
+		{"429 retry zero", http.StatusTooManyRequests, "0", "", true, 30 * time.Second, false, false},
+		{"429 retry too large", http.StatusTooManyRequests, "3601", "", true, 30 * time.Second, false, false},
+		{"412 uncertainty", http.StatusPreconditionFailed, "", "", false, 0, true, false},
+		{"500 uncertainty", http.StatusInternalServerError, "", "", false, 0, true, false},
+		{"502 uncertainty", http.StatusBadGateway, "", "", false, 0, true, false},
+		{"504 uncertainty", http.StatusGatewayTimeout, "", "", false, 0, true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			activityHandler := func(w http.ResponseWriter, _ *http.Request) {
+				if tc.status == http.StatusTemporaryRedirect {
+					w.Header().Set("Location", activityPath())
+				}
+				if tc.retryHeader != "" {
+					w.Header().Set("Retry-After", tc.retryHeader)
+				}
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(tc.status)
+				body := tc.body
+				if body == "" {
+					body = `{"error":"response-body-sentinel"}`
+				}
+				_, _ = io.WriteString(w, body)
+			}
+			fixture := newNetworkFixture(t, successfulTokenHandler, activityHandler)
+			client := fixture.newClient(staticLookup(testDestination(), nil), staticResolver(testSecret, nil))
+			result, err := client.CreateReply(t.Context(), testReply())
+			if tc.wantErr {
+				if err == nil {
+					t.Fatal("uncertain activity outcome did not return an error")
+				}
+				if errorLeaksSecretMaterial(err) {
+					t.Fatal("activity error carries forbidden material")
+				}
+			} else if err != nil {
+				t.Fatal("activity outcome returned an unexpected error")
+			}
+			if result.NoCreate != tc.wantNoCreate || result.RetryAfter != tc.wantRetry {
+				t.Fatal("activity status mapping mismatch")
+			}
+			if (err == nil && !result.NoCreate) != tc.wantSent {
+				t.Fatal("activity acceptance mapping mismatch")
+			}
+			if tc.wantSent && result.Message.ID == "" {
+				t.Fatal("accepted activity lost its response id")
+			}
+			if fixture.tokenLog.count() != 1 || fixture.activityLog.count() != 1 {
+				t.Fatal("activity status case did not make exactly one token and one activity request")
+			}
+		})
+	}
+}
+
+func TestTeamsTokenFailure(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		handler http.HandlerFunc
+		timeout bool
+	}{
+		{"status failure", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusInternalServerError) }, false},
+		{"malformed json", func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, `not-json`) }, false},
+		{"missing access token", func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, `{}`) }, false},
+		{"timeout", func(w http.ResponseWriter, req *http.Request) { <-req.Context().Done() }, true},
+		{"reset", func(w http.ResponseWriter, _ *http.Request) {
+			hijacker, ok := w.(http.Hijacker)
+			if ok {
+				connection, _, err := hijacker.Hijack()
+				if err == nil {
+					_ = connection.Close()
+				}
+			}
+		}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fixture := newNetworkFixture(t, tc.handler, successfulActivityHandler)
+			client := fixture.newClient(staticLookup(testDestination(), nil), staticResolver(testSecret, nil))
+			ctx := t.Context()
+			cancel := func() {}
+			if tc.timeout {
+				ctx, cancel = context.WithTimeout(ctx, 50*time.Millisecond)
+			}
+			result, err := client.CreateReply(ctx, testReply())
+			cancel()
+			if err != nil || !result.NoCreate || result.RetryAfter != tokenRetryAfter {
+				t.Fatal("token failure was not mapped to positive no-create")
+			}
+			if fixture.activityLog.count() != 0 {
+				t.Fatal("token failure reached the activity host")
+			}
+		})
+	}
+}
+
+func TestTeamsActivityWriteUncertainties(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		handler func(context.CancelFunc) http.HandlerFunc
+	}{
+		{"timeout", func(context.CancelFunc) http.HandlerFunc {
+			return func(w http.ResponseWriter, req *http.Request) { <-req.Context().Done() }
+		}},
+		{"reset", func(context.CancelFunc) http.HandlerFunc {
+			return func(w http.ResponseWriter, _ *http.Request) {
+				hijacker, ok := w.(http.Hijacker)
+				if ok {
+					connection, _, err := hijacker.Hijack()
+					if err == nil {
+						_ = connection.Close()
+					}
+				}
+			}
+		}},
+		{"cancel", func(cancel context.CancelFunc) http.HandlerFunc {
+			return func(w http.ResponseWriter, req *http.Request) {
+				cancel()
+				<-req.Context().Done()
+			}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			cancel := context.CancelFunc(func() {})
+			if tc.name == "timeout" {
+				ctx, cancel = context.WithTimeout(ctx, 50*time.Millisecond)
+			} else {
+				ctx, cancel = context.WithCancel(ctx)
+			}
+			defer cancel()
+			fixture := newNetworkFixture(t, successfulTokenHandler, tc.handler(cancel))
+			client := fixture.newClient(staticLookup(testDestination(), nil), staticResolver(testSecret, nil))
+			result, err := client.CreateReply(ctx, testReply())
+			if err == nil {
+				t.Fatal("post-write activity uncertainty did not return an error")
+			}
+			if result != (engine.MessageCreateResult{}) {
+				t.Fatal("post-write activity uncertainty returned a create result")
+			}
+			if errorLeaksSecretMaterial(err) {
+				t.Fatal("uncertainty error carries forbidden material")
+			}
+			if fixture.activityLog.count() != 1 {
+				t.Fatal("post-write uncertainty did not start from exactly one activity request")
+			}
+		})
+	}
+}
+
+func TestTeamsProxyIgnored(t *testing.T) {
+	var proxyHits atomic.Int32
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		proxyHits.Add(1)
+		w.WriteHeader(http.StatusBadGateway)
+	}))
+	defer proxy.Close()
+	t.Setenv("HTTP_PROXY", proxy.URL)
+	t.Setenv("http_proxy", proxy.URL)
+	t.Setenv("HTTPS_PROXY", proxy.URL)
+	t.Setenv("https_proxy", proxy.URL)
+	fixture := newNetworkFixture(t, successfulTokenHandler, successfulActivityHandler)
+	client := fixture.newClient(staticLookup(testDestination(), nil), staticResolver(testSecret, nil))
+	result, err := client.CreateReply(t.Context(), testReply())
+	if err != nil || result.NoCreate {
+		t.Fatal("proxied fixture send did not succeed")
+	}
+	if proxyHits.Load() != 0 {
+		t.Fatal("environment proxy was consulted")
+	}
+}
+
+func TestTeamsUntrustedCertificateSendsZeroPayloadBytes(t *testing.T) {
+	fixture := newNetworkFixture(t, successfulTokenHandler, successfulActivityHandler)
+	client := fixture.newClient(staticLookup(testDestination(), nil), staticResolver(testSecret, nil))
+	client.httpClient = fixture.clientWithRoots(x509.NewCertPool())
+	result, err := client.CreateReply(t.Context(), testReply())
+	if err != nil || !result.NoCreate || result.RetryAfter != tokenRetryAfter {
+		t.Fatal("untrusted certificate was not treated as a token failure")
+	}
+	if fixture.tokenLog.count() != 0 || fixture.activityLog.count() != 0 || fixture.tokenLog.bodyBytes() != 0 || fixture.activityLog.bodyBytes() != 0 {
+		t.Fatal("untrusted certificate did not stop all payload bytes")
+	}
+}
+
+func TestTeamsWrongOriginSecretRefusesBeforeIO(t *testing.T) {
+	fixture := newNetworkFixture(t, successfulTokenHandler, successfulActivityHandler)
+	pool, key := newSecretStore(t)
+	destination := testDestination()
+	installTestSecret(t, pool, key, destination.SecretName, "https://example.com")
+	client := fixture.newClient(staticLookup(destination, nil), StoreResolver(pool, key))
+	result, err := client.CreateReply(t.Context(), testReply())
+	if err != nil || !result.NoCreate || result.RetryAfter != 0 {
+		t.Fatal("secret bound to another origin was not refused")
+	}
+	if fixture.tokenLog.count() != 0 || fixture.activityLog.count() != 0 {
+		t.Fatal("wrong-origin secret reached a credentialed endpoint")
+	}
+}
+
+func TestTeamsCreateConversationErrorsAreRedacted(t *testing.T) {
+	activityHandler := func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
+		_, _ = io.WriteString(w, `{"error":"response-body-sentinel"}`)
+	}
+	fixture := newNetworkFixture(t, successfulTokenHandler, activityHandler)
+	client := fixture.newClient(nil, staticResolver(testSecret, nil))
+	id, err := client.CreateConversation(t.Context(), testDestination(), testPeer)
+	if err == nil || id != "" {
+		t.Fatal("create conversation uncertainty did not return an error")
+	}
+	if errorLeaksSecretMaterial(err) {
+		t.Fatal("create conversation error carries forbidden material")
 	}
 }
