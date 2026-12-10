@@ -369,7 +369,7 @@ func (e *Engine) UndoWorkspaceWrite(ctx context.Context, home, key string, taskI
 		return errUndoRefused
 	}
 	u, err := readAutoIntent(ctx, e.Pool, taskID)
-	if err != nil || u.key != key || u.install != install || (u.disposition != "applied" && u.disposition != "restoring") {
+	if err != nil || u.key != key || u.install != install || (u.disposition != "applied" && u.disposition != "restoring" && u.disposition != "abandoned") {
 		return errUndoRefused
 	}
 	plan, ok := u.plan()
