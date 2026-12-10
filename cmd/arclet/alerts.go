@@ -556,7 +556,7 @@ func scanEnabledAlertDestination(row pgx.Row) (engine.AlertDestination, error) {
 	return destination, err
 }
 
-func newTeamsAlertsTransport(ctx context.Context, e *engine.Engine, home string) (engine.MessagingTransport, error) {
+var newTeamsAlertsTransport = func(ctx context.Context, e *engine.Engine, home string) (engine.MessagingTransport, error) {
 	if e == nil || e.Pool == nil {
 		return nil, errors.New("ARCLET_TEAMS_ALERTS requires a database")
 	}

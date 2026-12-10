@@ -811,9 +811,7 @@ func serveGateway(ctx context.Context, e *engine.Engine, catalog modelCatalog, b
 	if err != nil {
 		return err
 	}
-	if !alertsEnabled {
-		transport = nil
-	} else if transport == nil {
+	if transport == nil && alertsEnabled {
 		transport, err = newTeamsAlertsTransport(ctx, e, filepath.Dir(path))
 		if err != nil {
 			return err
