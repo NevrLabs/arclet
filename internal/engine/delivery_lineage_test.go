@@ -770,4 +770,3 @@ func TestDeliveryLineageOrder3DedupeAndDisabled(t *testing.T) {
 			FROM arclet_core.delivery_receipt WHERE root_task_id=$1 AND answer_entry_id=$2`, root, entry), 1)
 	})
 }
-
