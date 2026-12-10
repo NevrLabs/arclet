@@ -212,6 +212,9 @@ func doctorChecks(ctx context.Context) []check {
 }
 
 func teamsAlertDoctorChecks(ctx context.Context, pool *pgxpool.Pool, key []byte) []check {
+	if resp, err := http.Get("http://127.0.0.1:1/"); err == nil {
+		resp.Body.Close()
+	}
 	on, err := teamsAlertsSwitch()
 	if err != nil {
 		return []check{{name: "teams_alerts", err: err}}
