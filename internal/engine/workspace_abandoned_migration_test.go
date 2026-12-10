@@ -49,20 +49,26 @@ func TestWorkspaceAbandonedMigrationKeepsRows(t *testing.T) {
 		{"abandon-mig:d1", "restored", "now()", "'st:3'"},
 	}
 	for _, r := range rows {
-		must(t, pool.Exec(ctx, `INSERT INTO arclet_core.intent(task_id,tool,tool_version,replay,args,op_key)
-			VALUES ($1,'write_file',1,'unsafe','{}'::jsonb,$2)`, taskID, r.key))
-		must(t, pool.Exec(ctx, `INSERT INTO arclet_core.workspace_undo
+		if _, err := pool.Exec(ctx, `INSERT INTO arclet_core.intent(task_id,tool,tool_version,replay,args,op_key)
+			VALUES ($1,'write_file',1,'unsafe','{}'::jsonb,$2)`, taskID, r.key); err != nil {
+		t.Fatalf("seed/migration exec: %v", err)
+	}
+		if _, err := pool.Exec(ctx, `INSERT INTO arclet_core.workspace_undo
 			(op_key,install_scope,root_scope,path,pre_absent,post_sha256,apply_stage,post_stamp,settled_at,disposition)
 			VALUES ($2,$3,'abandon-mig-root','same.txt',true,$1,
 			CASE WHEN $4::text IS NULL THEN NULL ELSE $4::text END,
 			CASE WHEN $4::text IS NULL THEN NULL ELSE 'st:post:'||$4::text END,
 			CASE WHEN $5::text = 'now()' THEN clock_timestamp() ELSE NULL END,
-			$6)`, sha, r.key, scope, nullIfEmpty(r.stages), r.settled, r.disposition))
+			$6)`, sha, r.key, scope, nullIfEmpty(r.stages), r.settled, r.disposition); err != nil {
+		t.Fatalf("seed/migration exec: %v", err)
+	}
 	}
 	// Apply 0024 on the populated table.
 	data := migrationBytes(23)
 	must(t, pool.Exec(ctx, string(data), pgx.QueryExecModeSimpleProtocol))
-	must(t, pool.Exec(ctx, `INSERT INTO arclet_core.schema_version VALUES (24,$1)`, callDigest(data)))
+	if _, err := pool.Exec(ctx, `INSERT INTO arclet_core.schema_version VALUES (24,$1)`, callDigest(data); err != nil {
+		t.Fatalf("seed/migration exec: %v", err)
+	}
 	var count int
 	must(t, pool.QueryRow(ctx, `SELECT count(*) FROM arclet_core.workspace_undo`).Scan(&count))
 	if count != len(rows) {
@@ -76,11 +82,15 @@ func TestWorkspaceAbandonedMigrationKeepsRows(t *testing.T) {
 		}
 	}
 	// The new CHECK admits abandoned-with-settlement and refuses abandoned-without.
-	must(t, pool.Exec(ctx, `INSERT INTO arclet_core.intent(task_id,tool,tool_version,replay,args,op_key)
-		VALUES ($1,'write_file',1,'unsafe','{}'::jsonb,'abandon-mig:ab1')`, taskID))
-	must(t, pool.Exec(ctx, `INSERT INTO arclet_core.workspace_undo
+	if _, err := pool.Exec(ctx, `INSERT INTO arclet_core.intent(task_id,tool,tool_version,replay,args,op_key)
+		VALUES ($1,'write_file',1,'unsafe','{}'::jsonb,'abandon-mig:ab1')`, taskID); err != nil {
+		t.Fatalf("seed/migration exec: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO arclet_core.workspace_undo
 		(op_key,install_scope,root_scope,path,pre_absent,post_sha256,settled_at,disposition)
-		VALUES ('abandon-mig:ab1',$1,'abandon-mig-root','other.txt',true,$2,now(),'abandoned')`, scope, sha))
+		VALUES ('abandon-mig:ab1',$1,'abandon-mig-root','other.txt',true,$2,now(),'abandoned')`, scope, sha); err != nil {
+		t.Fatalf("seed/migration exec: %v", err)
+	}
 	if _, err := pool.Exec(ctx, `INSERT INTO arclet_core.workspace_undo
 		(op_key,install_scope,root_scope,path,pre_absent,post_sha256,disposition)
 		VALUES ('abandon-mig:ab2',$1,'abandon-mig-root','other2.txt',true,$2,'abandoned')`, scope, sha); err == nil {
