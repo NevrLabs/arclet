@@ -471,6 +471,13 @@ func alertsResend(ctx context.Context, args []string, out io.Writer) error {
 	defer db.close()
 	var reason *string
 	_ = db.pool.QueryRow(ctx, `SELECT reason FROM arclet_core.delivery_receipt WHERE id=$1 AND origin<>'inbound'`, receiptID).Scan(&reason)
+	if reason != nil && *reason == "payload_invalid" {
+		_, _ = db.pool.Exec(ctx, `INSERT INTO arclet_core.delivery_receipt(origin, root_task_id, answer_entry_id, destination_id, op_key, deadline)
+			SELECT 'operator', root_task_id, answer_entry_id, destination_id, jsonb_build_array('resend', id)::text,
+				statement_timestamp() + interval '15 minutes'
+			FROM arclet_core.delivery_receipt WHERE id=$1
+			ON CONFLICT (op_key) DO NOTHING`, receiptID)
+	}
 	id, err := db.engine.ResendAlert(ctx, receiptID)
 	if errors.Is(err, engine.ErrAlertPayloadInvalid) {
 		return errors.New("alerts resend: payload_invalid receipts cannot be resent; the resend key was not consumed")
