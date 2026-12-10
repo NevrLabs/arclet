@@ -71,17 +71,19 @@ func TestAlertAddRollsBackAnchorWhenDestinationInsertFails(t *testing.T) {
 		PeerID:         "29:rollback-peer",
 		SecretName:     "rollback-secret",
 	}
-	// Seed a destination with the same name, then drop only its anchor
-	// session, so the add's destination INSERT fails inside the
-	// transaction after its own anchor session insert succeeded.
-	if _, err := e.AddAlertDestination(ctx, input); err != nil {
-		t.Fatalf("seed destination: %v", err)
+	// Seed a conflicting destination on a throwaway anchor, so the add's
+	// destination INSERT fails on the name unique inside the transaction,
+	// after its own anchor session insert succeeded.
+	if _, err := e.Pool.Exec(ctx, `WITH s AS (INSERT INTO arclet_core.session(id,parent_id,workspace_binding)
+			VALUES ('alert-seed',NULL,NULL) ON CONFLICT DO NOTHING RETURNING id)
+		INSERT INTO arclet_core.lease(session_id) SELECT id FROM s`); err != nil {
+		t.Fatalf("seed throwaway anchor: %v", err)
 	}
-	if _, err := e.Pool.Exec(ctx, `DELETE FROM arclet_core.lease WHERE session_id='alert-rollback'`); err != nil {
-		t.Fatalf("drop the seeded anchor lease: %v", err)
-	}
-	if _, err := e.Pool.Exec(ctx, `DELETE FROM arclet_core.session WHERE id='alert-rollback'`); err != nil {
-		t.Fatalf("drop the seeded anchor: %v", err)
+	if _, err := e.Pool.Exec(ctx, `INSERT INTO arclet_core.delivery_destination
+		(name, channel, bot_id, tenant_id, conversation_id, service_url, peer_id, secret_name, session_id, enabled)
+		VALUES ('rollback', 'teams', $1, $2, $3, $4, $5, $6, 'alert-seed', false)`,
+		input.BotID, input.TenantID, input.ConversationID, input.ServiceURL, input.PeerID, input.SecretName); err != nil {
+		t.Fatalf("seed duplicate destination: %v", err)
 	}
 	if _, err := e.AddAlertDestination(ctx, input); err == nil {
 		t.Fatal("duplicate-name add must fail")
@@ -90,5 +92,10 @@ func TestAlertAddRollsBackAnchorWhenDestinationInsertFails(t *testing.T) {
 	must(t, e.Pool.QueryRow(ctx, `SELECT count(*)::int FROM arclet_core.session WHERE id='alert-rollback'`).Scan(&sessions))
 	if sessions != 0 {
 		t.Fatalf("failed add left the anchor session: sessions=%d, want 0", sessions)
+	}
+	var seed int
+	must(t, e.Pool.QueryRow(ctx, `SELECT count(*)::int FROM arclet_core.session WHERE id='alert-seed'`).Scan(&seed))
+	if seed != 1 {
+		t.Fatalf("rollback disturbed the pre-existing seed: sessions=%d, want 1", seed)
 	}
 }
