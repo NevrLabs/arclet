@@ -85,7 +85,7 @@ func TestParsePatchRefusals(t *testing.T) {
 		{"plus_only_hunk", "*** Begin Patch\n*** Update File: a.txt\n@@\n+new\n*** End Patch\n", "patch_hunk_no_context", 1, 1},
 		{"cancel_hunk", "*** Begin Patch\n*** Update File: a.txt\n@@\n-a\n+a\n*** End Patch\n", "patch_hunk_noop", 1, 1},
 		{"add_without_plus", "*** Begin Patch\n*** Add File: b.txt\n plain\n*** End Patch\n", "patch_syntax", 1, 0},
-		{"empty_anchor", "*** Begin Patch\n*** Update File: a.txt\n@@ @@\n-a\n+b\n*** End Patch\n", "patch_syntax", 1, 1},
+		{"empty_anchor", "*** Begin Patch\n*** Update File: a.txt\n@@ @@\n-a\n+b\n*** End Patch\n", "patch_syntax", 1, 0},
 		{"update_without_hunk", "*** Begin Patch\n*** Update File: a.txt\n*** Update File: b.txt\n@@\n-a\n+b\n*** End Patch\n", "patch_syntax", 1, 0},
 		{"duplicate_path", "*** Begin Patch\n*** Update File: a.txt\n@@\n-a\n+b\n*** Update File: A.TXT\n@@\n-a\n+b\n*** End Patch\n", "patch_duplicate_path", 2, 0},
 		{"parent_alias", "*** Begin Patch\n*** Add File: p\n+ x\n*** Add File: p/q\n+ y\n*** End Patch\n", "patch_duplicate_path", 2, 0},
@@ -162,7 +162,7 @@ func TestPatchMatcher(t *testing.T) {
 	// Text order must equal ascending start.
 	mustRefuse("*** Begin Patch\n*** Update File: a.txt\n@@\n-b\n+B\n@@\n-a\n+A\n*** End Patch\n", "a\nb\n", "patch_hunk_order", 1, 2)
 	// Hunks match the original: hunk 2 cannot use hunk 1's output.
-	mustRefuse("*** Begin Patch\n*** Update File: a.txt\n@@\n-a\n+z\n@@\n+z\n+w\n*** End Patch\n", "a\n", "patch_hunk_not_found", 1, 2)
+	mustRefuse("*** Begin Patch\n*** Update File: a.txt\n@@\n-a\n+z\n@@\n-z\n+w\n*** End Patch\n", "a\n", "patch_hunk_not_found", 1, 2)
 	// Whole-file no-op: the first cancelling hunk is refused at parse time.
 	mustRefuse("*** Begin Patch\n*** Update File: a.txt\n@@\n-a\n+a\n@@\n-b\n+b\n*** End Patch\n", "a\nb\n", "patch_hunk_noop", 1, 1)
 	// Trailing newline: touching an unterminated last line is refused.
