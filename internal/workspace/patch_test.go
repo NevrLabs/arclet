@@ -109,7 +109,7 @@ func TestParsePatchRefusals(t *testing.T) {
 }
 
 func TestPatchMatcher(t *testing.T) {
-	const text = "*** Begin Patch\n*** Update File: a.txt\n@@\n-alpha\n+ALPHA\n@@ omega\n-omega\n+OMEGA\n*** End Patch\n"
+	const text = "*** Begin Patch\n*** Update File: a.txt\n@@\n-alpha\n+ALPHA\n@@ before\n-omega\n+OMEGA\n*** End Patch\n"
 	plan, post, r := planOne(t, text, "alpha\nbefore\nomega\n")
 	if r != nil {
 		t.Fatalf("match refused: %s", r.Code)

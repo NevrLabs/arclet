@@ -106,7 +106,7 @@ func ParsePatch(text string) ([]PatchOp, *PatchRefusal) {
 				return &PatchRefusal{Code: "patch_syntax", File: op.File, Line: op.Line + 1}
 			}
 			if len(h.Context) == 0 && len(h.Minus) == 0 && len(h.Plus) == 0 {
-				return &PatchRefusal{Code: "patch_syntax", Hunk: h.Index, Line: h.Line}
+				return &PatchRefusal{Code: "patch_syntax", File: op.File, Hunk: h.Index, Line: h.Line}
 			}
 			if len(h.Minus) == 0 && len(h.Plus) == 0 {
 				return &PatchRefusal{Code: "patch_hunk_noop", File: op.File, Hunk: h.Index}
