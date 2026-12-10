@@ -12,17 +12,17 @@ import (
 )
 
 var (
-	ErrNoAlertDestination         = errors.New("alert destination not found")
-	ErrInvalidAlertDestination    = errors.New("invalid alert destination")
-	ErrAlertDestinationExists     = errors.New("alert destination already exists")
-	ErrAlertDestinationInUse      = errors.New("alert destination has receipts or attached schedules")
-	ErrAlertAnchorExists          = errors.New("alert anchor session already exists")
-	ErrAlertDestinationEnableUse  = errors.New("another alert destination is already enabled")
-	ErrNoAlertReceipt             = errors.New("alert receipt not found")
-	ErrAlertResendInvalid         = errors.New("only a failed alert receipt can be resent")
-	ErrAlertPayloadInvalid        = errors.New("payload_invalid alert receipts cannot be resent")
-	ErrAlertAlreadyResent         = errors.New("alert receipt was already resent")
-	errAlertStore                 = errors.New("alert destination store unavailable")
+	ErrNoAlertDestination        = errors.New("alert destination not found")
+	ErrInvalidAlertDestination   = errors.New("invalid alert destination")
+	ErrAlertDestinationExists    = errors.New("alert destination already exists")
+	ErrAlertDestinationInUse     = errors.New("alert destination has receipts or attached schedules")
+	ErrAlertAnchorExists         = errors.New("alert anchor session already exists")
+	ErrAlertDestinationEnableUse = errors.New("another alert destination is already enabled")
+	ErrNoAlertReceipt            = errors.New("alert receipt not found")
+	ErrAlertResendInvalid        = errors.New("only a failed alert receipt can be resent")
+	ErrAlertPayloadInvalid       = errors.New("payload_invalid alert receipts cannot be resent")
+	ErrAlertAlreadyResent        = errors.New("alert receipt was already resent")
+	errAlertStore                = errors.New("alert destination store unavailable")
 )
 
 type AlertDestinationInput struct {
