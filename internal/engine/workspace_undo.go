@@ -450,7 +450,7 @@ func (e *Engine) AbandonWorkspaceWrite(ctx context.Context, home, key string, ta
 	}
 	var session, state string
 	if err := e.Pool.QueryRow(ctx, `SELECT session_id,state FROM arclet_core.task WHERE id=$1 AND kind='tool'`, taskID).Scan(&session, &state); err != nil ||
-		key != fmt.Sprintf("%s:%d", session, taskID) || state != "done" && state != "faulted" {
+		key != fmt.Sprintf("%s:%d", session, taskID) || state != "done" && state != "faulted" && state != "running" {
 		return errAbandonRefused
 	}
 	pin := e.Workspace.pin("default")
@@ -479,7 +479,7 @@ func (e *Engine) AbandonWorkspaceWrite(ctx context.Context, home, key string, ta
 			SET disposition='abandoned',settled_at=clock_timestamp()
 			FROM arclet_core.intent i JOIN arclet_core.task t ON t.id=i.task_id
 			WHERE u.op_key=$1 AND i.op_key=u.op_key AND i.task_id=$2 AND t.id=$2
-			AND u.disposition='pending' AND t.state IN ('done','faulted')`, key, taskID)
+			AND u.disposition='pending' AND t.state IN ('done','faulted','running')`, key, taskID)
 		if err == nil && tag.RowsAffected() != 1 {
 			return errAbandonRefused
 		}
