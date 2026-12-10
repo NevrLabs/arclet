@@ -755,8 +755,6 @@ func TestDeliveryLineageOrder3DedupeAndDisabled(t *testing.T) {
 		creates, _, _ := fake.counts()
 		wantEq(t, "disabled destination creates", creates, 0)
 	})
-}
-
 	t.Run("re-finish keeps one receipt", func(t *testing.T) {
 		root, entry := lineageScheduleAnswer(t, e, "lineage-order3-a", "order3 prompt a", "order3 answer a", true)
 		// Re-attempt the enqueue with the identical op_key: the unique
