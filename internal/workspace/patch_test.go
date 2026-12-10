@@ -97,7 +97,7 @@ func TestParsePatchRefusals(t *testing.T) {
 			t.Fatalf("%s: accepted, want %s", tc.name, tc.code)
 		}
 		if r.Code != tc.code {
-			t.Fatalf("%s: code = %s, want %s", tc.name, r.Code, tc.code)
+			t.Fatalf("%s: code = %s (%+v), want %s", tc.name, r.Code, *r, tc.code)
 		}
 		if tc.file != 0 && r.File != tc.file {
 			t.Fatalf("%s: file = %d, want %d", tc.name, r.File, tc.file)
