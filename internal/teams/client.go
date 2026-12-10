@@ -284,7 +284,7 @@ func (c *Client) CreateReply(ctx context.Context, reply engine.MessageReply) (en
 		return noCreate(0), nil
 	}
 	destination, err := c.lookup(ctx, reply.Bot, reply.Channel)
-	if err != nil || !destination.Enabled || destination.BotID != reply.Bot || destination.ConversationID != reply.Channel || !validDestination(destination) {
+	if err != nil || destination.BotID != reply.Bot || destination.ConversationID != reply.Channel || !validDestination(destination) {
 		return noCreate(0), nil
 	}
 	endpoint := tokenURL(destination.TenantID)
