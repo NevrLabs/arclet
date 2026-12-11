@@ -38,9 +38,7 @@ func TestPatchPlanPreImageSum(t *testing.T) {
 		inputs = append(inputs, PatchEntryInput{
 			Path:    op.Path,
 			Pre:     WritePre{WriteImage: &WriteImage{Length: 520 * 1024, Mode: 0644, UID: 1, GID: 1}},
-			PreText: ("a-before
-" if op.Path == "a.txt" else "b-before
-") + strings.Repeat("filler line padding\n", 16384),
+			PreText: hunkPre(op.Path) + strings.Repeat("filler line padding\n", 16384),
 		})
 	}
 	// 2 x 512 KiB = 1 MiB + the add: over the sum, refused before any write.
