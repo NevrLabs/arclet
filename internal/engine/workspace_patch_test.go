@@ -473,42 +473,36 @@ func TestPatchEngineReadbackOnly(t *testing.T) {
 
 // S28b1-2: an injected directory-sync failure leaves the patch never written.
 func TestPatchEngineDirSyncFailure(t *testing.T) {
-	syncErr := errors.New("injected directory sync failure")
+	// Kill the drive at the dirsync point (after renames, before settle):
+	// the root stays parked in `waiting`, the renames are on disk, and the
+	// journal stays pending - the exact recovery state the recheck F1
+	// settlement fix targets.
+	ctx := t.Context()
+	driveCtx, loseDrive := context.WithCancelCause(ctx)
+	defer loseDrive(nil)
+	lost := errors.New("injected loss of patch attempt")
 	var injected bool
 	h := newPatchHarness(t, patchArgs(t, patchFixture), func(_ context.Context, event, _ string) error {
 		if event == "before_dirsync" && !injected {
 			injected = true
-			return syncErr
+			loseDrive(lost)
+			return lost
 		}
 		return nil
 	})
 	h.seed(t, "a.txt", "a-before\n")
 	h.seed(t, "b.txt", "b-before\n")
 	h.seed(t, "c.txt", "")
-	must(t, h.drive(t, t.Context()))
-	wantJSON(t, h.e, h.childID, `{"error":"workspace_effect_unconfirmed","interrupted":true}`)
-	wantEq(t, "renames happened but never settled", h.renames, 3)
+	if err := h.drive(t, driveCtx); !errors.Is(err, lost) {
+		t.Fatalf("injected dirsync loss = %v, want the lost drive error", err)
+	}
+	wantEq(t, "renames happened before the loss", h.renames, 3)
 	wantEq(t, "journal stays pending", q[string](t, h.e,
 		`SELECT disposition FROM arclet_core.workspace_patch`), "pending")
 	// Recheck F1: readback-only with every entry already applied SETTLES -
-	// the journal must not stay pending while the model sees success. The
-	// child is terminal after the interrupted apply, so exercise the exact
-	// readback-only settlement on its recorded input.
-	// The interrupted apply settled the child task; re-queue it so the
-	// fence's state CAS admits the readback-only settlement drive.
-	if _, err := h.e.Pool.Exec(t.Context(), `UPDATE arclet_core.task SET state='ready' WHERE session_id='s'`); err != nil {
-		t.Fatalf("re-queue the session tasks: %v", err)
-	}
-	l, err := h.e.Acquire(t.Context(), "s")
-	if err != nil {
-		t.Fatalf("re-acquire: %v", err)
-	}
-	err = l.runWorkspaceWrite(t.Context(), h.child, h.in, true)
-	if rerr := l.Release(t.Context()); rerr != nil && err == nil {
-		err = rerr
-	}
-	if err != nil {
-		t.Fatalf("readback-only settlement drive: %v", err)
+	// the journal must not stay pending while the model sees success.
+	if err := h.redriveReadback(t); err != nil {
+		t.Fatalf("readback drive after interrupted apply: %v", err)
 	}
 	wantJSON(t, h.e, h.childID, `{"status":"written","files":3}`)
 	wantEq(t, "renames stay at three", h.renames, 3)
@@ -520,10 +514,6 @@ func TestPatchEngineDirSyncFailure(t *testing.T) {
 		`SELECT count(*) FROM arclet_core.workspace_patch_file f
 		 JOIN arclet_core.intent i USING (op_key) WHERE i.task_id=$1 AND f.post_stamp IS NOT NULL`, h.childID), 3)
 }
-
-// §7.6, b-1 room extension: the patch counts 1 + N rows against the install
-// budget shared with the single-file journal; over budget refuses before any
-// intent.
 func TestPatchEngineJournalRoom(t *testing.T) {
 	h := newPatchHarness(t, patchArgs(t, patchFixture), nil)
 	if _, err := h.e.Pool.Exec(t.Context(), `WITH t AS (INSERT INTO arclet_core.task (session_id,kind,state)
