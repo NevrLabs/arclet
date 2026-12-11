@@ -505,7 +505,6 @@ func TestPatchEngineDirSyncFailure(t *testing.T) {
 	}
 	err = l.runWorkspaceWrite(t.Context(), h.child, h.in, true)
 	if rerr := l.Release(t.Context()); rerr != nil && err == nil {
-	if rerr := l.Release(t.Context()); rerr != nil && err == nil {
 		err = rerr
 	}
 	if err != nil {
