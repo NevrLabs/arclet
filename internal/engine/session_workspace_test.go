@@ -307,7 +307,7 @@ func TestSessionWorkspaceMigrationAndCLIDefault(t *testing.T) {
 	wantEq(t, "0017 catalog", q[string](t, e, catalogSQL), "66ab66853ee1820add5c27b25905717b0bcbd70f956dd86cfbd6c9f277b876e7")
 	steps, err := Migrate(ctx, e.Pool, false, nil)
 	must(t, err)
-	wantEq(t, "upgrade applied 0018 through 0022", strings.Join(steps, ","), "apply 0018_session_workspace.sql,apply 0019_session_approval_mode.sql,apply 0020_intent_approval_attribution.sql,apply 0021_context_estimate.sql,apply 0022_session_reasoning.sql,apply 0023_delivery_lineage.sql,apply 0024_workspace_abandoned.sql")
+	wantEq(t, "upgrade applied 0018 through 0022", strings.Join(steps, ","), "apply 0018_session_workspace.sql,apply 0019_session_approval_mode.sql,apply 0020_intent_approval_attribution.sql,apply 0021_context_estimate.sql,apply 0022_session_reasoning.sql,apply 0023_delivery_lineage.sql,apply 0024_workspace_abandoned.sql,apply 0025_workspace_patch.sql")
 	wantEq(t, "legacy approval default", q[string](t, e, `SELECT approval_mode FROM arclet_core.session WHERE id='legacy'`), ApprovalAcceptEdits)
 	wantEq(t, "legacy history", q[string](t, e, `SELECT body->>'text' FROM arclet_core.entry WHERE session_id='legacy'`), "keep")
 	fixture, root, _ := workspaceBindingFixture(t)

@@ -29,7 +29,7 @@ var errJournalUnavailable = errors.New("workspace undo journal unavailable befor
 var errUndoRefused = errors.New("workspace undo refused: missing, changed, superseded or unresolved operation")
 var errAbandonRefused = errors.New("workspace abandon refused: missing, running, settled or unresolved operation")
 
-func workspaceApprovalAttribution(ctx context.Context, tx pgx.Tx, id int64, plan workspace.WritePlan) (string, string, error) {
+func workspaceApprovalAttribution(ctx context.Context, tx pgx.Tx, id int64, format, tool string) (string, string, error) {
 	var session string
 	var receipt bool
 	err := tx.QueryRow(ctx, `SELECT t.session_id, coalesce(t.wait_signal=$2 AND t.wait_result='signal'
@@ -44,37 +44,40 @@ func workspaceApprovalAttribution(ctx context.Context, tx pgx.Tx, id int64, plan
 	if err != nil {
 		return "", "", err
 	}
-	if plan.Format == workspace.WriteFormat {
+	if format == workspace.WriteFormat {
 		if !receipt {
 			return "", "", ErrFenced
 		}
 		return policy.mode, approvalSourceAllowOnce, nil
 	}
-	if plan.Format != autoWriteFormat {
+	// The patch auto path attributes exactly like the single-file auto path
+	// (S28b-1: attribution branch per design §11); the patch approval arm is
+	// S28b-2.
+	if format != autoWriteFormat && format != workspace.PatchFormat {
 		return "", "", ErrFenced
 	}
 	// Built-in writes are never AlwaysAsk; the empty registration only carries
 	// that zero value through the shared rule matcher.
-	decision := toolDecision(policy, plan.Tool, Tool{}, false)
+	decision := toolDecision(policy, tool, Tool{}, false)
 	if decision == ToolDenied {
 		return "", "", errWorkspaceDenied
 	}
 	if decision != ToolApproved {
 		return "", "", errWorkspaceAsk
 	}
-	if matchingToolRule(policy.rules, plan.Tool, Tool{}) != nil {
+	if matchingToolRule(policy.rules, tool, Tool{}) != nil {
 		return policy.mode, approvalSourceRuleAllow, nil
 	}
 	return policy.mode, approvalSourceModeAcceptEdits, nil
 }
 
-func insertWorkspaceIntent(ctx context.Context, tx pgx.Tx, id int64, plan workspace.WritePlan, args json.RawMessage, key string) error {
-	mode, source, err := workspaceApprovalAttribution(ctx, tx, id, plan)
+func insertWorkspaceIntent(ctx context.Context, tx pgx.Tx, id int64, format, tool string, version int, args json.RawMessage, key string) error {
+	mode, source, err := workspaceApprovalAttribution(ctx, tx, id, format, tool)
 	if err != nil {
 		return err
 	}
 	_, err = tx.Exec(ctx, `INSERT INTO arclet_core.intent(task_id,tool,tool_version,replay,args,op_key,workspace_order,approval_mode,approval_source)
-        VALUES ($1,$2,$3,'unsafe',$4,$5,nextval('arclet_core.workspace_write_order'),$6,$7)`, id, plan.Tool, plan.Version, args, key, mode, source)
+        VALUES ($1,$2,$3,'unsafe',$4,$5,nextval('arclet_core.workspace_write_order'),$6,$7)`, id, tool, version, args, key, mode, source)
 	return err
 }
 
@@ -206,22 +209,20 @@ func (l *Lease) journalWrite(ctx context.Context, t *task, in toolInput, plan wo
 		if scope != u.install {
 			return ErrFenced
 		}
-		if _, err := tx.Exec(query, `DELETE FROM arclet_core.workspace_undo WHERE install_scope=$1
-            AND disposition IN ('applied','restored','abandoned') AND settled_at < clock_timestamp() - interval '30 days'`, u.install); err != nil {
+		if err := pruneJournal(query, tx, u.install); err != nil {
 			return err
 		}
-		var room bool
-		if err := tx.QueryRow(query, `SELECT count(*) < 1024 AND coalesce(sum(octet_length(pre_bytes)),0)+$2::bigint <= 67108864
-            FROM arclet_core.workspace_undo WHERE install_scope=$1`, u.install, len(u.before)).Scan(&room); err != nil {
+		room, err := journalRoom(query, tx, u.install, 1, int64(len(u.before)))
+		if err != nil {
 			return err
 		}
 		if !room {
 			return errJournalUnavailable
 		}
-		if err := insertWorkspaceIntent(query, tx, t.id, plan, mustJSON(plan), u.key); err != nil {
+		if err := insertWorkspaceIntent(query, tx, t.id, plan.Format, plan.Tool, plan.Version, mustJSON(plan), u.key); err != nil {
 			return err
 		}
-		_, err := tx.Exec(query, `INSERT INTO arclet_core.workspace_undo
+		_, err = tx.Exec(query, `INSERT INTO arclet_core.workspace_undo
             (op_key,install_scope,root_scope,path,pre_absent,pre_bytes,pre_mode,pre_uid,pre_gid,pre_stamp,post_sha256,root_path)
             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`, u.key, u.install, u.scope, u.path, u.absent, u.before, u.mode, u.uid, u.gid, u.preStamp, u.postHash, u.rootPath)
 		// A commit error is never a fallback signal. Recovery reads the intent first.

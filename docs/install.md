@@ -80,7 +80,7 @@ backups and PostgreSQL alone.
 
 ## Set up PostgreSQL and the gateway separately
 
-For a checkout-based preview instead, build with Go 1.26.11 or later
+For a checkout-based preview instead, build with Go 1.26.12 or later
 (`go build -o arclet ./cmd/arclet`). Install as your normal user with
 `mkdir -p "$HOME/.local/bin"` and `install -m 0755 arclet "$HOME/.local/bin/arclet"`.
 

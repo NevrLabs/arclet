@@ -16,7 +16,7 @@ PGB=$2
 shift 2
 HASH="sha256sum"; command -v shasum >/dev/null 2>&1 && HASH="shasum -a 256"
 # Use a patched toolchain for both the scan and the binaries it gates.
-export GOTOOLCHAIN=go1.26.11
+export GOTOOLCHAIN=go1.26.12
 cd "$WS"
 tmp=${TMPDIR:-/tmp}
 D=$(mktemp -d "${tmp%/}/apg.XXXXXX")
