@@ -767,8 +767,10 @@ func (l *Lease) applyWorkspacePatch(ctx context.Context, t *task, in toolInput, 
 			return unconfirmed, nil
 		}
 	}
-	if readbackOnly {
+	if readbackOnly && !already {
 		// The readback never settles the journal: a real replay drive does.
+		// Mirror of the single-file path: when every entry is ALREADY
+		// applied (rollback-only readback), settle exactly as a drive would.
 		return Done(json.RawMessage(`{"status":"written","files":` + fmt.Sprint(len(entries)) + `}`)), nil
 	}
 	closeRoot()

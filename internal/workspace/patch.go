@@ -346,6 +346,17 @@ func PlanPatch(ops []PatchOp, inputs []PatchEntryInput, tool string, version int
 			return PatchPlan{}, nil, &PatchRefusal{Code: "patch_op_unsupported", File: op.File}
 		}
 	}
+	// §4.1: the SUM of pre-images across the patch is capped at 1 MiB - one
+	// journal row set must fit the existing install budget.
+	var preSum int64
+	for i, op := range ops {
+		if op.Kind == "update" {
+			preSum += inputs[i].Pre.Length
+		}
+	}
+	if preSum > WriteLimit {
+		return PatchPlan{}, nil, &PatchRefusal{Code: WriteSizeCode}
+	}
 	return plan, posts, nil
 }
 

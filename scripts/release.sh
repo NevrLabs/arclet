@@ -40,7 +40,7 @@ case $(uname -s) in
 esac
 export TZ=UTC0 COPYFILE_DISABLE=1
 unset GZIP TAR_OPTIONS SSH_AUTH_SOCK SSH_AGENT_PID
-export GOTOOLCHAIN=go1.26.11 GOENV=off GOWORK=off GOFLAGS='' GOEXPERIMENT='' GOTELEMETRY=off
+export GOTOOLCHAIN=go1.26.12 GOENV=off GOWORK=off GOFLAGS='' GOEXPERIMENT='' GOTELEMETRY=off
 export GOPROXY=off CGO_ENABLED=0 GOAMD64=v1 GOARM64=v8.0
 
 # ponytail: use a fresh, private output directory per invocation; no shared
