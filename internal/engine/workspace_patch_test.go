@@ -492,12 +492,12 @@ func TestPatchEngineDirSyncFailure(t *testing.T) {
 	// the journal must not stay pending while the model sees success. The
 	// child is terminal after the interrupted apply, so exercise the exact
 	// readback-only settlement on its recorded input.
-	l, err := h.e.Acquire(ctx, "s")
+	l, err := h.e.Acquire(t.Context(), "s")
 	if err != nil {
 		t.Fatalf("re-acquire: %v", err)
 	}
-	err = l.runWorkspaceWrite(ctx, h.child, h.in, true)
-	if rerr := l.Release(ctx); rerr != nil && err == nil {
+	err = l.runWorkspaceWrite(t.Context(), h.child, h.in, true)
+	if rerr := l.Release(t.Context()); rerr != nil && err == nil {
 		err = rerr
 	}
 	if err != nil {
