@@ -19,6 +19,28 @@ func parseOK(t *testing.T, text string) []PatchOp {
 	return ops
 }
 
+// §4.1: the SUM of pre-images across the patch is capped at 1 MiB.
+func TestPatchPlanPreImageSum(t *testing.T) {
+	ops := parseOK(t, patchFixtureText) // two updates + one add
+	var inputs []PatchEntryInput
+	for _, op := range ops {
+		if op.Kind != "update" {
+			inputs = append(inputs, PatchEntryInput{Path: op.Path})
+			continue
+		}
+		inputs = append(inputs, PatchEntryInput{
+			Path:    op.Path,
+			Pre:     WritePre{WriteImage: &WriteImage{Length: 512 * 1024, Mode: 0644, UID: 1, GID: 1}},
+			PreText: strings.Repeat("x", 512*1024),
+		})
+	}
+	// 2 x 512 KiB = 1 MiB + the add: over the sum, refused before any write.
+	_, _, r := PlanPatch(ops, inputs, "patch", 1, "auth", "scope", PatchDigest("x"))
+	if r == nil || r.Code != WriteSizeCode {
+		t.Fatalf("pre-image sum over 1 MiB = %+v, want %s", r, WriteSizeCode)
+	}
+}
+
 func planOne(t *testing.T, patch, pre string) (PatchPlan, string, *PatchRefusal) {
 	t.Helper()
 	ops := parseOK(t, patch)

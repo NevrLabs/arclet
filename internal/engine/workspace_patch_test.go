@@ -488,6 +488,20 @@ func TestPatchEngineDirSyncFailure(t *testing.T) {
 	wantEq(t, "renames happened but never settled", h.renames, 3)
 	wantEq(t, "journal stays pending", q[string](t, h.e,
 		`SELECT disposition FROM arclet_core.workspace_patch`), "pending")
+	// Recheck F1: readback-only with every entry already applied SETTLES -
+	// the journal must not stay pending while the model sees success.
+	if err := h.redriveReadback(t); err != nil {
+		t.Fatalf("readback drive after interrupted apply: %v", err)
+	}
+	wantJSON(t, h.e, h.childID, `{"status":"written","files":3}`)
+	wantEq(t, "renames stay at three", h.renames, 3)
+	wantEq(t, "journal settled applied", q[string](t, h.e,
+		`SELECT disposition FROM arclet_core.workspace_patch`), "applied")
+	wantEq(t, "patch settled", q[bool](t, h.e,
+		`SELECT settled_at IS NOT NULL FROM arclet_core.workspace_patch`), true)
+	wantEq(t, "every file row stamped", q[int](t, h.e,
+		`SELECT count(*) FROM arclet_core.workspace_patch_file f
+		 JOIN arclet_core.intent i USING (op_key) WHERE i.task_id=$1 AND f.post_stamp IS NOT NULL`, h.childID), 3)
 }
 
 // §7.6, b-1 room extension: the patch counts 1 + N rows against the install
