@@ -494,11 +494,17 @@ func TestPatchEngineDirSyncFailure(t *testing.T) {
 	// the journal must not stay pending while the model sees success. The
 	// child is terminal after the interrupted apply, so exercise the exact
 	// readback-only settlement on its recorded input.
+	// The interrupted apply settled the child task; re-queue it so the
+	// fence's state CAS admits the readback-only settlement drive.
+	if _, err := h.e.Pool.Exec(t.Context(), `UPDATE arclet_core.task SET state='ready' WHERE id=$1`, h.childID); err != nil {
+		t.Fatalf("re-queue the child: %v", err)
+	}
 	l, err := h.e.Acquire(t.Context(), "s")
 	if err != nil {
 		t.Fatalf("re-acquire: %v", err)
 	}
 	err = l.runWorkspaceWrite(t.Context(), h.child, h.in, true)
+	if rerr := l.Release(t.Context()); rerr != nil && err == nil {
 	if rerr := l.Release(t.Context()); rerr != nil && err == nil {
 		err = rerr
 	}
