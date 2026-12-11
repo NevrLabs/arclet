@@ -489,9 +489,19 @@ func TestPatchEngineDirSyncFailure(t *testing.T) {
 	wantEq(t, "journal stays pending", q[string](t, h.e,
 		`SELECT disposition FROM arclet_core.workspace_patch`), "pending")
 	// Recheck F1: readback-only with every entry already applied SETTLES -
-	// the journal must not stay pending while the model sees success.
-	if err := h.redriveReadback(t); err != nil {
-		t.Fatalf("readback drive after interrupted apply: %v", err)
+	// the journal must not stay pending while the model sees success. The
+	// child is terminal after the interrupted apply, so exercise the exact
+	// readback-only settlement on its recorded input.
+	l, err := h.e.Acquire(ctx, "s")
+	if err != nil {
+		t.Fatalf("re-acquire: %v", err)
+	}
+	err = l.runWorkspaceWrite(ctx, h.child, h.in, true)
+	if rerr := l.Release(ctx); rerr != nil && err == nil {
+		err = rerr
+	}
+	if err != nil {
+		t.Fatalf("readback-only settlement drive: %v", err)
 	}
 	wantJSON(t, h.e, h.childID, `{"status":"written","files":3}`)
 	wantEq(t, "renames stay at three", h.renames, 3)
