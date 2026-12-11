@@ -474,8 +474,10 @@ func TestPatchEngineReadbackOnly(t *testing.T) {
 // S28b1-2: an injected directory-sync failure leaves the patch never written.
 func TestPatchEngineDirSyncFailure(t *testing.T) {
 	syncErr := errors.New("injected directory sync failure")
+	var injected bool
 	h := newPatchHarness(t, patchArgs(t, patchFixture), func(_ context.Context, event, _ string) error {
-		if event == "before_dirsync" {
+		if event == "before_dirsync" && !injected {
+			injected = true
 			return syncErr
 		}
 		return nil
