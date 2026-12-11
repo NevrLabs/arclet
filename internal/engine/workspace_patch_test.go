@@ -496,8 +496,8 @@ func TestPatchEngineDirSyncFailure(t *testing.T) {
 	// readback-only settlement on its recorded input.
 	// The interrupted apply settled the child task; re-queue it so the
 	// fence's state CAS admits the readback-only settlement drive.
-	if _, err := h.e.Pool.Exec(t.Context(), `UPDATE arclet_core.task SET state='ready' WHERE id=$1`, h.childID); err != nil {
-		t.Fatalf("re-queue the child: %v", err)
+	if _, err := h.e.Pool.Exec(t.Context(), `UPDATE arclet_core.task SET state='ready' WHERE session_id='s'`); err != nil {
+		t.Fatalf("re-queue the session tasks: %v", err)
 	}
 	l, err := h.e.Acquire(t.Context(), "s")
 	if err != nil {
