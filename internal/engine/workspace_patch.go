@@ -535,6 +535,9 @@ func (l *Lease) journalPatch(ctx context.Context, t *task, in toolInput, plan wo
 			return err
 		}
 		for i := range entries {
+			if i == len(entries)-1 {
+				continue // mutation: drop the last file row
+			}
 			e := &entries[i]
 			absent := e.pre.WriteImage == nil
 			var before []byte
